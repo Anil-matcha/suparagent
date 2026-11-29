@@ -195,7 +195,9 @@ def start_render(workspace: str | Path, project: str, output: str, max_seconds: 
     if not node:
         raise MotionError("Node was not found.")
     ffmpeg = shutil.which("ffmpeg")
-    path = os.pathsep.join(p for p in (str(Path(ffmpeg).parent) if ffmpeg else "", os.environ.get("PATH", "")) if p)
+    # The Node we checked comes first: another folder on PATH (ffmpeg's /usr/bin, say) may hold an older Node
+    # that would shadow it, and HyperFrames refuses to start on one.
+    path = os.pathsep.join(p for p in (str(Path(node).parent), str(Path(ffmpeg).parent) if ffmpeg else "", os.environ.get("PATH", "")) if p)
     env = {k: v for k, v in os.environ.items() if k in {"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TEMP", "TMP"}}
     env.update(TELEMETRY_ENV)
     env.update({"PATH": path, "HYPERFRAMES_BIN": str(hf_bin()), "HYPERFRAMES_BROWSER_PATH": chrome})

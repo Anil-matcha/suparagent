@@ -96,6 +96,10 @@ def test_render_needs_install_then_runs_launcher_with_chrome_and_limits(env):
     assert kw["env"]["HYPERFRAMES_BROWSER_PATH"] == str(env.chrome)
     assert kw["env"]["HYPERFRAMES_BIN"] == str(host_motion.hf_bin())
     assert kw["env"]["HYPERFRAMES_NO_TELEMETRY"] == "1"
+    # The Node that was checked leads PATH, so an older Node elsewhere (ffmpeg's folder) cannot shadow it.
+    import shutil
+
+    assert kw["env"]["PATH"].split(os.pathsep)[0] == str(Path(shutil.which("node")).parent)
 
 
 @pytest.mark.parametrize("project,output", [("../x", "o.mp4"), ("/etc", "o.mp4"), ("p", "../o.mp4"), ("p", "o.txt")])
