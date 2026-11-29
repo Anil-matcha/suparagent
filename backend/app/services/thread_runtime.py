@@ -51,6 +51,7 @@ from app.services.engine_registry import (
     label_of,
 )
 from app.computers.policy import SCREEN_INPUT
+from app.computers.service import host_motion_enabled
 from app.services import tool_policy
 from app.team.policy import TurnTeam
 from app.team.bridge import TeamBridge
@@ -1360,6 +1361,12 @@ class ThreadRuntime:
                     binding.routine_uninterrupted = authorized == ("allowed", "routine_uninterrupted_grant")
                 if not getattr(run.ctx, "draft_only", False) and binding is None and run.agent_id is not None and capabilities_of(adapter).computers and "computers" not in run.tools_off:
                     binding = run.ctx.browser = await self.computers.attach_browser(run.agent_id, run.turn_id)
+                if (not getattr(run.ctx, "draft_only", False) and run.ctx.computer is None and run.agent_id is not None
+                        and capabilities_of(adapter).computers and "computers" not in run.tools_off
+                        and host_motion_enabled()):
+                    # Beside the browser, never instead of it; None when the packaged app or a missing workspace rules it out.
+                    run.ctx.host_motion = await self.computers.attach_host_motion(
+                        run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None)
                 if run.ctx.team is not None:
                     team_bridge = TeamBridge(self, run)
                     run.ctx.team_launch = team_bridge.launch
@@ -1437,6 +1444,7 @@ class ThreadRuntime:
             if community_bridge is not None:
                 await community_bridge.close()
             await self.computers.release_turn(binding, run.turn_id)
+            await self.computers.release_turn(run.ctx.host_motion, run.turn_id)
         if run.stop_requested and outcome.status != "succeeded":
             # Killed on request. A turn that finished on its own just before the
             # stop arrived keeps its real result.
@@ -1631,7 +1639,7 @@ class ThreadRuntime:
             approval_mode=old.approval_mode,
             instructions=old.instructions,
             computer=old.computer,
-            browser=old.browser,
+            browser=old.browser, host_motion=old.host_motion,
             team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch,
             community_launch=old.community_launch, community_tools=list(old.community_tools),
             community_prompt_note=old.community_prompt_note,

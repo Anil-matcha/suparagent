@@ -198,6 +198,9 @@ class TurnContext:
     # The browser on this machine (TurnComputer, provider "local-browser") for an agent with no computer. Unlike
     # `computer` it adds one MCP server and leaves the host tools as they are.
     browser: object | None = None
+    # The motion graphics render tools on this machine (TurnComputer, provider "host-motion"), mounted as their own MCP
+    # server "motion" so they can sit beside `browser`. None unless HOST_MOTION_ENABLED and the agent has no computer.
+    host_motion: object | None = None
     # The engine's saved configuration (app/services/engine_config.py), for an
     # engine that has one: an ACP command, an endpoint and its key. Never
     # logged, stored in events or returned by the API.

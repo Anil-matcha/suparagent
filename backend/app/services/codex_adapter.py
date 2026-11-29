@@ -48,7 +48,7 @@ from uuid import uuid4
 
 from app import composio_tools
 from app.computers import browser as browser_tools, grants
-from app.computers.policy import COMPUTER_TOOL_PREFIX
+from app.computers.policy import COMPUTER_TOOL_PREFIX, MOTION_READ_NAMES, MOTION_RUN_NAMES, MOTION_SERVER, MOTION_TOOL_PREFIX
 from app.core import app_settings
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -162,6 +162,7 @@ def _mcp_text(result) -> str | None:
 
 
 _BROWSER_TOOLS = frozenset(name for name in browser_tools.DEFINITIONS)
+_MOTION_TOOLS = frozenset(MOTION_READ_NAMES + MOTION_RUN_NAMES)
 
 
 def _computer_kind(tool: str) -> str:
@@ -438,7 +439,8 @@ class _CodexTurn:
         self.tools = bool(app_settings.get("LOCAL_TOOLS_ENABLED")) or self.computer is not None
         self.mode = self.ctx.approval_mode or "ask"
         has_gated_mcp = (self.ctx.team_launch is not None or self.ctx.composio_launch is not None
-                         or self.ctx.browser is not None or self.ctx.community_launch is not None)
+                         or self.ctx.browser is not None or self.ctx.host_motion is not None
+                         or self.ctx.community_launch is not None)
         if self.mode == "approve_for_me" and has_gated_mcp:
             # Codex's own reviewer would approve these MCP calls itself and never ask this app, so the
             # app's approval gate would find no record and refuse them (not_approved). Attached tools
@@ -581,6 +583,15 @@ class _CodexTurn:
                 "enabled": True, "default_tools_approval_mode": "prompt",
             }
             note = self.ctx.browser.prompt_note()
+            instructions = f"{instructions}\n\n{note}" if instructions else note
+        if self.ctx.host_motion is not None:
+            # The motion tools beside the browser's server; every call is asked about.
+            motion_launch = self.ctx.host_motion.launch
+            common.setdefault("config", {}).setdefault("mcp_servers", {})[MOTION_SERVER] = {
+                "command": motion_launch.command, "args": list(motion_launch.args), "env": dict(motion_launch.env),
+                "enabled": True, "default_tools_approval_mode": "prompt",
+            }
+            note = self.ctx.host_motion.prompt_note()
             instructions = f"{instructions}\n\n{note}" if instructions else note
         if self.ctx.team_launch is not None:
             team_launch = self.ctx.team_launch
@@ -882,6 +893,9 @@ class _CodexTurn:
                 # activity rows treat a computer call the same whichever engine made it.
                 name = COMPUTER_TOOL_PREFIX + item["tool"]
                 summary = summarize_tool(name, tool_input)
+            elif item.get("server") == MOTION_SERVER and self.ctx.host_motion is not None and isinstance(item.get("tool"), str):
+                name = MOTION_TOOL_PREFIX + item["tool"]
+                summary = f"motion: {item['tool']}"
             elif item.get("server") == "team" and self.ctx.team_launch is not None and isinstance(item.get("tool"), str):
                 name = "mcp__team__" + item["tool"]
                 summary = summarize_tool(name, tool_input)
@@ -990,8 +1004,9 @@ class _CodexTurn:
             and self.ctx.community_launch is not None
         )
         browser_call = kind == "mcp" and params.get("serverName") == COMPUTER_SERVER and self.ctx.browser is not None
+        motion_call = kind == "mcp" and params.get("serverName") == MOTION_SERVER and self.ctx.host_motion is not None
         # Attached MCP policy decides reads versus mutations with local tools off.
-        if not (team_call or composio_call or community_call or browser_call) and (not self.tools or self.mode == "plan"):
+        if not (team_call or composio_call or community_call or browser_call or motion_call) and (not self.tools or self.mode == "plan"):
             self.rpc.respond(rid, payload(False))
             return
 
@@ -1046,6 +1061,17 @@ class _CodexTurn:
                     return
                 tool, approval_kind = COMPUTER_TOOL_PREFIX + name, _computer_kind(name)
                 summary = summarize_tool(tool, tool_input)
+            elif motion_call:
+                found = self._computer_call(server, text, meta)
+                if found is None:
+                    self.rpc.respond(rid, payload(False))
+                    return
+                name, tool_input = found
+                if name not in _MOTION_TOOLS:
+                    self.rpc.respond(rid, payload(False))
+                    return
+                tool, approval_kind = MOTION_TOOL_PREFIX + name, "other"
+                summary = f"motion: {name}"
             elif composio_call:
                 found = self._computer_call(server, text, meta)
                 if found is None:
@@ -1109,6 +1135,11 @@ class _CodexTurn:
             return
         allow = decision.kind == ALLOW
         permit_input = self.permit_inputs.pop(rid, {})
+        if allow and self.ctx.host_motion is not None and handle.tool.startswith(MOTION_TOOL_PREFIX):
+            try:
+                grants.issue(self.ctx.host_motion.grants_dir, handle.tool[len(MOTION_TOOL_PREFIX):], permit_input)
+            except OSError:
+                logger.exception("could not write a motion permit", thread_id=self.ctx.thread_id)
         permit_target = self.computer if self.computer is not None else self.ctx.browser
         if allow and permit_target is not None and handle.tool.startswith(COMPUTER_TOOL_PREFIX):
             # The computer's MCP server runs a call only after it removes this one-use permit.

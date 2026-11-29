@@ -51,6 +51,9 @@ def main() -> int:
         # The bundled marketplace catalog remains available when offline or
         # when the public catalog endpoint cannot be reached.
         "--add-data", f"{HERE.parent / 'marketplace'}{';' if sys.platform == 'win32' else ':'}marketplace",
+        # The motion graphics playbook, scripts and blocks copied to the person's folder on install
+        # (app/computers/host_motion.py reads it through SUPARAGENT_MOTION_PLAYBOOK, set in desktop_main.py).
+        "--add-data", f"{HERE.parent / 'desktop-image' / 'motion'}{';' if sys.platform == 'win32' else ':'}motion",
     ]
     for module in COLLECT_SUBMODULES:
         args += ["--collect-submodules", module]

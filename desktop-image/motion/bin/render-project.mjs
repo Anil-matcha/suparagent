@@ -53,8 +53,26 @@ function killTree(child) {
 
 function writeDone(dir, rc) {
   const tmp = path.join(dir, ".render.done.tmp");
+  const dest = path.join(dir, ".render.done");
   fs.writeFileSync(tmp, `${rc}\n`);
-  fs.renameSync(tmp, path.join(dir, ".render.done"));
+  try {
+    fs.renameSync(tmp, dest);
+  } catch {
+    // Windows can refuse a rename while another process (a poller, a virus scanner) has the target open.
+    fs.writeFileSync(dest, `${rc}\n`);
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+// On Windows the hyperframes command is usually a .cmd shim, which needs a shell. Node does not quote
+// array arguments for a shell, so a path with a space (or &, ^, %) would break; build one quoted command
+// line instead. Elsewhere pass the argument array straight through.
+function quoteWin(a) {
+  return /[\s&|<>^%()"]/.test(a) || a === "" ? `"${a.replace(/"/g, '""')}"` : a;
+}
+function runHf(fn, args, opts) {
+  if (win) return fn([hf, ...args].map(quoteWin).join(" "), [], { ...opts, shell: true });
+  return fn(hf, args, opts);
 }
 
 // ---- worker: runs detached from the launcher ----
@@ -64,10 +82,9 @@ if (process.argv[2] === "--worker") {
   process.chdir(dir);
   fs.writeFileSync(path.join(dir, ".render.lock", "pid"), String(process.pid));
   const log = fs.openSync(path.join(dir, ".render.log"), "w");
-  const child = spawn(hf, ["render", "--quality", "looks", "-o", out], {
+  const child = runHf(spawn, ["render", "--quality", "looks", "-o", out], {
     cwd: dir,
     stdio: ["ignore", log, log],
-    shell: win, // .cmd shims need a shell on Windows
     windowsHide: true,
     detached: !win, // own process group so the whole tree can be stopped
     env: { ...process.env, HYPERFRAMES_RENDER_DETACHED: "1" },
@@ -116,7 +133,7 @@ if (process.argv[2] === "--worker") {
     die(2, "cannot create the output folder");
   }
 
-  const probe = spawnSync(hf, ["--version"], { shell: win, windowsHide: true, stdio: "ignore" });
+  const probe = runHf(spawnSync, ["--version"], { windowsHide: true, stdio: "ignore" });
   if (probe.error || probe.status !== 0) die(4, "hyperframes is not installed");
 
   // One render per project. mkdir is atomic, so two launches close together cannot both pass. The lock
@@ -149,12 +166,13 @@ if (process.argv[2] === "--worker") {
 
   const checkOut = fs.openSync(path.join(dir, ".check.json"), "w");
   const checkErr = fs.openSync(path.join(dir, ".check.err"), "w");
-  const chk = spawnSync(hf, ["check", "--json"], {
+  const chk = runHf(spawnSync, ["check", "--json"], {
     cwd: dir,
     stdio: ["ignore", checkOut, checkErr],
-    shell: win,
     windowsHide: true,
   });
+  fs.closeSync(checkOut);
+  fs.closeSync(checkErr);
   if (chk.error || chk.status !== 0) {
     fs.rmSync(lock, { recursive: true, force: true });
     console.log(`check failed: see ${path.join(dir, ".check.json")} and ${path.join(dir, ".check.err")}`);

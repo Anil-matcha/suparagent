@@ -173,6 +173,10 @@ class Settings(BaseSettings):
     # its tools reach the engine as one extra MCP server, and every page goes through a local egress gate.
     # Off until the resource guard exists; never on where HOST_EXECUTION_DISABLED is set.
     LOCAL_BROWSER_ENABLED: bool = False
+    # Motion graphics rendering on this machine for agents with no Docker computer (computers/host_motion.py):
+    # an approved one-time install of the pinned renderer, then approved renders with the owner's Chrome.
+    # Off by default; never on where HOST_EXECUTION_DISABLED is set.
+    HOST_MOTION_ENABLED: bool = False
     # Hosted deployments: the folder holding one subfolder per account for its files (workspace,
     # memory, attachments, decision log). Empty means ~/.suparagent/tenants.
     TENANT_DATA_DIR: str = ""

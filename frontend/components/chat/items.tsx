@@ -8,7 +8,7 @@ import { CitationBadge } from "./CitationUI";
 import { useState } from "react";
 import { canAlwaysAllow, isScreenInput } from "@/lib/approvals";
 import { can } from "@/lib/permissions";
-import { isComputerTool, toolLabel } from "@/lib/computers";
+import { hostMotionRequest, isComputerTool, isHostMotionTool, toolLabel } from "@/lib/computers";
 import { cn } from "@/lib/cn";
 import { failureNextStep, interruptedText, turnUsageText } from "@/lib/everyday";
 import { compactedLabel, recalledLabel } from "@/lib/memory";
@@ -509,7 +509,7 @@ export function ToolStep({ item }: { item: Item<"tool"> }) {
         <span className={cn("inline-flex w-4 shrink-0 justify-center", step.color)} role="img" aria-label={step.label}>
           {step.icon}
         </span>
-        {isComputerTool(item.name) && <ComputerBadge />}
+        {isComputerTool(item.name) && !isHostMotionTool(item.name) && <ComputerBadge />}
         <span className="font-mono text-ink">{item.name}</span>
         <span className="min-w-0 flex-1 truncate text-muted">{item.summary}</span>
         <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-faint transition-transform group-open:rotate-90" />
@@ -608,11 +608,11 @@ export function ApprovalCard({
     >
       {pending ? (
         <p className="text-xs font-medium text-ink">
-        {isComputerTool(item.tool) && <ComputerBadge />}
+        {isComputerTool(item.tool) && !isHostMotionTool(item.tool) && <ComputerBadge />}
         {pending ? (
           isComputerTool(item.tool) ? (
             <>
-              {screenInput ? t("approval.computerRequest") : t("approval.isolatedRequest")} {t("approval.waitUntilAllowed")}
+              {screenInput ? t("approval.computerRequest") : isHostMotionTool(item.tool) ? hostMotionRequest(item.tool) : t("approval.isolatedRequest")} {t("approval.waitUntilAllowed")}
             </>
           ) : (
             <>
@@ -648,11 +648,11 @@ export function ApprovalCard({
             {item.status === "allowed" ? <Check size={13} /> : <X size={13} />}
           </span>
           <span className="min-w-0 flex-1 truncate">
-        {isComputerTool(item.tool) && <ComputerBadge />}
+        {isComputerTool(item.tool) && !isHostMotionTool(item.tool) && <ComputerBadge />}
             {pending ? (
               isComputerTool(item.tool) ? (
                 <>
-                  {screenInput ? "Let your agent use this computer’s screen, keyboard and browser for this turn." : <>Your agent wants to {toolLabel(item.tool)}, an isolated machine, not this one.</>} It will not run
+                  {screenInput ? "Let your agent use this computer’s screen, keyboard and browser for this turn." : isHostMotionTool(item.tool) ? hostMotionRequest(item.tool) : <>Your agent wants to {toolLabel(item.tool)}, an isolated machine, not this one.</>} It will not run
                   until you allow it.
                 </>
               ) : (

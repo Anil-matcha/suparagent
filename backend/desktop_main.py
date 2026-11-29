@@ -4,7 +4,20 @@ it waits for the launcher's message on stdin (see app/desktop/entry.py)."""
 import os
 import sys
 
-from app.desktop.entry import main
+# Only this entry (the desktop app, or a source checkout of it) turns the host motion tools on.
+# A hosted control plane never starts here, and it sets HOST_EXECUTION_DISABLED, which wins.
+# Set before the app imports: settings are read once, at import.
+os.environ.setdefault("HOST_MOTION_ENABLED", "true")
+
+from app.desktop.entry import main  # noqa: E402
+
+
+def _bundle_motion_env() -> None:
+    """In the frozen app the motion playbook is the bundled `motion` folder (build.py adds it as data);
+    host_motion.py reads its source from SUPARAGENT_MOTION_PLAYBOOK. A source checkout needs nothing."""
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled and os.path.isdir(os.path.join(bundled, "motion")):
+        os.environ.setdefault("SUPARAGENT_MOTION_PLAYBOOK", os.path.join(bundled, "motion"))
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--native-mcp"]:
@@ -16,6 +29,12 @@ if __name__ == "__main__":
         from app.computers.mcp_server import main as computer_mcp
 
         sys.exit(computer_mcp(sys.argv[2:]))
+    if sys.argv[1:2] == ["--host-motion-mcp"]:
+        # Motion graphics render tools on this computer (app/computers/host_motion_server.py).
+        _bundle_motion_env()
+        from app.computers.host_motion_server import main as host_motion_mcp
+
+        sys.exit(host_motion_mcp(sys.argv[2:]))
     if sys.argv[1:2] == ["--team-mcp"]:
         from app.team.mcp_server import main as team_mcp
         sys.argv = [sys.argv[0], *sys.argv[2:]]
@@ -36,6 +55,7 @@ if __name__ == "__main__":
         from app.community_mcp_server import main as community_mcp
         sys.argv = [sys.argv[0], *sys.argv[2:]]
         sys.exit(community_mcp())
+    _bundle_motion_env()
     code = main()
     # Leave without interpreter shutdown. A thread may still be blocked reading
     # stdin (the launcher's message, or the lifeline); Python aborts with a fatal
