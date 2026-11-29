@@ -448,3 +448,19 @@ async def test_codex_team_mutations_preserve_policy_floor(crt, sessions, owner, 
     assert codex.answers()[0]['result']['action'] == 'decline'
     async with sessions() as db:
         assert not await db.scalar(select(Agent).where(Agent.owner_id == owner, Agent.name == 'Forbidden worker'))
+
+
+def test_codex_usage_carries_the_last_calls_context_size_not_the_thread_sum():
+    import asyncio
+
+    from app.services.codex_adapter import _CodexTurn
+
+    turn = _CodexTurn.__new__(_CodexTurn)
+    turn.thread_id = "t1"
+    turn.usage = None
+    asyncio.run(turn._notification({"method": "thread/tokenUsage/updated", "params": {"threadId": "t1", "tokenUsage": {
+        "total": {"inputTokens": 900_000, "outputTokens": 4_000, "cachedInputTokens": 700_000},
+        "last": {"totalTokens": 31_000},
+    }}}))
+    assert turn.usage["context_tokens"] == 31_000
+    assert turn.usage["input_tokens"] == 900_000

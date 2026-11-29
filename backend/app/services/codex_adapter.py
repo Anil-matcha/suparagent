@@ -825,6 +825,11 @@ class _CodexTurn:
                     value = total.get(theirs)
                     if isinstance(value, int) and not isinstance(value, bool):
                         usage[ours] = value
+                # `last` is the latest model call: what the context window holds. `total` is the running sum.
+                last = params["tokenUsage"].get("last")
+                latest = last.get("totalTokens") if isinstance(last, dict) else None
+                if isinstance(latest, int) and not isinstance(latest, bool) and latest > 0:
+                    usage["context_tokens"] = latest
                 self.usage = usage or self.usage
         elif method == "serverRequest/resolved":
             request_id = self.requests.pop(params.get("requestId"), None)

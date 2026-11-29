@@ -48,6 +48,10 @@ export function extractLatestTurnContextTokens(
     if (item.kind === "session_reset") return 0;
     if (item.kind === "turn_end" && item.usage && typeof item.usage === "object") {
       const usage = item.usage;
+      // The size of the last model call, when the backend knows it. The sums below add up every call of the
+      // turn (a long tool loop re-reads the same cached prompt each time), so they overstate the window.
+      const latest = readPositiveInt((usage as Record<string, unknown>).context_tokens);
+      if (latest !== null) return latest;
       const total =
         (readPositiveInt(usage.input_tokens) ?? 0) +
         (readPositiveInt(usage.cache_read_input_tokens) ?? 0) +

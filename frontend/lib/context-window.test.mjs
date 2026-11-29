@@ -65,3 +65,19 @@ test("measureContextWindow classifies none, warn, and critical thresholds cleanl
   assert.equal(critical.percent, 93);
   assert.equal(critical.severity, "critical");
 });
+
+test("the last call's context size wins over the turn's summed usage", () => {
+  const items = [
+    {
+      kind: "turn_end",
+      key: "te-1",
+      turnId: 1,
+      status: "succeeded",
+      error: null,
+      // A long tool loop: 8 calls each re-reading a 24k prompt add up to 190k, but the window holds 24k.
+      usage: { input_tokens: 8, cache_read_input_tokens: 190_000, output_tokens: 800, context_tokens: 24_500 },
+    },
+  ];
+  assert.equal(extractLatestTurnContextTokens(items), 24_500);
+  assert.equal(measureContextWindow(items, "claude-sonnet", { id: "claude", config: {} }).severity, "none");
+});
