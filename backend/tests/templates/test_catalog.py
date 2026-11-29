@@ -391,6 +391,7 @@ def test_the_motion_skills_render_only_through_the_bounded_script_and_stay_offli
             assert f"hyperframes {cmd}" not in rest, (skill.name, cmd)
         assert re.search(r"no network request", body, re.I) and "assets/fonts/" in body, skill.name
         assert "Never post or send" in body and "no paid calls" in body, skill.name
+        assert "full absolute path as a markdown link" in body and "](</" in body, skill.name
         assert not re.search(r"(?i)curl|wget|rm\s+-rf|https?://", body), skill.name
 
 

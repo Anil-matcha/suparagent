@@ -30,6 +30,7 @@ from app.core import tenant_paths
 LIST_MAX_ENTRIES = 500
 TEXT_PREVIEW_BYTES = 256 * 1024
 IMAGE_PREVIEW_BYTES = 10 * 1024 * 1024
+VIDEO_PREVIEW_BYTES = 200 * 1024 * 1024
 DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024
 ZIP_MAX_BYTES = 200 * 1024 * 1024  # total of the files, before compression
 ZIP_MAX_FILES = 2000
@@ -51,6 +52,8 @@ SECRET_NAMES = (
     "id_ecdsa*",
 )
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+VIDEO_MIMES = {"video/mp4", "video/webm", "video/quicktime"}
+_VIDEO_EXTENSIONS = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".csv", ".tsv", ".json", ".log", ".yaml", ".yml", ".xml", ".html", ".css",
     ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".sh", ".sql", ".toml", ".ini", ".cfg",
@@ -177,6 +180,8 @@ def mime_of(name: str) -> str:
     ext = os.path.splitext(name)[1].lower()
     if ext in TEXT_EXTENSIONS:
         return "text/plain"
+    if ext in _VIDEO_EXTENSIONS:
+        return _VIDEO_EXTENSIONS[ext]
     guessed, _ = mimetypes.guess_type(name)
     return guessed or "application/octet-stream"
 
@@ -258,12 +263,17 @@ def read_file(workspace: str | None, raw: str | None, *, max_bytes: int, whole: 
 
 
 def preview(workspace: str | None, raw: str | None) -> dict:
-    """A text preview (first 256 KB, UTF-8 with replacement) or an image."""
+    """A text preview (first 256 KB, UTF-8 with replacement), an image, or a video (metadata only; the
+    bytes come from the raw route, up to VIDEO_PREVIEW_BYTES)."""
     root, target, _ = resolve(workspace, raw)
     mime = mime_of(target.name)
     if mime in IMAGE_MIMES:
         opened = read_file(workspace, raw, max_bytes=IMAGE_PREVIEW_BYTES, whole=True)
         return {"kind": "image", "file": opened}
+    if mime in VIDEO_MIMES:
+        # Only the size is needed here; reading one byte keeps the confinement checks without loading the video.
+        opened = read_file(workspace, raw, max_bytes=1, whole=False)
+        return {"kind": "video", "file": opened}
     opened = read_file(workspace, raw, max_bytes=TEXT_PREVIEW_BYTES, whole=False)
     if b"\x00" in opened.data[:8192]:
         return {"kind": "binary", "file": opened}

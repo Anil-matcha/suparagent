@@ -116,6 +116,7 @@ MOTION_FINISH = """\
 3. Make a `renders` folder in the workspace. Render only with the `motion_render` tool (the first time it asks to install the renderer, which the owner approves), or with a computer `/opt/motion/bin/render-project <dir> <full path of the workspace>/renders/<name>.mp4`. Either starts the render in the background and returns at once.
 4. Poll with `motion_render_status` (or, with a computer, for `<dir>/.render.done`) with short waits, under two minutes per call. Its content is the exit code: 0 is done, 124 means the time limit stopped the render, 90 means the file was over the size limit. On any other code read `<dir>/.render.log`. Never start a second render while one is running, and retry a failed render at most once, after a fix.
 5. Confirm the file exists and is not empty, and report its length and size. If the render was stopped, say so and offer a shorter or simpler version.
+6. End your answer with the render's full absolute path as a markdown link in angle brackets, such as `[title card](</full/path/to/workspace/renders/name.mp4>)`, so the chat can play it. Only link a file inside the workspace.
 
 ## Output
 

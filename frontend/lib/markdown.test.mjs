@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseInline, parseMarkdown, safeHref, workspaceRelativePath } from './markdown.ts';
+import { isVideoPath, parseInline, parseMarkdown, safeHref, workspaceRelativePath, workspaceVideoPath } from './markdown.ts';
 
 const kinds = (blocks) => blocks.map((b) => b.type);
 
@@ -120,4 +120,20 @@ test('nested lists attach to the item above, and indented text still continues i
 test('a table inside a half-written answer keeps its alignment row', () => {
   const [t] = parseMarkdown('| a | b |\n|:-:|--:|\n| 1 | 2 |');
   assert.deepEqual(t.align, ['center', 'right']);
+});
+
+test('workspaceVideoPath offers a player only for a video inside the workspace', () => {
+  const root = '/Users/me/ws/agents/4';
+  assert.equal(workspaceVideoPath('muapi-launch/title.mp4', root), 'muapi-launch/title.mp4');
+  assert.equal(workspaceVideoPath('./out/clip.WEBM', root), 'out/clip.WEBM');
+  assert.equal(workspaceVideoPath(`${root}/muapi-launch/title.mov`, root), 'muapi-launch/title.mov');
+  assert.equal(workspaceVideoPath('/etc/other.mp4', root), null);
+  assert.equal(workspaceVideoPath('../secret.mp4', root), null);
+  assert.equal(workspaceVideoPath('a/../../b.mp4', root), null);
+  assert.equal(workspaceVideoPath('notes.txt', root), null);
+  assert.equal(workspaceVideoPath('play the movie.mp4 now', root), null);
+  assert.equal(workspaceVideoPath('title.mp4', null), 'title.mp4');
+  assert.equal(workspaceVideoPath(`${root}/title.mp4`, null), null);
+  assert.equal(isVideoPath('x.MP4'), true);
+  assert.equal(isVideoPath('x.mp3'), false);
 });

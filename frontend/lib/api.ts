@@ -2031,6 +2031,9 @@ export const api = {
     request<FilePreview>(`/threads/${threadId}/files/content?path=${encodeURIComponent(path)}`),
   workspaceImageUrl: (threadId: number, path: string) =>
     requestBlobUrl(`/threads/${threadId}/files/raw?path=${encodeURIComponent(path)}`),
+  // The same raw endpoint serves videos (mp4, webm, mov) for the player.
+  workspaceMediaUrl: (threadId: number, path: string) =>
+    requestBlobUrl(`/threads/${threadId}/files/raw?path=${encodeURIComponent(path)}`),
   workspaceDownloadUrl: (threadId: number, path: string) =>
     requestBlobUrl(`/threads/${threadId}/files/download?path=${encodeURIComponent(path)}`),
   // A folder (the whole workspace for "") as a zip; secrets and links out are left out.
@@ -2086,7 +2089,7 @@ export type FilePreview = {
   name: string;
   bytes: number;
   mime: string;
-  kind: "text" | "image" | "binary";
+  kind: "text" | "image" | "video" | "binary";
   text: string | null;
   truncated: boolean;
 };
