@@ -79,8 +79,10 @@ def local_browser_enabled() -> bool:
 
 
 def host_motion_enabled() -> bool:
-    """Whether agents with no computer get the motion graphics render tools on this machine. A hosted control plane never does."""
-    return bool(settings.HOST_MOTION_ENABLED) and not settings.HOST_EXECUTION_DISABLED and not settings.HOSTED_SANDBOX
+    """Whether agents with no computer get the motion graphics render tools on this machine. A hosted control plane never
+    does (it sets HOST_EXECUTION_DISABLED). An account's own sandbox may: it is that one person's machine, the same trust
+    boundary as their desktop, and its app.env opts in with HOST_MOTION_ENABLED."""
+    return bool(settings.HOST_MOTION_ENABLED) and not settings.HOST_EXECUTION_DISABLED
 
 
 logger = get_logger(__name__)

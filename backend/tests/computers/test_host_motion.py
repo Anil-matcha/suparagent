@@ -236,3 +236,21 @@ def test_render_is_ready_only_where_the_host_route_is_on(monkeypatch):
     monkeypatch.setattr(wc.settings, "HOST_EXECUTION_DISABLED", False)
     monkeypatch.setattr(wc.settings, "HOST_MOTION_ENABLED", False)
     assert "render" not in asyncio.run(wc.ready_connections(None))
+
+
+def test_an_account_sandbox_may_run_the_route_but_a_control_plane_never(monkeypatch):
+    import asyncio
+
+    from app.computers import service as svc
+    from app.services import workspace_connections as wc
+
+    async def no_key(db):
+        return False
+
+    monkeypatch.setattr(wc, "muapi_ready", no_key)
+    monkeypatch.setattr(svc.settings, "HOST_MOTION_ENABLED", True)
+    monkeypatch.setattr(svc.settings, "HOSTED_SANDBOX", True)  # the account's own sandbox, opted in by its app.env
+    monkeypatch.setattr(svc.settings, "HOST_EXECUTION_DISABLED", False)
+    assert svc.host_motion_enabled() and "render" in asyncio.run(wc.ready_connections(None))
+    monkeypatch.setattr(svc.settings, "HOST_EXECUTION_DISABLED", True)  # the control plane
+    assert not svc.host_motion_enabled() and "render" not in asyncio.run(wc.ready_connections(None))
