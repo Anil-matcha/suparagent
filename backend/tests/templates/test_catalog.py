@@ -373,8 +373,11 @@ def test_the_motion_skills_render_only_through_the_bounded_script_and_stay_offli
         body = skill.body
         assert body.startswith("# "), skill.name
         # Setup comes first: the playbook and the format file, before any file is written.
-        assert body.index("/opt/motion/SKILL.md") < body.index("hyperframes init"), skill.name
-        assert "/opt/motion/references/format.md" in body, skill.name
+        assert body.index("`SKILL.md`") < body.index("hyperframes init"), skill.name
+        assert "`references/format.md`" in body and "/opt/motion/" in body, skill.name
+        # The same text serves a machine with no computer: the host route's tools.
+        for needed in ("motion_status", "motion_read_playbook", "`motion_render`", "motion_render_status"):
+            assert needed in body, (skill.name, needed)
         for needed in ("hyperframes init <dir> --skip-skills", "hyperframes check --json", "hyperframes snapshot",
                        "/opt/motion/bin/render-project <dir>", "<dir>/.render.done", "/renders/"):
             assert needed in body, (skill.name, needed)

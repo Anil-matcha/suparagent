@@ -8,6 +8,7 @@ import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.transactions import release_snapshot
 from app.services import user_credential_service
 from app.services.thread_runtime import LOCAL_OWNER_ID
@@ -31,4 +32,8 @@ async def ready_connections(db: AsyncSession) -> frozenset[str]:
     ready: set[str] = set()
     if await muapi_ready(db):
         ready.add("muapi")
+    # The motion graphics render route: only where the app runs agents' render tools on this machine
+    # (the desktop app). Same rule as computers.service.host_motion_enabled; a hosted control plane never has it.
+    if settings.HOST_MOTION_ENABLED and not settings.HOST_EXECUTION_DISABLED and not settings.HOSTED_SANDBOX:
+        ready.add("render")
     return frozenset(ready)

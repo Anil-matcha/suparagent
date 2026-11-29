@@ -93,14 +93,14 @@ RUN_RULES_LOCAL = """\
 # Text every motion-graphics skill shares. It is written once here and composed into each skill body
 # when the template is read, so a change to the render steps is made in one place.
 MOTION_SETUP = """\
-Follow the shared run rules in your instructions. This skill makes no paid calls and needs no connected account. Before writing any file, read `/opt/motion/SKILL.md` and `/opt/motion/references/format.md`: they hold the render contract and the list of bundled fonts.
+Follow the shared run rules in your instructions. This skill makes no paid calls and needs no connected account. Before writing any file, read the playbook's `SKILL.md` and `references/format.md`: they hold the render contract and the list of bundled fonts. With the motion tools, call `motion_status` for the playbook folder and `motion_read_playbook` for each file; with a computer they are at `/opt/motion/`.
 
 """
 
 MOTION_RULES = """\
 ## Rules for every project
 
-- Work only in the workspace. Start with `hyperframes init <dir> --skip-skills`, where `<dir>` is a new folder named for the piece. Keep the project folder so the owner can ask for changes and a re-render.
+- Work only in the workspace. Use a new folder named for the piece as `<dir>`. With a computer, start with `hyperframes init <dir> --skip-skills`; with only the motion tools, write `<dir>/index.html` and any other files yourself, as the format file describes. Keep the project folder so the owner can ask for changes and a re-render.
 - Make brand colours, text and swappable files variables, as the format file describes, so a re-render with new words needs no rewrite.
 - Make no network request of any kind: no remote images, scripts, fonts or video, and no package installs. Use only the fonts the format file lists as bundled. Any other font must be a file the owner gave you, placed under `assets/fonts/` and loaded with `@font-face`.
 - Never run `hyperframes add`, `auth`, `cloud`, `lambda`, `cloudrun`, `share`, `publish`, `events`, `usage`, `feedback` or `media-use`. Never run `hyperframes render` yourself.
@@ -111,10 +111,10 @@ MOTION_RULES = """\
 MOTION_FINISH = """\
 ## Check and render
 
-1. Run `hyperframes check --json` in the project and fix every error it reports. Read each warning and fix it or explain it.
-2. Run `hyperframes snapshot` and look at the images it writes under `.hyperframes/artifacts/snapshots/`. Fix anything cut off, overlapping or hard to read, then check again.
-3. Make a `renders` folder in the workspace. Render only with `/opt/motion/bin/render-project <dir> <full path of the workspace>/renders/<name>.mp4`. It starts the render in the background and returns at once.
-4. Poll for `<dir>/.render.done` with short waits, under two minutes per call. Its content is the exit code: 0 is done, 124 means the time limit stopped the render, 90 means the file was over the size limit. On any other code read `<dir>/.render.log`. Never start a second render while one is running, and retry a failed render at most once, after a fix.
+1. With a computer, run `hyperframes check --json` in the project and fix every error it reports; read each warning and fix it or explain it. With only the motion tools, the render tool runs the same check first and refuses on errors (see `<dir>/.check.json`), so fix those and start it again.
+2. With a computer, run `hyperframes snapshot` and look at the images it writes under `.hyperframes/artifacts/snapshots/`; fix anything cut off, overlapping or hard to read. Without one, re-read your markup for text that is cut off, overlapping or hard to read.
+3. Make a `renders` folder in the workspace. Render only with the `motion_render` tool (the first time it asks to install the renderer, which the owner approves), or with a computer `/opt/motion/bin/render-project <dir> <full path of the workspace>/renders/<name>.mp4`. Either starts the render in the background and returns at once.
+4. Poll with `motion_render_status` (or, with a computer, for `<dir>/.render.done`) with short waits, under two minutes per call. Its content is the exit code: 0 is done, 124 means the time limit stopped the render, 90 means the file was over the size limit. On any other code read `<dir>/.render.log`. Never start a second render while one is running, and retry a failed render at most once, after a fix.
 5. Confirm the file exists and is not empty, and report its length and size. If the render was stopped, say so and offer a shorter or simpler version.
 
 ## Output

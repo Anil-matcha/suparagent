@@ -216,3 +216,23 @@ def test_frozen_playbook_source_is_the_bundled_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     assert host_motion.playbook_source() == tmp_path / "motion"
+
+
+def test_render_is_ready_only_where_the_host_route_is_on(monkeypatch):
+    import asyncio
+
+    from app.services import workspace_connections as wc
+
+    async def no_key(db):
+        return False
+
+    monkeypatch.setattr(wc, "muapi_ready", no_key)
+    monkeypatch.setattr(wc.settings, "HOST_EXECUTION_DISABLED", False)
+    monkeypatch.setattr(wc.settings, "HOSTED_SANDBOX", False)
+    monkeypatch.setattr(wc.settings, "HOST_MOTION_ENABLED", True)
+    assert "render" in asyncio.run(wc.ready_connections(None))
+    monkeypatch.setattr(wc.settings, "HOST_EXECUTION_DISABLED", True)
+    assert "render" not in asyncio.run(wc.ready_connections(None))
+    monkeypatch.setattr(wc.settings, "HOST_EXECUTION_DISABLED", False)
+    monkeypatch.setattr(wc.settings, "HOST_MOTION_ENABLED", False)
+    assert "render" not in asyncio.run(wc.ready_connections(None))
