@@ -4,12 +4,7 @@ it waits for the launcher's message on stdin (see app/desktop/entry.py)."""
 import os
 import sys
 
-# Only this entry (the desktop app, or a source checkout of it) turns the host motion tools on.
-# A hosted control plane never starts here, and it sets HOST_EXECUTION_DISABLED, which wins.
-# Set before the app imports: settings are read once, at import.
-os.environ.setdefault("HOST_MOTION_ENABLED", "true")
-
-from app.desktop.entry import main  # noqa: E402
+from app.desktop.entry import main
 
 
 def _bundle_motion_env() -> None:
