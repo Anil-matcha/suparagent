@@ -29,11 +29,15 @@ class ApiError extends Error {
   // The backend's machine-readable cause when it gives one (for example
   // "turn_running"); null otherwise.
   code: string | null;
+  // The error's own object when it has extra fields (for example summary and confirmation on a page's needs_approval);
+  // null otherwise.
+  detail: Record<string, unknown> | null;
 
-  constructor(status: number, message: string, code: string | null = null) {
+  constructor(status: number, message: string, code: string | null = null, detail: Record<string, unknown> | null = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -171,14 +175,16 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText;
     let code: string | null = null;
+    let extra: Record<string, unknown> | null = null;
     try {
       const body = await res.json();
+      if (body?.detail && typeof body.detail === "object" && !Array.isArray(body.detail)) extra = body.detail;
       detail = formatErrorDetail(body?.detail, detail);
       if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
     } catch {
       // response body wasn't JSON — fall back to statusText
     }
-    const error = new ApiError(res.status, detail, code);
+    const error = new ApiError(res.status, detail, code, extra);
     if (res.status === 401 && isSignedOutError(error)) onSignedOut?.();
     throw error;
   }
@@ -499,6 +505,42 @@ export type ComputerSettings = {
 // Conversations started with it keep using it.
 export type ClaudeAccount = { id: string; label: string; created_at: string | null };
 
+export type OutboundPolicy = "ask" | "allow";
+export type ReplyStyle = "default" | "conversational";
+export type ToolScope = { allow?: string[]; deny?: string[] } | null;
+export type CheckWorkConfig = { enabled: boolean; checker_agent_id: number | null } | null;
+
+export type AgentOverview = {
+  agent_id: number;
+  who: {
+    name: string;
+    title: string | null;
+    description: string | null;
+    instructions_lead: string | null;
+  };
+  setup: { id: string; label: string; done: boolean; section: string }[];
+  summary: {
+    provider: string;
+    provider_label: string;
+    model: string | null;
+    effort: string | null;
+    approval_mode: ApprovalMode;
+    workspace_path: string | null;
+    memory_enabled: boolean;
+    skills_count: number;
+    apps_count: number;
+    routines_count: number;
+    revisions_count: number;
+  };
+};
+
+export type AgentPromptPreview = {
+  sections: { id: string; label: string; text: string; bytes: number }[];
+  total_bytes: number;
+  approx_tokens: number;
+  note: string;
+};
+
 export type Agent = {
   id: number;
   name: string;
@@ -532,6 +574,12 @@ export type Agent = {
   fallback_model?: string | null;
   // A named Claude account id; null or missing is the default account.
   claude_account?: string | null;
+  tool_scope?: ToolScope;
+  tools_off?: string[];
+  outbound_policy?: OutboundPolicy;
+  reply_style?: ReplyStyle;
+  check_work?: CheckWorkConfig;
+  cache_keep_warm?: boolean | null;
   archived_at: string | null;
   created_at?: string;
   updated_at?: string;
@@ -591,6 +639,12 @@ export type AgentInput = {
   fallback_model?: string | null;
   // A named Claude account id; null or missing is the default account.
   claude_account?: string | null;
+  tool_scope?: ToolScope;
+  tools_off?: string[];
+  outbound_policy?: OutboundPolicy;
+  reply_style?: ReplyStyle;
+  check_work?: CheckWorkConfig;
+  cache_keep_warm?: boolean | null;
   // Update only: connected apps this agent may read, {app: "read"}; null or {} for none.
   connector_scopes?: Record<string, string> | null;
   // Update only: exact connected account IDs this agent may use, keyed by app.
@@ -1482,10 +1536,19 @@ export const api = {
 
   // Edit a past message and resend it in a new conversation that keeps the
   // history before it. The original is not changed.
-  branchThread: (threadId: number, turnId: number, promptText: string) =>
+  branchThread: (
+    threadId: number,
+    turnId: number,
+    promptText?: string | null,
+    options?: { inclusive?: boolean },
+  ) =>
     request<Thread>(`/threads/${threadId}/branch`, {
       method: "POST",
-      body: JSON.stringify({ turn_id: turnId, prompt_text: promptText }),
+      body: JSON.stringify({
+        turn_id: turnId,
+        ...(promptText !== undefined && promptText !== null ? { prompt_text: promptText } : {}),
+        ...(options?.inclusive ? { inclusive: true } : {}),
+      }),
     }),
 
   createThread: (agentId?: number | null, selection?: { provider?: string; model?: string | null; effort?: string | null }) =>
@@ -1506,6 +1569,12 @@ export const api = {
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
     request<Agent>(`/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(change) }),
+
+  getAgentOverview: (agentId: number) =>
+    request<AgentOverview>(`/agents/${agentId}/overview`),
+
+  getAgentPromptPreview: (agentId: number) =>
+    request<AgentPromptPreview>(`/agents/${agentId}/prompt-preview`),
 
   // Ready-made agents (/templates): a bundled, read-only catalog.
   listTemplates: () => request<TemplateCatalog>("/templates"),
@@ -1970,6 +2039,9 @@ export const api = {
     request<FilePreview>(`/threads/${threadId}/files/content?path=${encodeURIComponent(path)}`),
   workspaceImageUrl: (threadId: number, path: string) =>
     requestBlobUrl(`/threads/${threadId}/files/raw?path=${encodeURIComponent(path)}`),
+  // The same raw endpoint serves videos (mp4, webm, mov) for the player.
+  workspaceMediaUrl: (threadId: number, path: string) =>
+    requestBlobUrl(`/threads/${threadId}/files/raw?path=${encodeURIComponent(path)}`),
   workspaceDownloadUrl: (threadId: number, path: string) =>
     requestBlobUrl(`/threads/${threadId}/files/download?path=${encodeURIComponent(path)}`),
   // A folder (the whole workspace for "") as a zip; secrets and links out are left out.
@@ -2025,7 +2097,7 @@ export type FilePreview = {
   name: string;
   bytes: number;
   mime: string;
-  kind: "text" | "image" | "binary";
+  kind: "text" | "image" | "video" | "binary";
   text: string | null;
   truncated: boolean;
 };

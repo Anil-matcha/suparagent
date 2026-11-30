@@ -10,7 +10,9 @@ import {
   effectiveState,
   hostedBrowserLine,
   imageLabel,
+  hostMotionRequest,
   isComputerTool,
+  isHostMotionTool,
   lastCommandText,
   limitsText,
   nextActions,
@@ -129,4 +131,15 @@ test('hostedBrowserLine says whether a hosted server lets agents browse', () => 
   assert.equal(hostedBrowserLine({ hosted: false, browser_local: true }), null);
   assert.match(hostedBrowserLine({ hosted: true, browser_local: true }), /Browser: on/);
   assert.match(hostedBrowserLine({ hosted: true, browser_local: false }), /Browser: off/);
+});
+
+test('host motion tools say they run on this computer, with the pinned version', () => {
+  assert.equal(isHostMotionTool('mcp__motion__motion_install'), true);
+  assert.equal(isHostMotionTool('mcp__motion__motion_render'), true);
+  assert.equal(isHostMotionTool('mcp__motion__motion_status'), false);
+  assert.equal(isHostMotionTool('mcp__computer__exec'), false);
+  assert.match(hostMotionRequest('mcp__motion__motion_install'), /HyperFrames 0\.9\.104.*this computer.*not in an isolated machine/);
+  assert.match(hostMotionRequest('mcp__motion__motion_render'), /render a video on this computer/);
+  assert.equal(hostMotionRequest('mcp__computer__exec'), '');
+  assert.equal(toolLabel('mcp__motion__motion_render'), 'render a video on this computer');
 });

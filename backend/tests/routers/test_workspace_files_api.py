@@ -16,6 +16,7 @@ from app.services import workspace_files
 from tests.services.thread_harness import cleanup, new_thread, owner, rt, sessions  # noqa: F401
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
 
 
 @pytest.fixture(autouse=True)
@@ -35,6 +36,9 @@ def layout(tmp_path):
     (root / "README.md").write_bytes(b"# Hello\n")
     (root / "src" / "main.py").write_bytes(b"print('hi')\n")
     (root / "chart.png").write_bytes(PNG)
+    (root / "clip.mp4").write_bytes(MP4)
+    (root / "clip.webm").write_bytes(MP4)
+    (root / "clip.mov").write_bytes(MP4)
     (root / "blob.bin").write_bytes(b"\x00\x01\x02" * 10)
     (root / ".env").write_text("API_KEY=sk-live")
     (root / ".env.local").write_text("API_KEY=sk-live")
@@ -112,6 +116,13 @@ async def test_previews_text_and_images(api):
     raw = await api.get(f"{api.base}/raw", params={"path": "chart.png"})
     assert raw.status_code == 200 and raw.content == PNG and raw.headers["content-type"] == "image/png"
     assert (await api.get(f"{api.base}/raw", params={"path": "README.md"})).status_code == 415
+    video = (await api.get(f"{api.base}/content", params={"path": "clip.mp4"})).json()
+    assert video["kind"] == "video" and video["text"] is None and video["mime"] == "video/mp4" and video["bytes"] == len(MP4)
+    for name, mime in (("clip.webm", "video/webm"), ("clip.mov", "video/quicktime")):
+        assert (await api.get(f"{api.base}/content", params={"path": name})).json()["mime"] == mime
+    rawv = await api.get(f"{api.base}/raw", params={"path": "clip.mp4"})
+    assert rawv.status_code == 200 and rawv.content == MP4 and rawv.headers["content-type"] == "video/mp4"
+    assert rawv.headers["x-content-type-options"] == "nosniff"
     binary = (await api.get(f"{api.base}/content", params={"path": "blob.bin"})).json()
     assert binary["kind"] == "binary" and binary["text"] is None
 
@@ -162,6 +173,13 @@ async def test_secrets_are_never_served(api, layout):
             assert b"sk-live" not in response.content
 
 
+async def test_a_video_over_the_preview_cap_is_refused_but_can_be_downloaded(api, monkeypatch):
+    monkeypatch.setattr(workspace_files, "VIDEO_PREVIEW_BYTES", 4)
+    big = await api.get(f"{api.base}/raw", params={"path": "clip.mp4"})
+    assert big.status_code == 413 and code(big) == "too_large"
+    assert (await api.get(f"{api.base}/download", params={"path": "clip.mp4"})).status_code == 200
+
+
 async def test_folders_missing_files_and_size_caps(api, layout, monkeypatch):
     assert code(await api.get(f"{api.base}/download", params={"path": "src"})) == "not_a_file"
     assert code(await api.get(api.base, params={"path": "README.md"})) == "not_a_folder"
@@ -207,6 +225,9 @@ async def test_a_folder_downloads_as_a_zip_without_secrets_or_escapes(api, layou
         f"{root}/README.md",
         f"{root}/chart.png",
         f"{root}/blob.bin",
+        f"{root}/clip.mp4",
+        f"{root}/clip.webm",
+        f"{root}/clip.mov",
         f"{root}/readme-link.md",
         f"{root}/src/main.py",
         f"{root}/src/chart-link.png",

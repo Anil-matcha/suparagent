@@ -78,6 +78,13 @@ def local_browser_enabled() -> bool:
     return bool(settings.LOCAL_BROWSER_ENABLED) and not settings.HOST_EXECUTION_DISABLED
 
 
+def host_motion_enabled() -> bool:
+    """Whether agents with no computer get the motion graphics render tools on this machine. A hosted control plane never
+    does (it sets HOST_EXECUTION_DISABLED). An account's own sandbox may: it is that one person's machine, the same trust
+    boundary as their desktop, and its app.env opts in with HOST_MOTION_ENABLED."""
+    return bool(settings.HOST_MOTION_ENABLED) and not settings.HOST_EXECUTION_DISABLED
+
+
 logger = get_logger(__name__)
 
 HEALTH_TTL_SECONDS = 10.0
@@ -120,6 +127,11 @@ class TurnComputer:
         return note
 
     def _prompt_note(self) -> str:
+        if self.provider == "host-motion":
+            return ("You can render motion graphics on this machine through motion_status, motion_install, motion_render, motion_render_status and motion_read_playbook. "
+                    "motion_install and motion_render need the person's approval each time. Call motion_status first: its playbook folder is the one the instructions call /opt/motion, "
+                    "so read playbook files with motion_read_playbook. Render with motion_render (project folder and output file inside the workspace), then poll motion_render_status. "
+                    "You have no shell here: write project files with your file tools. Your own shell and file tools are unchanged.")
         if self.provider == "local-browser":
             return ("You also have a headless Chromium browser on this machine through browser_open, browser_snapshot, browser_read, browser_click, browser_fill, browser_type, browser_press, browser_tabs, browser_wait, browser_dialog, browser_screenshot, browser_close and browser_restart. "
                     "Browser input needs permission for this turn. Pages are reached through a filter that refuses this machine's own addresses and private networks, so local files and services cannot be opened with it. "
@@ -792,8 +804,27 @@ class ComputerService:
         return TurnComputer(computer_id=-agent_id, name="Browser", image="local", provider="local-browser", kind="browser",
                             browser_enabled=True, launch=launch, grants_dir=grants_dir)
 
+    async def attach_host_motion(self, agent_id: int, turn_id: int, workspace: str | None) -> TurnComputer | None:
+        """The motion graphics render tools on this machine, for an agent with no computer, or None when they are off.
+        One more MCP server beside the host tools, like attach_browser. The engine adapters mount it as `motion`."""
+        if not host_motion_enabled() or not workspace or not Path(workspace).is_dir():
+            return None
+        grants_dir = grants.private_dir(self.state_dir() / "grants" / f"turn-{turn_id}-{secrets.token_hex(6)}")
+        tail = ["--grants", str(grants_dir), "--workspace", str(workspace)]
+        if getattr(sys, "frozen", False):
+            # The packaged app is one executable; desktop_main.py routes --host-motion-mcp to the server and
+            # points SUPARAGENT_MOTION_PLAYBOOK at the bundled playbook.
+            launch = McpLaunch(sys.executable, ["--host-motion-mcp", *tail], {})
+        else:
+            env = {"PYTHONPATH": str(Path(__file__).resolve().parents[2]), "PYTHONDONTWRITEBYTECODE": "1"}
+            launch = McpLaunch(sys.executable, ["-m", "app.computers.host_motion_server", *tail], env)
+        return TurnComputer(computer_id=-agent_id, name="Motion graphics", image="local", provider="host-motion", kind="motion", launch=launch, grants_dir=grants_dir)
+
     async def release_turn(self, binding: TurnComputer | None, turn_id: int) -> None:
         if binding is None:
+            return
+        if binding.provider == "host-motion":
+            shutil.rmtree(binding.grants_dir, ignore_errors=True)
             return
         if binding.provider == "local-browser":
             state = self.state_dir() / f"browser-{-binding.computer_id}"

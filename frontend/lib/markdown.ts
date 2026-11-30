@@ -102,6 +102,23 @@ export function workspaceRelativePath(path: string, workspacePath: string | null
   return relative;
 }
 
+const VIDEO_PATH = /\.(mp4|webm|mov)$/i;
+
+export function isVideoPath(path: string): boolean {
+  return VIDEO_PATH.test(path);
+}
+
+// The workspace-relative path for something an answer wrote in code or as a link target, when it is a video
+// the player can fetch: an absolute path inside the workspace, or a plain relative path with no `..` part.
+// The server still checks containment; this only decides whether to offer a player.
+export function workspaceVideoPath(text: string, workspacePath: string | null): string | null {
+  const path = text.trim();
+  if (!path || /[\s<>"'`]/.test(path.replace(/ /g, "")) || !isVideoPath(path)) return null;
+  if (path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path)) return workspaceRelativePath(path, workspacePath);
+  const parts = path.replaceAll("\\", "/").replace(/^\.\//, "").split("/");
+  return parts.some((part) => !part || part === "." || part === "..") ? null : parts.join("/");
+}
+
 const ESCAPABLE = "\\`*_{}[]()#+-.!|~>";
 
 export function parseInline(text: string): Inline[] {

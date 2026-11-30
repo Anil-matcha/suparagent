@@ -27,10 +27,11 @@ from uuid import uuid4
 
 from app import composio_tools
 from app.computers import grants
+from app.computers.policy import MOTION_SERVER, MOTION_TOOL_PREFIX
 from app.computers.service import COMPUTER_TOOL_PREFIX
 from app.core import app_settings
 from app.core.logging import get_logger
-from app.services import engine_errors, local_claude_runner, memory_bridge
+from app.services import engine_errors, local_claude_runner, memory_bridge, pages_bridge
 from app.services.local_approval_broker import (
     DENY_BY_USER,
     DENY_CANCELLED,
@@ -125,6 +126,16 @@ def _issue_permit(ctx: TurnContext, handle: ApprovalHandle, tool_input: dict, na
     """For an allowed computer call, the one-use permit the computer's MCP
     server must find before it runs the call. Other calls need none."""
     tool = getattr(handle, "tool", None) or ""
+    if tool.startswith(MOTION_TOOL_PREFIX):
+        # The motion server has its own grants folder; without it the call is refused, not run unpermitted.
+        if ctx.host_motion is None:
+            return False
+        try:
+            grants.issue(ctx.host_motion.grants_dir, tool[len(MOTION_TOOL_PREFIX):], tool_input)
+            return True
+        except OSError:
+            logger.exception("could not write a motion permit", thread_id=ctx.thread_id)
+            return False
     target = ctx.computer if ctx.computer is not None else ctx.browser
     if target is None or not tool.startswith(COMPUTER_TOOL_PREFIX):
         return True
@@ -234,7 +245,7 @@ class ClaudeAdapter:
         # The memory search is an MCP tool asked about like any other: the turn
         # then runs with approvals, but with the host's own tools off unless
         # they were on already.
-        tools = host_tools or ctx.memory_launch is not None or ctx.composio_launch is not None or ctx.browser is not None or ctx.community_launch is not None
+        tools = host_tools or ctx.memory_launch is not None or ctx.pages_launch is not None or ctx.composio_launch is not None or ctx.browser is not None or ctx.host_motion is not None or ctx.community_launch is not None
         attempt = await self._attempt(ctx, sink, gate, resume=ctx.resume, tools=tools, host_tools=host_tools)
         if attempt.already_in_use and not attempt.resume and not ctx.aborted:
             attempt = await self._attempt(ctx, sink, gate, resume=True, tools=tools, host_tools=host_tools)
@@ -420,11 +431,17 @@ class ClaudeAdapter:
             # Beside the host tools, not in place of them; --strict-mcp-config keeps every other server out.
             servers[local_claude_runner.COMPUTER_SERVER] = ctx.browser.launch
             notes.append(ctx.browser.prompt_note())
+        if ctx.host_motion is not None:
+            servers[MOTION_SERVER] = ctx.host_motion.launch
+            notes.append(ctx.host_motion.prompt_note())
         if ctx.team_launch is not None:
             servers["team"] = ctx.team_launch
         if ctx.memory_launch is not None:
             servers["memory"] = ctx.memory_launch
             notes.append(memory_bridge.TOOL_NOTE)
+        if ctx.pages_launch is not None:
+            servers["pages"] = ctx.pages_launch
+            notes.append(pages_bridge.TOOL_NOTE)
         if ctx.composio_launch is not None:
             servers["composio"] = ctx.composio_launch
             if not ctx.routine_uninterrupted:
@@ -445,7 +462,7 @@ class ClaudeAdapter:
             extra["images"] = ctx.images
         approval_mode = ctx.approval_mode
         if approval_mode == "approve_for_me" and any((
-            ctx.computer, ctx.browser, ctx.team_launch,
+            ctx.computer, ctx.browser, ctx.host_motion, ctx.team_launch,
             ctx.composio_launch, ctx.community_launch,
         )):
             # These tools have app-level grants and must keep reaching their

@@ -141,3 +141,9 @@ def test_the_claude_not_found_message_names_what_each_kind_of_install_actually_r
     assert "Settings" in desktop and "LOCAL_CLAUDE_CLI_PATH" not in desktop
     assert "Check again" in desktop
 
+
+
+def test_the_desktop_profile_turns_the_host_motion_route_on(tmp_path):
+    # Under the profile the environment is ignored, so the profile itself carries the switch.
+    assert make_profile(tmp_path).settings()["HOST_MOTION_ENABLED"] is True
+    assert Settings().HOST_MOTION_ENABLED is False  # everywhere else it stays off by default

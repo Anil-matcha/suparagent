@@ -198,6 +198,9 @@ class TurnContext:
     # The browser on this machine (TurnComputer, provider "local-browser") for an agent with no computer. Unlike
     # `computer` it adds one MCP server and leaves the host tools as they are.
     browser: object | None = None
+    # The motion graphics render tools on this machine (TurnComputer, provider "host-motion"), mounted as their own MCP
+    # server "motion" so they can sit beside `browser`. None unless HOST_MOTION_ENABLED and the agent has no computer.
+    host_motion: object | None = None
     # The engine's saved configuration (app/services/engine_config.py), for an
     # engine that has one: an ACP command, an endpoint and its key. Never
     # logged, stored in events or returned by the API.
@@ -207,6 +210,8 @@ class TurnContext:
     # The MCP server giving the turn the agent's past-conversation search
     # (memory_bridge.py), when the engine can mount one.
     memory_launch: object | None = None
+    # The MCP server giving the turn the inline page tools (pages_bridge.py).
+    pages_launch: object | None = None
     # The MCP server giving the turn read access to connected apps (composio_bridge.py)
     # and the apps it was started for. Both None unless the agent was allowed some.
     composio_launch: object | None = None

@@ -3,7 +3,8 @@
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from "react";
 import { copyToClipboard } from "@/lib/clipboard";
 import { api, ApiError } from "@/lib/api";
-import { parseMarkdown, workspaceRelativePath, type Block, type Inline } from "@/lib/markdown";
+import { isVideoPath, parseMarkdown, workspaceRelativePath, workspaceVideoPath, type Block, type Inline } from "@/lib/markdown";
+import { WorkspaceVideo } from "./WorkspaceVideo";
 
 const WorkspaceDownloadContext = createContext<{ threadId: number | null; workspacePath: string | null }>({
   threadId: null,
@@ -48,6 +49,19 @@ function WorkspaceFileDownload({ path, children }: { path: string; children: Rea
         {downloading && <span className="ml-1 text-xs no-underline">Downloading…</span>}
       </button>
       {error && <span role="alert" className="ml-1 text-xs text-danger">{error}</span>}
+      {isVideoPath(relative) && <WorkspaceVideo threadId={threadId} path={relative} />}
+    </>
+  );
+}
+
+// `code` in an answer; a video file inside the workspace also gets a player under it.
+function InlineCode({ text }: { text: string }) {
+  const { threadId, workspacePath } = useContext(WorkspaceDownloadContext);
+  const relative = threadId === null ? null : workspaceVideoPath(text, workspacePath);
+  return (
+    <>
+      <code className="rounded bg-code px-1 py-0.5 font-mono text-[0.85em]">{text}</code>
+      {threadId !== null && relative !== null && <WorkspaceVideo threadId={threadId} path={relative} />}
     </>
   );
 }
@@ -58,11 +72,7 @@ function renderInline(nodes: Inline[]): ReactNode {
       case "text":
         return <Fragment key={i}>{node.text}</Fragment>;
       case "code":
-        return (
-          <code key={i} className="rounded bg-code px-1 py-0.5 font-mono text-[0.85em]">
-            {node.text}
-          </code>
-        );
+        return <InlineCode key={i} text={node.text} />;
       case "strong":
         return <strong key={i}>{renderInline(node.children)}</strong>;
       case "em":
