@@ -1,6 +1,6 @@
 "use client";
 
-import { outcomeLabel, pauseReasonLabel, spendLine } from "@/lib/spend";
+import { outcomeLabel, pauseReasonLabel, runRecordView, spendLine } from "@/lib/spend";
 import { Select } from "@/components/ui/Select";
 
 import { Dialog } from "@/components/ui/Dialog";
@@ -308,6 +308,19 @@ function RunHistory({ routine, onClose, onOpen }: { routine: Routine; onClose: (
               {run.outcome === "no_change" && <p className="mt-1 text-xs text-muted">No changes · checks retained in history</p>}
               {run.outcome === "partial" && <p className="mt-1 text-xs text-warning">{outcomeLabel("partial")}</p>}
               {spendLine(run.outcome_details) && <p className="mt-1 text-xs text-muted">{spendLine(run.outcome_details)}</p>}
+              {(() => {
+                const rec = runRecordView(run.outcome_details);
+                if (!rec) return null;
+                return (
+                  <div className="mt-1 space-y-0.5 text-xs text-muted">
+                    {rec.produced && <p>Produced: {rec.produced}</p>}
+                    {rec.funnel && <p>Funnel: {rec.funnel}</p>}
+                    {rec.costPerUsable && <p>{rec.costPerUsable}</p>}
+                    {rec.blocker && <p>Blocked: {rec.blocker}</p>}
+                    {rec.spendWarning && <p className="text-warning">{rec.spendWarning}</p>}
+                  </div>
+                );
+              })()}
               {(run.error || run.result) && (
                 <p className={`mt-1 line-clamp-3 whitespace-pre-wrap text-xs ${run.error ? "text-danger" : "text-muted"}`}>{run.error || run.result}</p>
               )}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { centsToDollars, dollarsToCents, limitSourceLabel, limitsSentence, outcomeLabel, pauseReasonLabel, saveFailureMessage, spendLine } from './spend.ts';
+import { centsToDollars, dollarsToCents, limitSourceLabel, limitsSentence, outcomeLabel, pauseReasonLabel, runRecordView, saveFailureMessage, spendLine } from './spend.ts';
 
 test('cents show as dollars with two decimals', () => {
   assert.equal(centsToDollars(50), '$0.50');
@@ -63,4 +63,14 @@ test('a failed save reads as a plain sentence for each status', () => {
   assert.match(saveFailureMessage(409, ''), /cannot be changed right now/);
   assert.equal(saveFailureMessage(500, 'Boom'), 'Boom');
   assert.equal(saveFailureMessage(500, null), 'Could not save the limits.');
+});
+
+test('a saved run record reads as short lines and flags a spend gap', () => {
+  assert.equal(runRecordView(null), null);
+  assert.equal(runRecordView({ spend: { cents: 5, calls: 1, refused: [] } }), null);
+  const view = runRecordView({ record: { produced: '20 verified contacts', funnel: [{ stage: 'matched', count: 50 }, { stage: 'verified', count: 20 }], cost_per_usable_usd: 0.12, spend_check: { status: 'mismatch', ledger_cents: 233 } } });
+  assert.equal(view.funnel, 'matched 50 → verified 20');
+  assert.equal(view.costPerUsable, '$0.12 per usable result');
+  assert.match(view.spendWarning, /\$2\.33/);
+  assert.equal(runRecordView({ record: { spend_check: { status: 'match' } } }).spendWarning, null);
 });
