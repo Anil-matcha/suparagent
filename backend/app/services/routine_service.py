@@ -211,14 +211,8 @@ def parse_mail_paragraph(prompt: str | None) -> tuple[list[str], int] | None:
     return None
 
 
-async def report_outcome(db, owner_id: str, active_run, outcome: str, reason: str | None = None) -> dict:
-    """An explicit agent request; settlement independently checks durable evidence.
-
-    Text, provider results and source-supplied markers never enter this path.
-    Only the active turn's existing, authenticated tool bridge may call it.
-    """
-    if outcome not in ("no_change", "source_failed") or (outcome == "source_failed" and not reason):
-        raise InvalidRoutine("Choose no_change or source_failed with a reason.")
+async def _active_routine_run(db, owner_id: str, active_run) -> RoutineRun:
+    """The routine run this turn belongs to, locked, or InvalidRoutine. Only the active turn's own authenticated tool bridge can pass this."""
     await begin_write(db)
     run_id = getattr(active_run, "routine_run_id", None)
     run = await db.get(RoutineRun, run_id, with_for_update=True) if run_id else None
@@ -229,13 +223,94 @@ async def report_outcome(db, owner_id: str, active_run, outcome: str, reason: st
             or run.turn_id != active_run.turn_id or run.state not in ("running", "needs_input")
             or not turn or turn.thread_id != run.thread_id or turn.status != "running" or turn.owner_token != active_run.owner_token):
         raise InvalidRoutine("This tool is available only inside its active routine run.")
+    return run
+
+
+async def report_outcome(db, owner_id: str, active_run, outcome: str, reason: str | None = None) -> dict:
+    """An explicit agent request; settlement independently checks durable evidence.
+
+    Text, provider results and source-supplied markers never enter this path.
+    Only the active turn's existing, authenticated tool bridge may call it.
+    """
+    if outcome not in ("no_change", "source_failed") or (outcome == "source_failed" and not reason):
+        raise InvalidRoutine("Choose no_change or source_failed with a reason.")
+    run = await _active_routine_run(db, owner_id, active_run)
     previous = run.outcome_details or {}
     # A failure declaration cannot be replaced by a later silence request.
     if previous.get("requested") != "source_failed":
-        run.outcome_details = {"requested": outcome, "reason": _clip(reason, ERROR_CHARS)}
+        run.outcome_details = {**previous, "requested": outcome, "reason": _clip(reason, ERROR_CHARS)}
     await db.commit()
     return {"recorded": True, "requested": run.outcome_details["requested"],
             "note": "This is an outcome request, not verification. Keep useful reports, questions and receipts visible. For no_change, end without final text only after every required source succeeded."}
+
+
+RUN_RECORD_OUTCOMES = ("done", "partial", "failed", "skipped")
+RUN_RECORD_KEYS = {"outcome", "spend_usd", "paid_calls", "produced", "funnel", "cost_per_usable_usd", "lookups", "blocker"}
+MAX_FUNNEL_STAGES, MAX_LOOKUPS = 12, 20
+
+
+def _record_number(value, name: str, *, integer: bool = False, ceiling: float = 1_000_000_000):
+    if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)) or not 0 <= value <= ceiling:
+        raise InvalidRoutine(f"{name} must be a number from 0 to {int(ceiling)}.")
+    return value if integer else round(float(value), 4)
+
+
+def _record_text(value, name: str, limit: int, *, required: bool = False) -> str | None:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or (required and not value.strip()) or len(value) > limit:
+        raise InvalidRoutine(f"{name} must be text of at most {limit} characters.")
+    return value.strip()
+
+
+def validate_run_record(args: dict) -> dict:
+    """The worker's end-of-run record (shared run rule 9) as checked data. Everything here is the agent's own report."""
+    if not isinstance(args, dict) or set(args) - RUN_RECORD_KEYS:
+        raise InvalidRoutine("Unrecognised fields in the run record.")
+    if args.get("outcome") not in RUN_RECORD_OUTCOMES:
+        raise InvalidRoutine("outcome must be done, partial, failed or skipped.")
+    funnel = args.get("funnel", [])
+    lookups = args.get("lookups", [])
+    if not isinstance(funnel, list) or len(funnel) > MAX_FUNNEL_STAGES or not isinstance(lookups, list) or len(lookups) > MAX_LOOKUPS:
+        raise InvalidRoutine(f"funnel takes at most {MAX_FUNNEL_STAGES} stages and lookups at most {MAX_LOOKUPS}.")
+    record: dict = {
+        "outcome": args["outcome"],
+        "spend_usd": _record_number(args.get("spend_usd", 0), "spend_usd", ceiling=100_000),
+        "paid_calls": _record_number(args.get("paid_calls", 0), "paid_calls", integer=True, ceiling=100_000),
+        "produced": _record_text(args.get("produced"), "produced", 300),
+        "blocker": _record_text(args.get("blocker"), "blocker", 300),
+        "funnel": [],
+        "lookups": [],
+    }
+    if args.get("cost_per_usable_usd") is not None:
+        record["cost_per_usable_usd"] = _record_number(args["cost_per_usable_usd"], "cost_per_usable_usd", ceiling=100_000)
+    for stage in funnel:
+        if not isinstance(stage, dict) or set(stage) != {"stage", "count"}:
+            raise InvalidRoutine("Each funnel stage is {stage, count}.")
+        record["funnel"].append({"stage": _record_text(stage["stage"], "stage", 60, required=True),
+                                 "count": _record_number(stage["count"], "count", integer=True)})
+    for lookup in lookups:
+        if not isinstance(lookup, dict) or set(lookup) - {"task", "date", "headline", "miss_charged"} or "task" not in lookup:
+            raise InvalidRoutine("Each lookup is {task, date, headline, miss_charged}.")
+        charged = lookup.get("miss_charged")
+        if charged is not None and not isinstance(charged, bool):
+            raise InvalidRoutine("miss_charged must be true, false or left out.")
+        record["lookups"].append({"task": _record_text(lookup["task"], "task", 80, required=True),
+                                  "date": _record_text(lookup.get("date"), "date", 20),
+                                  "headline": _record_text(lookup.get("headline"), "headline", 200),
+                                  "miss_charged": charged})
+    return record
+
+
+async def record_run(db, owner_id: str, active_run, args: dict) -> dict:
+    """Store the worker's own end-of-run record on its routine run. It is a report, never evidence:
+    the verified spend line from the ledger is added separately at settlement and stays the authority."""
+    record = validate_run_record(args)
+    run = await _active_routine_run(db, owner_id, active_run)
+    record["recorded_at"] = datetime.now(UTC).isoformat()
+    run.outcome_details = {**(run.outcome_details or {}), "record": record}
+    await db.commit()
+    return {"recorded": True, "note": "Saved as your report of this run. The app checks spend separately; the last record you save replaces an earlier one."}
 
 
 async def _verified_no_change(db, run, actions) -> tuple[bool, list[dict]]:
@@ -260,7 +335,7 @@ async def _verified_no_change(db, run, actions) -> tuple[bool, list[dict]]:
     if await db.scalar(select(Approval.id).where(Approval.turn_id == run.turn_id, Approval.status == "pending").limit(1)):
         return False, checked
     events = list((await db.scalars(select(Event).where(Event.turn_id == run.turn_id))).all())
-    allowed_tools = {"mcp__composio__" + name for name, _ in grants} | {"mcp__team__routine_report_outcome"}
+    allowed_tools = {"mcp__composio__" + name for name, _ in grants} | {"mcp__team__routine_report_outcome", "mcp__team__routine_record_run"}
     for event in events:
         data = event.data or {}
         if event.type == "tool.started" and data.get("name") not in allowed_tools:
