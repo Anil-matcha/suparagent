@@ -162,6 +162,9 @@ class Template:
     # Worker fields (all empty or default for an ordinary role).
     routines: tuple[TemplateRoutine, ...] = ()
     suggested_tools: tuple[str, ...] = ()
+    # Connected-app keys (see `composio_catalog`) whose read-only tools a skill uses when granted. Structured data
+    # shown at hire as an optional "works better with" line; never part of the worker's instructions.
+    suggested_apps: tuple[str, ...] = ()
     setup_depth: str = "express"
     setup_text: str | None = None
     uses_run_rules: bool = False
@@ -1047,6 +1050,7 @@ One pipeline note in the worker's notes: the counts, the rule comparison, the st
         example_requests=("Where should I start with SEO?", "Which of my pages are slipping, and what should I update?", "Do AI assistants mention us, and which competitor links should I chase?",),
         requires=("muapi",),
         suggested_tools=MUAPI_TOOLS,
+        suggested_apps=("google_search_console", "google_analytics"),
         setup_depth="standard",
         setup_text="""\
 1. What do you sell, and to whom?
@@ -1683,6 +1687,7 @@ One creator list in the worker's notes. You never follow, message or contact any
         example_requests=("Plan keywords and rough bid ranges for my next campaign.", "What ad copy are my competitors running?", "Read this week's ad numbers and list what to change.",),
         requires=("muapi",),
         suggested_tools=MUAPI_TOOLS + MUAPI_MEDIA_TOOLS,
+        suggested_apps=("googleads", "metaads"),
         setup_depth="standard",
         setup_text="""\
 1. Which ad platforms do you use? Connect Google Ads or Meta Ads if you can; otherwise paste an export into the chat or notes.
@@ -1976,6 +1981,7 @@ One summary in the worker's notes, dated. You change nothing in any account.
         example_requests=("Check the inbox and draft replies for the hardest threads.", "What do public reviews say about us this month?", "Which help articles are we missing?",),
         requires=("muapi",),
         suggested_tools=MUAPI_TOOLS,
+        suggested_apps=("gmail",),
         setup_depth="standard",
         setup_text="""\
 1. Which Gmail label or search finds your support mail? I will ask you to connect Gmail here in the chat; if you would rather not, tell me where you will leave messages.
