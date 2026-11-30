@@ -70,3 +70,10 @@ test("every extra card a manifest lists is known, anchored and reachable from Se
     }
   }
 });
+
+test("posting tools are marked as public and never offered the scheduled-spend choice", () => {
+  const muapi = INTEGRATIONS.find((item) => item.id === "muapi");
+  const posting = muapi.capabilities.filter((c) => c.risk === "posts").map((c) => c.id);
+  assert.deepEqual(posting.sort(), ["muapi_social_cancel", "muapi_social_schedule"]);
+  for (const id of posting) assert.ok(!spendingCapabilityIds(muapi).includes(id));
+});
