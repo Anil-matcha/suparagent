@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { collaboration } from "@/lib/collaboration";
 import { loadDraft, saveDraft } from "@/lib/drafts";
 import { BusinessProfileForm } from "./BusinessProfileForm";
+import { AGENT_APPS } from "@/lib/connected-apps";
 import { WorkerGrants } from "./WorkerGrants";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
 import {
@@ -21,6 +22,7 @@ import {
   MAX_HIRE,
   newSuggestionSince,
   preTick,
+  worksBetterWith,
   requirementBadges,
   SETUP_DEPTH_LABELS,
   starterRoutinesLabel,
@@ -237,6 +239,10 @@ export function ChooseTeam({
           {busy ? "Undoing…" : "Undo"}
         </button>
         <p className="text-xs text-muted">Undo works while a worker is unchanged and has not been used.</p>
+        {receipt.workers.map((worker) => {
+          const line = worksBetterWith(catalog.templates.find((t) => t.id === worker.template_id)?.suggested_apps ?? [], AGENT_APPS);
+          return line ? <p key={worker.agent_id} className="text-xs text-muted">{worker.name}: {line}</p> : null;
+        })}
         <WorkerGrants
           workers={receipt.workers}
           suggestedTools={Object.fromEntries(catalog.templates.map((t) => [t.id, t.suggested_tools]))}
@@ -367,6 +373,7 @@ Chat with your team lead instead
                       <span className="block text-sm font-medium">{template.name}</span>
                       <span className="block text-xs text-muted">{template.role}</span>
                       <span className="mt-1 block text-xs">{template.description}</span>
+                      {worksBetterWith(template.suggested_apps ?? [], AGENT_APPS) && <span className="mt-1 block text-xs text-muted">{worksBetterWith(template.suggested_apps ?? [], AGENT_APPS)}</span>}
                       {isTicked && reasons[template.id] && <span className="mt-1 block text-xs text-muted">{reasons[template.id]}</span>}
                     </span>
                   </label>

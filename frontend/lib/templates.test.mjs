@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 import { api, ApiError } from './api.ts';
 import { addedTemplateIds, categoryLabel, LEAD_INTERVIEW_PROMPT, leadAgentId, newSuggestionSince, filterTemplates, groupByCategory, FIRST_RUN_IDS, featuredShortlist, hireableChoices, preTick, showWorkerCards, leadHelpAvailable, suggestionReasons, hireSummary, installTemplateSkills, MAX_HIRE, toggleChoice, requirementBadges, requirementLabel, skillInstallNotice, starterRoutinesLabel, uniqueAgentName } from './templates.ts';
 
-const t = (id, name, role, category, description = '') => ({ id, name, role, category, description, instructions: '', color: '#000000', example_requests: [], requires: [], available: true, missing: [], starter_notes: null, skills: [], routines: [], suggested_tools: [], setup_depth: 'express', setup_text: null });
+const t = (id, name, role, category, description = '') => ({ id, name, role, category, description, instructions: '', color: '#000000', example_requests: [], requires: [], available: true, missing: [], starter_notes: null, skills: [], routines: [], suggested_tools: [], suggested_apps: [], setup_depth: 'express', setup_text: null });
 const list = [
   t('everyday-helper', 'Helper', 'General helper', 'everyday', 'Answers questions'),
   t('work-builder', 'Builder', 'Coding partner', 'work', 'Makes small tested changes'),
@@ -214,4 +214,14 @@ test('the first-run list is the eight bundled workers and new categories have la
   assert.equal(FIRST_RUN_IDS.length, 8);
   assert.equal(categoryLabel('operations'), 'Operations');
   assert.equal(categoryLabel('growth'), 'Growth');
+});
+
+test('works-better-with line names the suggested apps and leaves out unknown ones', async () => {
+  const { worksBetterWith } = await import('./templates.ts');
+  const apps = [{ slug: 'a', label: 'App A' }, { slug: 'b', label: 'App B' }, { slug: 'c', label: 'App C' }];
+  assert.equal(worksBetterWith([], apps), '');
+  assert.equal(worksBetterWith(['zzz'], apps), '');
+  assert.equal(worksBetterWith(['a'], apps), 'Works better with App A. Optional: connect later in Settings, or skip.');
+  assert.equal(worksBetterWith(['a', 'zzz', 'b'], apps), 'Works better with App A and App B. Optional: connect later in Settings, or skip.');
+  assert.equal(worksBetterWith(['a', 'b', 'c'], apps), 'Works better with App A, App B and App C. Optional: connect later in Settings, or skip.');
 });

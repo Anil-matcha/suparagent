@@ -31,6 +31,7 @@ export type AgentTemplate = {
   skills: TemplateSkill[];
   routines: TemplateRoutine[];
   suggested_tools: string[];
+  suggested_apps: string[];
   setup_depth: SetupDepth;
   setup_text: string | null;
 };
@@ -261,4 +262,13 @@ export function preTick(suggestions: Suggestion[], templates: AgentTemplate[]): 
 
 export function suggestionReasons(suggestions: Suggestion[]): Record<string, string> {
   return Object.fromEntries(suggestions.map((s) => [s.template_id, s.reason]));
+}
+
+// The optional "works better with" line for a worker's suggested read-only apps. Unknown keys are left out, and
+// an empty list gives an empty string so nothing is shown. `apps` is the connected-app list (slug and label).
+export function worksBetterWith(slugs: string[], apps: { slug: string; label: string }[]): string {
+  const names = slugs.map((slug) => apps.find((app) => app.slug === slug)?.label).filter((name): name is string => Boolean(name));
+  if (names.length === 0) return "";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Works better with ${list}. Optional: connect later in Settings, or skip.`;
 }

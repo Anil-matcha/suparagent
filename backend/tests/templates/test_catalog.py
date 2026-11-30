@@ -409,3 +409,29 @@ def test_the_motion_skills_stay_clear_of_the_store_skill_warnings():
     for skill in catalog.get(MOTION).skills:
         for pattern, _message in agent_skills._WARNINGS:
             assert not pattern.search(skill.body), (skill.name, pattern.pattern)
+
+
+def test_suggested_apps_are_known_connected_apps_and_only_where_a_skill_names_their_tools():
+    from app.composio_catalog import APP_INFO as APPS  # the curated connected apps
+
+    by_id = {t.id: t for t in catalog.TEMPLATES}
+    for t in catalog.TEMPLATES:
+        assert len(set(t.suggested_apps)) == len(t.suggested_apps), t.id
+        for key in t.suggested_apps:
+            assert key in APPS, (t.id, key)
+    assert by_id["marketing-seo"].suggested_apps == ("google_search_console", "google_analytics")
+    assert by_id["marketing-ad-manager"].suggested_apps == ("googleads", "metaads")
+    assert by_id["support-customer-satisfaction"].suggested_apps == ("gmail",)
+    assert by_id["marketing-social-media"].suggested_apps == ()
+    # Structured data: it never adds to the worker's instructions.
+    assert all(len(t.full_instructions) <= catalog.INSTRUCTIONS_MAX for t in catalog.TEMPLATES)
+
+
+def test_the_template_response_carries_suggested_apps():
+    from app.routers import templates as router
+
+    seo = next(t for t in catalog.TEMPLATES if t.id == "marketing-seo")
+    response = router._response(seo, frozenset({"muapi"}))
+    assert response.suggested_apps == ["google_search_console", "google_analytics"]
+    plain = next(t for t in catalog.TEMPLATES if t.id == "marketing-social-media")
+    assert router._response(plain, frozenset({"muapi"})).suggested_apps == []

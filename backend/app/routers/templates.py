@@ -65,6 +65,8 @@ class TemplateResponse(BaseModel):
     skills: list[TemplateSkillResponse]
     routines: list[TemplateRoutineResponse]
     suggested_tools: list[str]
+    # Optional read-only connected apps the worker's skills use when granted (keys of the Composio catalog).
+    suggested_apps: list[str]
     setup_depth: str
     setup_text: str | None
 
@@ -103,6 +105,7 @@ def _response(template: catalog.Template, ready: frozenset[str]) -> TemplateResp
             for r in template.routines
         ],
         suggested_tools=list(template.suggested_tools),
+        suggested_apps=list(template.suggested_apps),
         setup_depth=template.setup_depth,
         setup_text=template.setup_text,
     )
