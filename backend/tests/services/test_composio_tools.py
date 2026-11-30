@@ -52,7 +52,8 @@ def test_bad_arguments_are_refused_not_dropped(name, args):
 
 def test_every_tool_is_one_fixed_tool_and_writes_are_a_short_list():
     assert tools.TOOLS and all(t.kind in {"read", "label", "write"} for t in tools.TOOLS)  # a tool's kind; the level is spelled labels
-    prefixes = {"github": "GITHUB_", "gmail": "GMAIL_", "googlecalendar": "GOOGLECALENDAR_", "googleads": "GOOGLEADS_", "metaads": "METAADS_"}
+    prefixes = {"github": "GITHUB_", "gmail": "GMAIL_", "googlecalendar": "GOOGLECALENDAR_", "googleads": "GOOGLEADS_", "metaads": "METAADS_",
+                "google_search_console": "GOOGLE_SEARCH_CONSOLE_", "google_analytics": "GOOGLE_ANALYTICS_"}
     assert all(t.slug.startswith(prefixes[t.app]) and t.slug.isupper() for t in tools.TOOLS)
     assert len({t.name for t in tools.TOOLS}) == len(tools.TOOLS)
     aliases = {slug: {t.name for t in tools.TOOLS if t.slug == slug} for slug in {t.slug for t in tools.TOOLS}}
@@ -676,3 +677,152 @@ def test_the_note_tells_a_labels_agent_what_it_can_and_cannot_do():
     assert "gmail_apply_worker_label" in note and "Worker/<word>" in note and "never remove or change a label" in note
     assert "gmail_apply_worker_label" not in tools.tool_note({"gmail": "read"})
     assert "saving a draft reply" in tools.tool_note({"gmail": "write"}) and "saving a draft reply" not in note
+
+
+# -- Search Console and Google Analytics: read-only --------------------------------------------------------------------
+
+SEARCH_TOOLS = ("searchconsole_list_sites", "searchconsole_list_sitemaps", "searchconsole_query", "searchconsole_inspect_url",
+                "analytics_list_properties", "analytics_run_report")
+SITE = "https://www.example.com/"
+
+
+def test_search_and_analytics_apps_have_only_read_tools():
+    assert {t.name for t in tools.TOOLS if t.app in ("google_search_console", "google_analytics")} == set(SEARCH_TOOLS)
+    assert all(tool(name).kind == "read" for name in SEARCH_TOOLS)
+    assert not tools.has_write_tools("google_search_console") and not tools.has_write_tools("google_analytics")
+    shown = {t["name"] for t in tools.mcp_tools({"google_search_console": "read", "google_analytics": "read"})}
+    assert set(SEARCH_TOOLS) <= shown
+    assert not {t["name"] for t in tools.mcp_tools({"google_search_console": "read"})} & {"analytics_run_report"}
+
+
+def test_search_console_query_is_rebuilt_with_fixed_defaults():
+    sent, _ = tools.clean_arguments(tool("searchconsole_query"), {
+        "site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "dimensions": ["query", "page"]})
+    assert sent == {"site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "dimensions": ["query", "page"],
+                    "row_limit": 100, "data_state": "final", "search_type": "web"}
+    domain, _ = tools.clean_arguments(tool("searchconsole_query"), {"site_url": "sc-domain:example.com", "start_date": "2026-10-01", "end_date": "2026-10-01", "row_limit": 250})
+    assert domain["site_url"] == "sc-domain:example.com" and domain["row_limit"] == 250
+
+
+@pytest.mark.parametrize("args", [
+    {},
+    {"site_url": "https://www.example.com", "start_date": "2026-10-01", "end_date": "2026-10-28"},      # no trailing slash
+    {"site_url": "file:///etc/passwd", "start_date": "2026-10-01", "end_date": "2026-10-28"},
+    {"site_url": SITE, "start_date": "2026-10-1", "end_date": "2026-10-28"},                             # not YYYY-MM-DD
+    {"site_url": SITE, "start_date": "2026-02-30", "end_date": "2026-03-01"},                            # not a day
+    {"site_url": SITE, "start_date": "2026-10-28", "end_date": "2026-10-01"},                            # backwards
+    {"site_url": SITE, "start_date": "2024-01-01", "end_date": "2026-01-01"},                            # over 500 days
+    {"site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "dimensions": ["query", "page", "date", "country"]},
+    {"site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "dimensions": ["searchAppearance"]},
+    {"site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "row_limit": 251},
+    {"site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "search_type": "discover"},
+    {"site_url": SITE, "start_date": "2026-10-01", "end_date": "2026-10-28", "dimension_filter_groups": []},   # filters are not offered
+])
+def test_search_console_query_refuses_what_does_not_fit(args):
+    with pytest.raises(tools.BadArguments):
+        tools.clean_arguments(tool("searchconsole_query"), args)
+
+
+def test_url_inspection_must_stay_inside_the_property():
+    sent, _ = tools.clean_arguments(tool("searchconsole_inspect_url"), {"site_url": SITE, "inspection_url": SITE + "blog/post"})
+    assert sent == {"site_url": SITE, "inspection_url": SITE + "blog/post"}
+    tools.clean_arguments(tool("searchconsole_inspect_url"), {"site_url": "sc-domain:example.com", "inspection_url": "https://shop.example.com/a"})
+    for args in ({"site_url": SITE, "inspection_url": "https://other.com/"}, {"site_url": SITE, "inspection_url": "https://www.example.com.evil.com/"},
+                 {"site_url": "sc-domain:example.com", "inspection_url": "https://notexample.com/"}, {"site_url": SITE, "inspection_url": "ftp://www.example.com/"},
+                 {"site_url": SITE, "inspection_url": SITE + "a b"}, {"site_url": SITE}):
+        with pytest.raises(tools.BadArguments):
+            tools.clean_arguments(tool("searchconsole_inspect_url"), args)
+
+
+def test_analytics_report_is_rebuilt_the_way_the_action_takes_it():
+    sent, _ = tools.clean_arguments(tool("analytics_run_report"), {
+        "property": "properties/123456789", "start_date": "28daysAgo", "end_date": "yesterday",
+        "metrics": ["sessions", "keyEvents"], "dimensions": ["sessionDefaultChannelGroup"], "order_by": "sessions"})
+    assert sent == {"property": "properties/123456789", "metrics": [{"name": "sessions"}, {"name": "keyEvents"}],
+                    "dimensions": [{"name": "sessionDefaultChannelGroup"}], "dateRanges": [{"startDate": "28daysAgo", "endDate": "yesterday"}],
+                    "orderBys": [{"desc": True, "metric": {"metricName": "sessions"}}], "limit": 100, "offset": 0}
+    plain, _ = tools.clean_arguments(tool("analytics_run_report"), {"property": "properties/1234", "start_date": "2026-10-01", "end_date": "2026-10-28", "metrics": ["activeUsers"]})
+    assert plain["dimensions"] == [] and "orderBys" not in plain and "start_date" not in plain
+
+
+@pytest.mark.parametrize("args", [
+    {"start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"]},                                        # no property
+    {"property": "123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"]},
+    {"property": "properties/12", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"]},           # too short
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": []},
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["exits"]},       # not a whitelisted metric
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions", "sessions"]},
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"], "dimensions": ["userGender"]},
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"], "order_by": "activeUsers"},
+    {"property": "properties/123456789", "start_date": "last week", "end_date": "today", "metrics": ["sessions"]},
+    {"property": "properties/123456789", "start_date": "2026-10-28", "end_date": "2026-10-01", "metrics": ["sessions"]},
+    {"property": "properties/123456789", "start_date": "2024-01-01", "end_date": "2026-10-01", "metrics": ["sessions"]},   # over 550 days
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"], "limit": 251},
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"], "cohortSpec": {}},
+    {"property": "properties/123456789", "start_date": "7daysAgo", "end_date": "today", "metrics": ["sessions"], "dimensionFilter": {}},
+])
+def test_analytics_report_refuses_what_does_not_fit(args):
+    with pytest.raises(tools.BadArguments):
+        tools.clean_arguments(tool("analytics_run_report"), args)
+
+
+def test_search_console_results_keep_only_the_numbers():
+    found = tools.project(tool("searchconsole_query"), {"rows": [
+        {"keys": ["running shoes", "https://www.example.com/shoes"], "clicks": 12, "impressions": 340, "ctr": 0.035, "position": 8.4, "secret": "x"}],
+        "responseAggregationType": "byPage"})
+    assert found["count"] == 1 and found["result"][0] == {"keys": ["running shoes", "https://www.example.com/shoes"], "clicks": 12,
+                                                          "impressions": 340, "ctr": 0.035, "position": 8.4}
+    assert "secret" not in json.dumps(found) and "other people" in found["notice"]
+    empty = tools.project(tool("searchconsole_query"), {"responseAggregationType": "auto"})
+    assert empty["count"] == 0 and empty["result"] == []
+    with pytest.raises(tools.BadArguments):
+        tools.project(tool("searchconsole_query"), "oops")
+    many = tools.project(tool("searchconsole_query"), {"rows": [{"keys": [str(i)], "clicks": i} for i in range(300)]})
+    assert 30 < many["count"] <= 250 and many["truncated"] is True
+
+
+def test_url_inspection_results_are_cut_to_index_facts():
+    found = tools.project(tool("searchconsole_inspect_url"), {"inspectionResult": {
+        "inspectionResultLink": "https://search.google.com/x", "indexStatusResult": {
+            "verdict": "NEUTRAL", "coverageState": "Crawled - currently not indexed", "robotsTxtState": "ALLOWED",
+            "lastCrawlTime": "2026-11-20T10:00:00Z", "googleCanonical": "https://www.example.com/a", "userCanonical": "https://www.example.com/b",
+            "referringUrls": ["https://x"], "sitemap": ["https://www.example.com/sitemap.xml"]},
+        "mobileUsabilityResult": {"verdict": "PASS"}}})
+    result = found["result"]
+    assert result["inspectionResult_indexStatusResult_coverageState"] == "Crawled - currently not indexed"
+    assert result["inspectionResult_indexStatusResult_googleCanonical"] != result["inspectionResult_indexStatusResult_userCanonical"]
+    assert "inspectionResultLink" not in json.dumps(found) and "referringUrls" not in json.dumps(found)
+
+
+def test_analytics_report_rows_are_flattened_by_header_name():
+    found = tools.project(tool("analytics_run_report"), {
+        "dimensionHeaders": [{"name": "sessionDefaultChannelGroup"}], "metricHeaders": [{"name": "sessions", "type": "TYPE_INTEGER"}, {"name": "bad name!"}],
+        "rows": [{"dimensionValues": [{"value": "Organic Search"}], "metricValues": [{"value": "120"}, {"value": "9"}]}], "rowCount": 1,
+        "metadata": {"timeZone": "America/New_York"}})
+    assert found["result"] == [{"sessionDefaultChannelGroup": "Organic Search", "sessions": "120"}]
+    assert "timeZone" not in json.dumps(found)
+    assert tools.project(tool("analytics_run_report"), {"dimensionHeaders": [], "metricHeaders": [{"name": "sessions"}]})["result"] == []
+    wrapped = tools.project(tool("analytics_run_report"), {"response_data": {"metricHeaders": [{"name": "sessions"}], "rows": [{"metricValues": [{"value": "5"}]}]}})
+    assert wrapped["result"] == [{"sessions": "5"}]
+    with pytest.raises(tools.BadArguments):
+        tools.project(tool("analytics_run_report"), ["nope"])
+
+
+def test_analytics_properties_list_the_property_ids():
+    found = tools.project(tool("analytics_list_properties"), {"accountSummaries": [
+        {"account": "accounts/1", "displayName": "Acme", "propertySummaries": [
+            {"property": "properties/111", "displayName": "Acme site", "propertyType": "PROPERTY_TYPE_ORDINARY"},
+            {"property": "properties/222", "displayName": "Acme app"}]}], "nextPageToken": "t2"})
+    assert found["result"] == [{"account": "Acme", "property": "properties/111", "property_name": "Acme site"},
+                               {"account": "Acme", "property": "properties/222", "property_name": "Acme app"}]
+    assert found["next_page_token"] == "t2" and "propertyType" not in json.dumps(found)
+    assert tools.project(tool("analytics_list_properties"), {})["result"] == []
+
+
+@pytest.mark.parametrize("name,levels,expected", [
+    ("searchconsole_query", {"google_search_console": "read"}, ("allowed", "composio_read")),
+    ("analytics_run_report", {"google_analytics": "read"}, ("allowed", "composio_read")),
+    ("analytics_run_report", {"google_search_console": "read"}, ("denied", "app_not_allowed")),
+])
+def test_search_and_analytics_policy(name, levels, expected):
+    assert composio_policy.automatic(composio_policy.PREFIX + name, "ask", levels) == expected

@@ -1101,7 +1101,7 @@ Your job this run: one brief that tells the owner which search topics to write n
 ## Steps
 
 1. Read the profile: what is sold, who for, the site and its pages, tone, competitors, priority keywords, and anything never to claim or name.
-2. Read the last brief, rank check, competitor gap report, customer-language note, seasonal calendar and finished drafts, so no topic repeats. Topics those notes suggest count as candidates.
+2. Read the last brief, rank check, competitor gap report, customer-language note, seasonal calendar and finished drafts, so no topic repeats. Topics those notes suggest count as candidates. If a Search Console tool was granted, read the owner's own queries (`searchconsole_query`, 28 days ending three days ago, by query and page): those at positions 5 to 20 with the most impressions are candidates for an existing page, and cost nothing.
 3. Use `muapi_data_api_search` to find the tasks `seo-keyword-research`, `seo-related-keywords`, `seo-keyword-overview` and `seo-google-serp`. Inspect and estimate before each paid call. Reuse figures in your notes under thirty days old and say so; pay only for older or missing data. Count close variants once, and write `unknown` for any figure a lookup did not return.
 4. Expand up to three seed keywords into ideas, then get volume for the best thirty at most.
 5. Group keywords by search intent, not wording, and map each cluster to one existing page the profile names or mark it "new page". Flag two pages that would compete for one intent. List weak or off-strategy clusters as "not now".
@@ -1152,9 +1152,9 @@ Your job this run: show what moved since last week, catch slow decay, and prepar
 ## Steps
 
 1. Read the profile for the domain, market, language and priority keywords. If it lists none, use the topics of the last keyword brief. Use at most fifty. In a scheduled run, if the last snapshot is under seven days old, spend nothing: end `skipped` and say so.
-2. Use `muapi_data_api_search` to find the task `seo-rank-track-batch`. Inspect it, get a fresh quote, then make one capped call with the domain as target. If the quote is over a limit, cut the list and quote again.
+2. If a Search Console tool was granted, read the owner's own numbers first, at no cost: `searchconsole_list_sites`, then `searchconsole_query` for 28 days ending three days ago, grouped by query and page. Label them first-party and use them for the owner's positions; pay only for competitors and keywords they miss. Only the top rows come back and rare queries are withheld, so a missing row is not "unranked". Then use `muapi_data_api_search` to find the task `seo-rank-track-batch`. Inspect it, get a fresh quote, then make one capped call with the domain as target. If the quote is over a limit, cut the list and quote again.
 3. Read the earlier snapshots in your notes. With none, this run is the baseline; say so and stop at step 7. Keep one data source per series; if the source changed, say the trend breaks there. Volume is data; difficulty is one provider's opinion, so label it so.
-4. Table: keyword, position now, last week, four weeks ago, ranking page. Show the biggest gains and losses.
+4. Table: keyword, position now, last week, four weeks ago, ranking page. Show the biggest gains and losses. If a Google Analytics tool was granted, add each slipping page's organic sessions for the same window (`analytics_list_properties`, then `analytics_run_report` by landing page) so the owner sees which losses carry traffic.
 5. Mark a page slipping when it lost five or more places across two snapshots, or left the top ten. Leave top-three pages alone. List keywords at positions 11 to 20 as quick wins and keywords outside the results as gaps.
 6. Pick at most two slipping pages. Use `seo-google-serp` for each main keyword (find, inspect, estimate first), recording query, country and date, and compare what ranks now with the page: missing sections, stale facts, weaker title. Write an update draft for each: new sections, replacement text for stale parts, a fresh meta title and description, and a "needs your check" list. Mark each `ready for the web developer`. Edit no live page.
 7. Save the full dated snapshot in your notes.
@@ -1204,11 +1204,12 @@ Your job this run: find the page problems most worth fixing.
 
 1. Read the profile for the domain and the key pages. Read the last site report. If it is under thirty days old and the key pages are unchanged, spend nothing: end `skipped` and name it.
 2. Free first: read the site's robots file and sitemap, and say whether search crawlers and AI crawlers (for example OAI-SearchBot, Claude-SearchBot, PerplexityBot) are allowed on the key pages. Blocking rules, a noindex tag or a missing sitemap come before any speed fix.
-3. Use `muapi_data_api_search` to find the task `seo-lighthouse-audit`. Inspect and estimate before each paid call.
-4. Audit at most five pages, starting with the home page, on mobile. If the quote for all five is over a limit, audit fewer and say which you left out.
-5. For each page report the performance, accessibility, best-practice and SEO scores, and the Core Web Vitals that fail.
-6. Compare with the last site check in your notes, if there is one, and say what improved or got worse.
-7. Finish with up to five fixes, ranked by effect and effort, each tied to one page; crawl access fixes rank first. Never suggest the Indexing API for ordinary pages. Change no page yourself.
+3. If Search Console tools were granted, call `searchconsole_list_sitemaps` and use `searchconsole_inspect_url` on up to five key pages (priority pages only; answers can lag by days). Report each page's coverage state and last crawl, and any page whose Google-chosen canonical differs from the declared one.
+4. Use `muapi_data_api_search` to find the task `seo-lighthouse-audit`. Inspect and estimate before each paid call.
+5. Audit at most five pages, starting with the home page, on mobile. If the quote for all five is over a limit, audit fewer and say which you left out.
+6. For each page report the performance, accessibility, best-practice and SEO scores, and the Core Web Vitals that fail.
+7. Compare with the last site check in your notes, if there is one, and say what improved or got worse.
+8. Finish with up to five fixes, ranked by effect and effort, each tied to one page; crawl access fixes rank first. Never suggest the Indexing API for ordinary pages. Change no page yourself.
 
 ## Output
 

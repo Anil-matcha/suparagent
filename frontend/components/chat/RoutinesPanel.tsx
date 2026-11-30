@@ -116,6 +116,13 @@ const ROUTINE_READ_TOOLS = [
     ["metaads_get_ad_accounts", "List ad accounts"], ["metaads_list_campaigns", "List campaigns"],
     ["metaads_get_insights", "Read performance insights"],
   ], writes: [] },
+  { app: "google_search_console", label: "Google Search Console", tools: [
+    ["searchconsole_list_sites", "List your properties"], ["searchconsole_list_sitemaps", "List a property's sitemaps"],
+    ["searchconsole_query", "Read search clicks, queries and pages"], ["searchconsole_inspect_url", "Check how Google sees one URL"],
+  ], writes: [] },
+  { app: "google_analytics", label: "Google Analytics", tools: [
+    ["analytics_list_properties", "List your properties"], ["analytics_run_report", "Run a traffic report"],
+  ], writes: [] },
 ] as const;
 
 const ROUTINE_APP_TOOL_NAMES = new Set<string>([

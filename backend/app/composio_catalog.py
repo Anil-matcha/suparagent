@@ -41,6 +41,10 @@ APP_INFO: dict[str, dict[str, str]] = {
                   "description": "Read campaign and ad performance reports. Nothing is changed or spent."},
     "metaads": {"name": "Meta Ads", "category": "Advertising & Marketing",
                 "description": "Read Facebook and Instagram ad accounts, campaigns and performance. Nothing is changed or spent."},
+    "google_search_console": {"name": "Google Search Console", "category": "Analytics",
+                              "description": "Read your own sites' search clicks, queries, sitemaps and indexing checks. Nothing is changed or submitted."},
+    "google_analytics": {"name": "Google Analytics", "category": "Analytics",
+                         "description": "Read your Google Analytics 4 traffic reports. Nothing is changed or sent."},
 }
 
 # Shown before a key is saved, and when Composio cannot be reached. Not the marketplace.
