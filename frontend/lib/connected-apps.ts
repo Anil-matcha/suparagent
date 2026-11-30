@@ -117,6 +117,16 @@ export const AGENT_APPS: { slug: string; label: string; read: string; write: str
     read: "Read ad accounts, campaigns and performance for Facebook and Instagram. It cannot change, pause or spend anything.",
     write: null,
   },
+  {
+    slug: "google_search_console", label: "Google Search Console",
+    read: "Read your own sites' search clicks, queries, sitemaps and indexing checks. It cannot change or submit anything.",
+    write: null,
+  },
+  {
+    slug: "google_analytics", label: "Google Analytics",
+    read: "Read your Google Analytics 4 properties and traffic reports. It cannot change or send anything.",
+    write: null,
+  },
 ];
 const APPS_ENGINES = new Set(["claude", "codex"]);
 
