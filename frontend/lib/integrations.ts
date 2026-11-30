@@ -60,9 +60,10 @@ export type ChannelIntegrationManifest = {
 export type IntegrationManifest = ToolIntegrationManifest | ChannelIntegrationManifest;
 
 /** The extra cards the page knows how to draw. A manifest may list only these. */
-export type IntegrationBlockId = "spoken-replies";
+export type IntegrationBlockId = "spoken-replies" | "social-posts";
 export const INTEGRATION_BLOCK_ANCHORS: Record<IntegrationBlockId, string> = {
   "spoken-replies": "setting-integration-spoken-replies",
+  "social-posts": "setting-integration-social-posts",
 };
 
 export const INTEGRATIONS: readonly IntegrationManifest[] = [
@@ -98,7 +99,7 @@ export const INTEGRATIONS: readonly IntegrationManifest[] = [
       { id: "muapi_social_schedule", label: "Schedule a public post (approved each time)", risk: "posts" },
       { id: "muapi_social_cancel", label: "Cancel a queued post", risk: "posts" },
     ],
-    blocks: ["spoken-replies"],
+    blocks: ["spoken-replies", "social-posts"],
   },
   {
     kind: "channel",
