@@ -9,7 +9,8 @@
 // A capability's risk decides what the page shows around it: "spends" means a call can use the
 // owner's money, so the page offers the "scheduled runs may spend" choice for agents that hold it.
 
-export type CapabilityRisk = "read" | "spends";
+// "posts" means a call can publish or schedule something in public under the owner's name.
+export type CapabilityRisk = "read" | "spends" | "posts";
 
 export type IntegrationCapability = {
   /** The exact tool name an agent is granted. It must match the backend's tool definition. */
@@ -59,9 +60,10 @@ export type ChannelIntegrationManifest = {
 export type IntegrationManifest = ToolIntegrationManifest | ChannelIntegrationManifest;
 
 /** The extra cards the page knows how to draw. A manifest may list only these. */
-export type IntegrationBlockId = "spoken-replies";
+export type IntegrationBlockId = "spoken-replies" | "social-posts";
 export const INTEGRATION_BLOCK_ANCHORS: Record<IntegrationBlockId, string> = {
   "spoken-replies": "setting-integration-spoken-replies",
+  "social-posts": "setting-integration-social-posts",
 };
 
 export const INTEGRATIONS: readonly IntegrationManifest[] = [
@@ -92,8 +94,12 @@ export const INTEGRATIONS: readonly IntegrationManifest[] = [
       { id: "muapi_media_search", label: "Search image, video and audio models", risk: "read" },
       { id: "muapi_media_generate", label: "Make one capped image, video or audio item", risk: "spends" },
       { id: "muapi_predict_result", label: "Check a prediction result", risk: "read" },
+      { id: "muapi_social_accounts", label: "List connected social accounts", risk: "read" },
+      { id: "muapi_social_posts", label: "List queued and published posts", risk: "read" },
+      { id: "muapi_social_schedule", label: "Schedule a public post (approved each time)", risk: "posts" },
+      { id: "muapi_social_cancel", label: "Cancel a queued post", risk: "posts" },
     ],
-    blocks: ["spoken-replies"],
+    blocks: ["spoken-replies", "social-posts"],
   },
   {
     kind: "channel",

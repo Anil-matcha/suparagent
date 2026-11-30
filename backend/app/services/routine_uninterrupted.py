@@ -5,6 +5,7 @@ from app.computers import policy as computers
 from app.db.models import Agent, Computer, Thread, Turn, CommunityMcpConnection, CommunityMcpToolGrant, MuapiToolGrant, UserCredential
 from app.db.models.routine import SCHEDULED_TRIGGERS, Routine, RoutineRun
 from app.services import safety_floor
+from app.services.muapi_data_api import PUBLIC_POSTING_TOOLS
 
 
 async def snapshot(db, owner_id, agent_id):
@@ -36,7 +37,7 @@ async def snapshot(db, owner_id, agent_id):
                        "manifest_digest": connection.manifest_digest, "tool_name": grant.tool_name,
                        "schema_digest": grant.schema_digest} for connection, grant in rows],
         "muapi": [{"tool_name": grant.tool_name, "schema_digest": grant.schema_digest}
-                  for grant in muapi_grants],
+                  for grant in muapi_grants if grant.tool_name not in PUBLIC_POSTING_TOOLS],
     }
 
 

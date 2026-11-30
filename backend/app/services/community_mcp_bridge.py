@@ -447,6 +447,13 @@ class CommunityMcpBridge:
         if item is None:
             return "Marketplace tool call"
         if item.get("kind") == "muapi":
+            if item["remote_name"] == "muapi_social_schedule" and isinstance(tool_input, dict):
+                # The card names the account, time and start of the text, so a public post is never approved blind.
+                return (f"Schedule a PUBLIC post ({muapi_data_api.listed_price_note(tool_input.get('account_id'))}) on MuAPI account "
+                        f"{str(tool_input.get('account_id'))[:12]} for {str(tool_input.get('scheduled_at'))[:40]}: "
+                        f"{str(tool_input.get('caption') or tool_input.get('media_url') or '')[:100]}")[:240]
+            if item["remote_name"] == "muapi_social_cancel" and isinstance(tool_input, dict):
+                return f"Cancel queued MuAPI post {str(tool_input.get('post_id'))[:12]}"
             return f"MuAPI direct API: {item['remote_name']}"[:200]
         if item.get("kind") == "custom":
             from urllib.parse import urlsplit

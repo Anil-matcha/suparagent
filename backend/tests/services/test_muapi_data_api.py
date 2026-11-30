@@ -145,4 +145,4 @@ def test_new_tools_are_registered_paid_guarded_and_grantable():
     assert not spend.is_guarded(api.TOOL_BY_NAME["muapi_media_search"]["inputSchema"])
     assert "max_cost_usd" in api.TOOL_BY_NAME["muapi_media_generate"]["inputSchema"]["required"]
     request = MuapiGrantRequest(tools=list(api.TOOL_BY_NAME))
-    assert len(request.tools) == len(api.TOOL_DEFINITIONS) == 7
+    assert len(request.tools) == len(api.TOOL_DEFINITIONS) == 11

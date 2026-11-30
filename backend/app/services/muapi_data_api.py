@@ -20,6 +20,8 @@ import httpx
 from app.core.config import settings
 
 API_ROOT = "https://api.muapi.ai/api/v1"
+# Connected social accounts and queued posts live under a second fixed path on the same origin.
+SOCIAL_ROOT = "https://api.muapi.ai/social"
 # MuAPI's public GET /api/v1/models and /models/{name} expose a `domain` field
 # (seo, lead_enrichment, scraping, market_data, social, sandbox; "ai" for
 # generation models). `family` is a model grouping, not the domain. Only these
@@ -113,6 +115,60 @@ TOOL_DEFINITIONS = (
                                                           "description": "Prediction request ID returned by MuAPI."}}},
     },
 )
+SOCIAL_TOOL_DEFINITIONS = (
+    {
+        "name": "muapi_social_accounts",
+        "description": "List the social accounts connected to the owner's MuAPI account (Instagram, TikTok, YouTube and others). Returns each account's id, network and name. Read-only and free. Use an id from here as account_id when scheduling a post.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {}},
+    },
+    {
+        "name": "muapi_social_posts",
+        "description": "List posts queued, published or failed on the owner's connected social accounts, newest first. Read-only and free.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+            "status": {"type": "string", "maxLength": 20, "description": "Optional status filter, such as scheduled."},
+            "account_id": {"type": "integer", "minimum": 1},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20},
+        }},
+    },
+    {
+        "name": "muapi_social_schedule",
+        "description": "Queue one post on a connected social account for a future time. It is published PUBLICLY by MuAPI at that time, so the owner approves the exact account, text, media and time on a card first. It cannot publish immediately. Instagram, TikTok, Pinterest and YouTube need a media_url; some networks accept text only. Returns the queued post id; cancel it with muapi_social_cancel before it goes out. Queuing and cancelling are free; MuAPI's listed price (about $0.02) is charged when it publishes, and the owner sees it on the card.",
+        "inputSchema": {"type": "object", "additionalProperties": False,
+                         "required": ["account_id", "scheduled_at"], "properties": {
+            "account_id": {"type": "integer", "minimum": 1, "description": "An id from muapi_social_accounts."},
+            "scheduled_at": {"type": "string", "maxLength": 40,
+                              "description": "When to publish, ISO 8601 with a timezone, such as 2026-12-05T09:00:00Z. Must be at least 5 minutes ahead and within a year."},
+            "caption": {"type": "string", "maxLength": 2200},
+            "media_url": {"type": "string", "maxLength": 2000, "description": "Public https URL of the image or video."},
+            "title": {"type": "string", "maxLength": 150},
+            "tags": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 50}},
+        }},
+    },
+    {
+        "name": "muapi_social_cancel",
+        "description": "Delete one queued or failed post by id so it is not published. The owner approves it on a card. A post that has already gone out is not affected.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["post_id"],
+                         "properties": {"post_id": {"type": "integer", "minimum": 1}}},
+    },
+)
+# MuAPI's public catalog lists a price for each publish model ("instagram-publish" ...). It is a listed price, not a
+# measured charge: queuing and cancelling cost nothing, and what a published post costs was not observed.
+_PRICE_TTL = 3600.0
+_listed: dict[str, tuple[float, float | None]] = {}  # network -> (fetched at, listed USD price)
+_account_network: dict[int, str] = {}  # account id -> network, learned when the accounts were last listed
+DEFAULT_LISTED_PRICE = 0.02
+
+
+def listed_price_note(account_id: object) -> str:
+    """Short text for an approval card: the listed price for this account's network, labelled as listed."""
+    network = _account_network.get(account_id) if isinstance(account_id, int) else None
+    price = (_listed.get(network) or (0.0, None))[1] if network else None
+    return f"listed price about ${(price if price is not None else DEFAULT_LISTED_PRICE):.2f}"
+
+
+# Public posting is never run on a routine's automatic approval: a person approves each one.
+PUBLIC_POSTING_TOOLS = frozenset({"muapi_social_schedule", "muapi_social_cancel"})
+TOOL_DEFINITIONS = TOOL_DEFINITIONS + SOCIAL_TOOL_DEFINITIONS
 TOOL_BY_NAME = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
 _lock = asyncio.Lock()
 
@@ -276,10 +332,10 @@ class MuapiDataApi:
         return None
 
     async def _request(self, method: str, path: str, *, body: dict | None = None,
-                       timeout: float = 30.0, failed_result_ok: bool = False) -> object:
-        url = f"{API_ROOT}/{path.lstrip('/')}"
-        may_spend = method == "POST" and not path.endswith("/estimate-cost")
-        if not url.startswith(API_ROOT + "/"):
+                       timeout: float = 30.0, failed_result_ok: bool = False, root: str = API_ROOT) -> object:
+        url = f"{root}/{path.lstrip('/')}"
+        may_spend = method in ("POST", "DELETE") and not path.endswith("/estimate-cost")
+        if root not in (API_ROOT, SOCIAL_ROOT) or not url.startswith(root + "/") or ".." in path:
             raise MuapiError("unsafe_endpoint", "The MuAPI request was refused.", 400, not_run=True)
         try:
             raw_body = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode() if body is not None else b""
@@ -510,4 +566,112 @@ class MuapiDataApi:
                                          failed_result_ok=True)
             return result if isinstance(result, dict) else {"result": result}
 
+        if tool_name in PUBLIC_POSTING_TOOLS or tool_name in ("muapi_social_accounts", "muapi_social_posts"):
+            return await self._social(tool_name, arguments)
+
         raise MuapiError("unknown_tool", "That MuAPI tool is not available.", 404, not_run=True)
+
+    async def _social(self, tool_name: str, arguments: dict) -> dict:
+        if tool_name == "muapi_social_accounts":
+            found = await self._request("GET", "accounts", root=SOCIAL_ROOT)
+            if not isinstance(found, list):
+                raise MuapiError("invalid_response", "MuAPI returned an unreadable account list.", 502)
+            accounts = [{"account_id": a.get("id"), "network": str(a.get("platform_name") or "")[:40].lower(),
+                         "name": str(a.get("account_name") or "")[:100], "connected": a.get("connected") is True}
+                        for a in found[:50] if isinstance(a, dict)]
+            for account in accounts:
+                if isinstance(account["account_id"], int) and re.fullmatch(r"[a-z]{1,20}", account["network"]):
+                    _account_network[account["account_id"]] = account["network"]
+                account["listed_price_usd"] = await self._listed_price(account["network"])
+            return {"accounts": accounts}
+
+        if tool_name == "muapi_social_posts":
+            status, account, limit = arguments.get("status"), arguments.get("account_id"), arguments.get("limit", 20)
+            if (status is not None and (not isinstance(status, str) or re.fullmatch(r"[a-z_]{1,20}", status) is None)
+                    or account is not None and (isinstance(account, bool) or not isinstance(account, int) or account < 1)
+                    or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50):
+                raise MuapiError("bad_arguments", "Use a simple status, a valid account id and a limit from 1 to 50.",
+                                 422, not_run=True)
+            query = [f"limit={limit}"] + ([f"status={status}"] if status else []) + ([f"account_id={account}"] if account else [])
+            found = await self._request("GET", "posts?" + "&".join(query), root=SOCIAL_ROOT)
+            if not isinstance(found, list):
+                raise MuapiError("invalid_response", "MuAPI returned an unreadable post list.", 502)
+            return {"posts": [{
+                "post_id": p.get("id"), "account_id": p.get("account_id"), "status": p.get("status"),
+                "scheduled_at": p.get("scheduled_at"), "published_at": p.get("published_at"),
+                "caption": str(p.get("caption") or "")[:200], "media_url": str(p.get("media_url") or "")[:300],
+                "error": str(p.get("error_message") or "")[:200] or None,
+            } for p in found[:limit] if isinstance(p, dict)]}
+
+        if tool_name == "muapi_social_cancel":
+            post_id = arguments.get("post_id")
+            if isinstance(post_id, bool) or not isinstance(post_id, int) or post_id < 1:
+                raise MuapiError("bad_arguments", "Give the id of a queued post.", 422, not_run=True)
+            result = await self._request("DELETE", f"posts/{post_id}", root=SOCIAL_ROOT)
+            return {"post_id": post_id, "deleted": True, "detail": _small(result)}
+
+        # muapi_social_schedule
+        account = arguments.get("account_id")
+        when = _future_time(arguments.get("scheduled_at"))
+        caption, media = arguments.get("caption", ""), arguments.get("media_url", "")
+        title, tags = arguments.get("title", ""), arguments.get("tags", [])
+        if (isinstance(account, bool) or not isinstance(account, int) or account < 1
+                or not isinstance(caption, str) or len(caption) > 2200 or not isinstance(title, str) or len(title) > 150
+                or not isinstance(media, str) or len(media) > 2000 or not (caption.strip() or media.strip())
+                or not isinstance(tags, list) or len(tags) > 30
+                or any(not isinstance(tag, str) or len(tag) > 50 for tag in tags)):
+            raise MuapiError("bad_arguments", "Give an account id and a caption or media link within the size limits.",
+                             422, not_run=True)
+        if media.strip():
+            parts = urlsplit(media.strip())
+            if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+                raise MuapiError("bad_arguments", "The media link must be a public https URL.", 422, not_run=True)
+        accounts = await self._request("GET", "accounts", root=SOCIAL_ROOT)
+        mine = next((a for a in accounts if isinstance(a, dict) and a.get("id") == account), None) if isinstance(accounts, list) else None
+        if mine is None or mine.get("connected") is not True:
+            raise MuapiError("account_not_connected",
+                             "That account is not connected on MuAPI. List the accounts and use one of those ids.", 422,
+                             not_run=True)
+        payload = _clean_input({"account_id": account, "scheduled_at": when, "caption": caption, "media_url": media.strip(),
+                                "title": title, "tags": tags})
+        queued = await self._request("POST", "publish", body=payload, timeout=90.0, root=SOCIAL_ROOT)
+        if not isinstance(queued, dict) or queued.get("status") != "scheduled" or not isinstance(queued.get("id"), int):
+            # MuAPI answered without confirming the post was queued; it may have been.
+            raise MuapiError("invalid_submission", "MuAPI did not confirm the post was queued. Check the post list before retrying.", 502)
+        return {"post_id": queued["id"], "status": "scheduled", "network": str(queued.get("platform") or "")[:40],
+                "scheduled_at": queued.get("scheduled_at"),
+                "listed_price_usd": await self._listed_price(str(mine.get("platform_name") or "").lower())}
+
+    async def _listed_price(self, network: str) -> float | None:
+        """MuAPI's listed USD price to publish on a network, or None when it cannot be read. Never raises."""
+        import time
+        if not isinstance(network, str) or re.fullmatch(r"[a-z]{1,20}", network) is None:
+            return None
+        cached = _listed.get(network)
+        if cached is not None and time.monotonic() - cached[0] < _PRICE_TTL:
+            return cached[1]
+        try:
+            found = await self._request("GET", f"models/{network}-publish", timeout=15.0)
+            price = _quote(found.get("cost")) if isinstance(found, dict) and found.get("domain") == "social" else None
+        except MuapiError:
+            price = None
+        _listed[network] = (time.monotonic(), price)
+        return price
+
+
+def _future_time(value: object) -> str:
+    """A timezone-aware ISO time from 5 minutes to a year ahead, in UTC. Anything else is refused before any request."""
+    from datetime import datetime, timedelta, timezone
+    try:
+        if not isinstance(value, str) or len(value) > 40:
+            raise ValueError
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00").replace("z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError
+    except ValueError:
+        raise MuapiError("bad_arguments", "scheduled_at must be an ISO 8601 time with a timezone, such as 2026-12-05T09:00:00Z.",
+                         422, not_run=True) from None
+    now = datetime.now(timezone.utc)
+    if parsed < now + timedelta(minutes=5) or parsed > now + timedelta(days=366):
+        raise MuapiError("bad_arguments", "scheduled_at must be from 5 minutes to a year from now.", 422, not_run=True)
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

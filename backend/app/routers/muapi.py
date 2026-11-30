@@ -147,3 +147,51 @@ async def save_grants(agent_id: int, payload: MuapiGrantRequest, response: Respo
                 ))
             await db.commit()
     return {"tool_names": selected}
+
+
+async def _social_call(db: AsyncSession, tool: str, arguments: dict) -> dict:
+    """Run one social tool for the owner with the saved key, on the same code path an agent uses."""
+    key = await _api_key(db)
+    if key is None:
+        raise HTTPException(409, detail={"error_code": "credential_required"})
+    try:
+        return await muapi_data_api.MuapiDataApi(key)._social(tool, arguments)
+    except muapi_data_api.MuapiError as exc:
+        raise HTTPException(exc.status if 400 <= exc.status < 600 else 502,
+                            detail={"error_code": exc.code, "message": str(exc)}) from None
+
+
+# What the owner sees and can undo. Scheduling itself stays with agents, behind an approval card.
+@router.get("/social/accounts")
+async def social_accounts(response: Response, db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    return await _social_call(db, "muapi_social_accounts", {})
+
+
+@router.get("/social/posts")
+async def social_posts(response: Response, status: str | None = None, db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    return await _social_call(db, "muapi_social_posts", {"limit": 50, **({"status": status} if status else {})})
+
+
+class SocialScheduleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: int = Field(ge=1)
+    scheduled_at: str = Field(max_length=40)
+    caption: str = Field(default="", max_length=2200)
+    media_url: str = Field(default="", max_length=2000)
+    title: str = Field(default="", max_length=150)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+
+
+@router.post("/social/posts")
+async def social_schedule(payload: SocialScheduleRequest, response: Response, db: AsyncSession = Depends(get_db)):
+    """The owner queues a post by hand. Same checks as an agent's call; the person is the approval."""
+    response.headers["Cache-Control"] = "no-store"
+    return await _social_call(db, "muapi_social_schedule", payload.model_dump())
+
+
+@router.delete("/social/posts/{post_id}")
+async def social_cancel(post_id: int, response: Response, db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    return await _social_call(db, "muapi_social_cancel", {"post_id": post_id})

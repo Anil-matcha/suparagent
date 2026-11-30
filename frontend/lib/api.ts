@@ -1358,6 +1358,15 @@ export const api = {
     request<{ tool_names: string[] }>(`/integrations/muapi/agents/${agentId}/grants`, {
       method: "PUT", body: JSON.stringify({ tools }),
     }),
+  // Social posts queued through MuAPI. The owner can look and cancel; scheduling is done by an agent behind an approval card.
+  getMuapiSocialAccounts: () => request<{ accounts: MuapiSocialAccount[] }>("/integrations/muapi/social/accounts"),
+  getMuapiSocialPosts: () => request<{ posts: MuapiSocialPost[] }>("/integrations/muapi/social/posts"),
+  scheduleMuapiSocialPost: (post: { account_id: number; scheduled_at: string; caption: string; media_url: string }) =>
+    request<{ post_id: number; status: string; scheduled_at: string }>("/integrations/muapi/social/posts", {
+      method: "POST", body: JSON.stringify(post),
+    }),
+  cancelMuapiSocialPost: (postId: number) =>
+    request<{ post_id: number; deleted: boolean }>(`/integrations/muapi/social/posts/${postId}`, { method: "DELETE" }),
   // The Slack channel. Both tokens are write-only: no route ever returns one.
   getSlackIntegration: () => request<SlackStatus>("/integrations/slack"),
   saveSlackIntegration: (botToken: string, appToken: string) =>
@@ -2195,3 +2204,9 @@ async function requestSpeech(body: { text: string; voice?: string }, signal?: Ab
 }
 
 export { ApiError };
+
+export type MuapiSocialAccount = { account_id: number; network: string; name: string; connected: boolean; listed_price_usd: number | null };
+export type MuapiSocialPost = {
+  post_id: number; account_id: number; status: string; scheduled_at: string | null; published_at: string | null;
+  caption: string; media_url: string; error: string | null;
+};
