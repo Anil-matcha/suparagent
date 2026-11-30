@@ -59,6 +59,7 @@ platform and release qualification limits.
   is used through a general search-and-run pair where you approve every call.
   Changes ask on a card and are never retried. See
   [connected apps](CONNECTED_APPS.md).
+- **Scheduled social posts.** With a MuAPI key and a social account connected on MuAPI, an agent can queue a public post for a later time (you approve each one on a card), and a Social posts card in Settings lists your accounts and posts, schedules one by hand and cancels a queued one. Nothing is published immediately. See [MuAPI](CONNECTED_APPS.md#muapi-settings--integrations).
 
 ## Routines, access and distribution
 
