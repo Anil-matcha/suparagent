@@ -119,6 +119,12 @@ function tooSoon(date: Date): boolean {
   return date.getTime() <= Date.now() + 5 * 60_000;
 }
 
+// MuAPI's listed price to publish on a network. It is not a measured charge: queuing and cancelling are free,
+// and the real amount is taken when MuAPI publishes.
+function listedPrice(price: number | null | undefined): string {
+  return typeof price === "number" ? `listed price about $${price.toFixed(2)} per post` : "price not listed";
+}
+
 function when(value: string | null): string {
   if (!value) return "";
   const date = new Date(value);
@@ -226,7 +232,7 @@ function SocialPostsCard() {
           ) : (
             <ul className="mt-1 space-y-1 text-sm">
               {accounts.map((account) => (
-                <li key={account.account_id}>{account.network} · {account.name || "unnamed"} · id {account.account_id}{account.connected ? "" : " (disconnected)"}</li>
+                <li key={account.account_id}>{account.network} · {account.name || "unnamed"} · id {account.account_id}{account.connected ? "" : " (disconnected)"} · <span className="text-muted">{listedPrice(account.listed_price_usd)}</span></li>
               ))}
             </ul>
           )}
@@ -262,6 +268,7 @@ function SocialPostsCard() {
               <div className="space-y-2 rounded-md border border-line p-2 text-sm">
                 <p>Publish <strong>publicly</strong> on {chosen?.network} · {chosen?.name || `id ${chosen?.account_id}`} at {when_?.toLocaleString()}?</p>
                 {form.caption && <p className="whitespace-pre-wrap break-words text-muted">{form.caption}</p>}
+                <p className="text-xs text-muted">Scheduling and cancelling are free. MuAPI&apos;s {listedPrice(chosen?.listed_price_usd)} is charged when it publishes; the real amount can differ.</p>
                 <div className="flex gap-2">
                   <button type="button" disabled={busy} onClick={() => void schedule()} className={BUTTON}>Schedule post</button>
                   <button type="button" disabled={busy} onClick={() => setReview(false)} className={BUTTON}>Edit</button>

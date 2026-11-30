@@ -132,7 +132,7 @@ SOCIAL_TOOL_DEFINITIONS = (
     },
     {
         "name": "muapi_social_schedule",
-        "description": "Queue one post on a connected social account for a future time. It is published PUBLICLY by MuAPI at that time, so the owner approves the exact account, text, media and time on a card first. It cannot publish immediately. Instagram, TikTok, Pinterest and YouTube need a media_url; some networks accept text only. Returns the queued post id; cancel it with muapi_social_cancel before it goes out.",
+        "description": "Queue one post on a connected social account for a future time. It is published PUBLICLY by MuAPI at that time, so the owner approves the exact account, text, media and time on a card first. It cannot publish immediately. Instagram, TikTok, Pinterest and YouTube need a media_url; some networks accept text only. Returns the queued post id; cancel it with muapi_social_cancel before it goes out. Queuing and cancelling are free; MuAPI's listed price (about $0.02) is charged when it publishes, and the owner sees it on the card.",
         "inputSchema": {"type": "object", "additionalProperties": False,
                          "required": ["account_id", "scheduled_at"], "properties": {
             "account_id": {"type": "integer", "minimum": 1, "description": "An id from muapi_social_accounts."},
@@ -151,6 +151,21 @@ SOCIAL_TOOL_DEFINITIONS = (
                          "properties": {"post_id": {"type": "integer", "minimum": 1}}},
     },
 )
+# MuAPI's public catalog lists a price for each publish model ("instagram-publish" ...). It is a listed price, not a
+# measured charge: queuing and cancelling cost nothing, and what a published post costs was not observed.
+_PRICE_TTL = 3600.0
+_listed: dict[str, tuple[float, float | None]] = {}  # network -> (fetched at, listed USD price)
+_account_network: dict[int, str] = {}  # account id -> network, learned when the accounts were last listed
+DEFAULT_LISTED_PRICE = 0.02
+
+
+def listed_price_note(account_id: object) -> str:
+    """Short text for an approval card: the listed price for this account's network, labelled as listed."""
+    network = _account_network.get(account_id) if isinstance(account_id, int) else None
+    price = (_listed.get(network) or (0.0, None))[1] if network else None
+    return f"listed price about ${(price if price is not None else DEFAULT_LISTED_PRICE):.2f}"
+
+
 # Public posting is never run on a routine's automatic approval: a person approves each one.
 PUBLIC_POSTING_TOOLS = frozenset({"muapi_social_schedule", "muapi_social_cancel"})
 TOOL_DEFINITIONS = TOOL_DEFINITIONS + SOCIAL_TOOL_DEFINITIONS
@@ -561,9 +576,14 @@ class MuapiDataApi:
             found = await self._request("GET", "accounts", root=SOCIAL_ROOT)
             if not isinstance(found, list):
                 raise MuapiError("invalid_response", "MuAPI returned an unreadable account list.", 502)
-            return {"accounts": [{"account_id": a.get("id"), "network": str(a.get("platform_name") or "")[:40],
-                                  "name": str(a.get("account_name") or "")[:100], "connected": a.get("connected") is True}
-                                 for a in found[:50] if isinstance(a, dict)]}
+            accounts = [{"account_id": a.get("id"), "network": str(a.get("platform_name") or "")[:40].lower(),
+                         "name": str(a.get("account_name") or "")[:100], "connected": a.get("connected") is True}
+                        for a in found[:50] if isinstance(a, dict)]
+            for account in accounts:
+                if isinstance(account["account_id"], int) and re.fullmatch(r"[a-z]{1,20}", account["network"]):
+                    _account_network[account["account_id"]] = account["network"]
+                account["listed_price_usd"] = await self._listed_price(account["network"])
+            return {"accounts": accounts}
 
         if tool_name == "muapi_social_posts":
             status, account, limit = arguments.get("status"), arguments.get("account_id"), arguments.get("limit", 20)
@@ -619,7 +639,24 @@ class MuapiDataApi:
             # MuAPI answered without confirming the post was queued; it may have been.
             raise MuapiError("invalid_submission", "MuAPI did not confirm the post was queued. Check the post list before retrying.", 502)
         return {"post_id": queued["id"], "status": "scheduled", "network": str(queued.get("platform") or "")[:40],
-                "scheduled_at": queued.get("scheduled_at")}
+                "scheduled_at": queued.get("scheduled_at"),
+                "listed_price_usd": await self._listed_price(str(mine.get("platform_name") or "").lower())}
+
+    async def _listed_price(self, network: str) -> float | None:
+        """MuAPI's listed USD price to publish on a network, or None when it cannot be read. Never raises."""
+        import time
+        if not isinstance(network, str) or re.fullmatch(r"[a-z]{1,20}", network) is None:
+            return None
+        cached = _listed.get(network)
+        if cached is not None and time.monotonic() - cached[0] < _PRICE_TTL:
+            return cached[1]
+        try:
+            found = await self._request("GET", f"models/{network}-publish", timeout=15.0)
+            price = _quote(found.get("cost")) if isinstance(found, dict) and found.get("domain") == "social" else None
+        except MuapiError:
+            price = None
+        _listed[network] = (time.monotonic(), price)
+        return price
 
 
 def _future_time(value: object) -> str:

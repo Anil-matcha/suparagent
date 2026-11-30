@@ -13,8 +13,9 @@ def soon(**shift) -> str:
 
 
 class Fake(api.MuapiDataApi):
-    def __init__(self, connected=True, queued=None):
+    def __init__(self, connected=True, queued=None, price=0.02):
         super().__init__("key")
+        self.price = price
         self.calls = []
         self.connected = connected
         self.queued = queued if queued is not None else {"status": "scheduled", "id": 77, "platform": "instagram",
@@ -29,6 +30,10 @@ class Fake(api.MuapiDataApi):
             return [{"id": 5, "account_id": 2081, "status": "scheduled", "caption": "c" * 500,
                      "media_url": "https://x.test/a.png", "scheduled_at": "t", "published_at": None,
                      "error_message": None, "publish_result": {"internal": 1}}]
+        if path.startswith("models/"):
+            if self.price == "error":
+                raise api.MuapiError("muapi_http_404", "no", 404, not_run=True)
+            return {"name": path.split("/")[1], "domain": "social", "cost": self.price}
         if method == "POST" and path == "publish":
             return self.queued
         if method == "DELETE":
@@ -48,7 +53,8 @@ def args(**over):
 
 async def test_accounts_list_hides_platform_user_id():
     result = await Fake().call_tool("muapi_social_accounts", {})
-    assert result == {"accounts": [{"account_id": 2081, "network": "instagram", "name": "shop", "connected": True}]}
+    assert result == {"accounts": [{"account_id": 2081, "network": "instagram", "name": "shop", "connected": True,
+                                    "listed_price_usd": 0.02}]}
 
 
 async def test_posts_list_is_trimmed_and_uses_social_root():
@@ -62,7 +68,7 @@ async def test_posts_list_is_trimmed_and_uses_social_root():
 async def test_schedule_queues_one_post_with_a_utc_time():
     fake = Fake()
     result = await fake.call_tool("muapi_social_schedule", args(scheduled_at=soon(days=2).replace("Z", "+00:00")))
-    assert result["post_id"] == 77 and result["status"] == "scheduled"
+    assert result["post_id"] == 77 and result["status"] == "scheduled" and result["listed_price_usd"] == 0.02
     (_, root, path, body), = fake.posts_made()
     assert (root, path) == (api.SOCIAL_ROOT, "publish")
     assert body["account_id"] == 2081 and body["scheduled_at"].endswith("Z") and "title" not in body
@@ -156,5 +162,37 @@ def test_the_approval_card_names_account_time_and_text():
     bridge.aliases = {"a": {"kind": "muapi", "remote_name": "muapi_social_schedule"},
                       "b": {"kind": "muapi", "remote_name": "muapi_social_cancel"}}
     card = bridge.approval_summary("a", {"account_id": 2081, "scheduled_at": "2026-12-05T09:00:00Z", "caption": "Big sale"})
-    assert "PUBLIC" in card and "2081" in card and "2026-12-05T09:00:00Z" in card and "Big sale" in card
+    assert "PUBLIC" in card and "listed price about $0.0" in card and "2081" in card and "2026-12-05T09:00:00Z" in card and "Big sale" in card
     assert "post 7" in bridge.approval_summary("b", {"post_id": 7})
+
+
+@pytest.fixture(autouse=True)
+def fresh_price_cache():
+    api._listed.clear()
+    api._account_network.clear()
+
+
+async def test_the_price_comes_from_the_catalog_and_a_failure_never_blocks_the_tool():
+    result = await Fake(price=0.05).call_tool("muapi_social_accounts", {})
+    assert result["accounts"][0]["listed_price_usd"] == 0.05
+    api._listed.clear()
+    result = await Fake(price="error").call_tool("muapi_social_accounts", {})
+    assert result["accounts"][0]["listed_price_usd"] is None
+    api._listed.clear()
+    scheduled = await Fake(price="error").call_tool("muapi_social_schedule", args())
+    assert scheduled["status"] == "scheduled" and scheduled["listed_price_usd"] is None
+
+
+async def test_the_price_is_fetched_once_per_network_not_per_call():
+    fake = Fake()
+    await fake.call_tool("muapi_social_accounts", {})
+    await fake.call_tool("muapi_social_accounts", {})
+    assert [c for c in fake.calls if c[2].startswith("models/")] == [("GET", api.API_ROOT, "models/instagram-publish", None)]
+
+
+def test_the_card_text_says_the_price_is_listed_and_falls_back_to_the_default():
+    assert api.listed_price_note(2081) == "listed price about $0.02"
+    api._account_network[7] = "youtube"
+    api._listed["youtube"] = (0.0, 0.01)
+    assert api.listed_price_note(7) == "listed price about $0.01"
+    assert api.listed_price_note("x") == "listed price about $0.02"

@@ -2197,7 +2197,7 @@ async function requestSpeech(body: { text: string; voice?: string }, signal?: Ab
 
 export { ApiError };
 
-export type MuapiSocialAccount = { account_id: number; network: string; name: string; connected: boolean };
+export type MuapiSocialAccount = { account_id: number; network: string; name: string; connected: boolean; listed_price_usd: number | null };
 export type MuapiSocialPost = {
   post_id: number; account_id: number; status: string; scheduled_at: string | null; published_at: string | null;
   caption: string; media_url: string; error: string | null;
