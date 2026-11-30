@@ -97,3 +97,30 @@ export function spendLine(details: Record<string, unknown> | null | undefined): 
   }
   return parts.join(" · ");
 }
+
+export type RunRecordView = { produced: string | null; blocker: string | null; funnel: string | null; costPerUsable: string | null; spendWarning: string | null };
+
+// The worker's own end-of-run record, as short lines. Null when the run saved none. The spend warning appears only when
+// the worker's figures disagree with the verified ledger; the ledger line from spendLine stays the authority.
+export function runRecordView(details: Record<string, unknown> | null | undefined): RunRecordView | null {
+  const raw = details?.record;
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const stages = Array.isArray(record.funnel)
+    ? record.funnel.filter((s): s is { stage: string; count: number } => !!s && typeof (s as any).stage === "string" && typeof (s as any).count === "number")
+    : [];
+  const check = record.spend_check && typeof record.spend_check === "object" ? (record.spend_check as Record<string, unknown>) : null;
+  let spendWarning: string | null = null;
+  if (check?.status === "mismatch") {
+    const ledger = typeof check.ledger_cents === "number" ? centsToDollars(check.ledger_cents) : "the ledger amount";
+    spendWarning = `The worker's spend figures differ from the verified spend (${ledger}). Trust the verified line.`;
+  }
+  return {
+    produced: text(record.produced),
+    blocker: text(record.blocker),
+    funnel: stages.length ? stages.map((s) => `${s.stage} ${s.count}`).join(" → ") : null,
+    costPerUsable: typeof record.cost_per_usable_usd === "number" ? `${centsToDollars(Math.round(record.cost_per_usable_usd * 100))} per usable result` : null,
+    spendWarning,
+  };
+}

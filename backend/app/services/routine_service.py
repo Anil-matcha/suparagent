@@ -302,6 +302,27 @@ def validate_run_record(args: dict) -> dict:
     return record
 
 
+def spend_check(record: dict, spent: dict | None) -> dict:
+    """Compare the worker's own spend figures with the ledger. The ledger is the authority; this only flags a gap."""
+    ledger_cents = int(spent["cents"]) if spent else 0
+    ledger_calls = int(spent["calls"]) if spent else 0
+    claimed_cents = round(float(record["spend_usd"]) * 100) if record.get("spend_usd") is not None else None
+    claimed_calls = record.get("paid_calls")
+    if claimed_cents is None and claimed_calls is None:
+        return {"status": "not_reported", "ledger_cents": ledger_cents, "ledger_calls": ledger_calls}
+    off_cents = claimed_cents is not None and abs(claimed_cents - ledger_cents) > max(2, ledger_cents // 10)
+    off_calls = claimed_calls is not None and claimed_calls != ledger_calls
+    return {"status": "mismatch" if off_cents or off_calls else "match", "ledger_cents": ledger_cents,
+            "ledger_calls": ledger_calls, "claimed_cents": claimed_cents, "claimed_calls": claimed_calls}
+
+
+def _with_spend_check(details: dict | None, spent: dict | None) -> dict | None:
+    record = (details or {}).get("record")
+    if not isinstance(record, dict):
+        return details
+    return {**details, "record": {**record, "spend_check": spend_check(record, spent)}}
+
+
 async def record_run(db, owner_id: str, active_run, args: dict) -> dict:
     """Store the worker's own end-of-run record on its routine run. It is a report, never evidence:
     the verified spend line from the ledger is added separately at settlement and stays the authority."""
@@ -1651,6 +1672,8 @@ class RoutineScheduler:
         spent = await spend.run_summary(db, f"routine:{run.id}")
         if spent is not None:
             run.outcome_details = {**(run.outcome_details or {}), "spend": spent}
+        run.outcome_details = _with_spend_check(run.outcome_details, spent)
+        if spent is not None:
             if "monthly" in spent["refused"]:
                 await spend.pause_for_month_limit(db, routine)
         limited = bool(spent and spent["refused"])

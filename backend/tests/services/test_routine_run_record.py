@@ -106,6 +106,27 @@ async def test_the_record_survives_settlement_and_the_verified_spend_stays_separ
     assert "spend" not in stored.outcome_details  # nothing was paid, so the ledger adds no line
 
 
+async def test_settlement_flags_a_record_that_disagrees_with_the_ledger(world):
+    db, routine, run, turn, caller = world
+    await service.record_run(db, routine.owner_id, caller, {**GOOD, "spend_usd": 0.01, "paid_calls": 4})
+    turn.status, turn.result = "succeeded", "Done"
+    await service.RoutineScheduler()._settle(db, routine, run, turn, NOW)
+    await db.flush()
+    stored = (await db.scalars(select(RoutineRun).where(RoutineRun.id == run.id))).one()
+    check = stored.outcome_details["record"]["spend_check"]
+    assert check["status"] == "mismatch" and check["ledger_cents"] == 0 and check["claimed_calls"] == 4
+
+
+def test_spend_check_compares_with_the_ledger_and_allows_rounding():
+    ledger = {"cents": 233, "calls": 4, "refused": []}
+    assert service.spend_check({"spend_usd": 2.33, "paid_calls": 4}, ledger)["status"] == "match"
+    assert service.spend_check({"spend_usd": 2.35}, ledger)["status"] == "match"  # within two cents
+    assert service.spend_check({"spend_usd": 1.0}, ledger)["status"] == "mismatch"
+    assert service.spend_check({"paid_calls": 3}, ledger)["status"] == "mismatch"
+    assert service.spend_check({"produced": "x"}, ledger)["status"] == "not_reported"
+    assert service.spend_check({"spend_usd": 0, "paid_calls": 0}, None)["status"] == "match"
+
+
 def test_the_tool_is_listed_allowed_and_routed():
     from app.team import mcp_server
 
