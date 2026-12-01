@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.acp_adapter import InvalidConfig
-from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, MistralVibeAdapter, OpenCodeAdapter, DevinAdapter, cursor_model_id
+from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, MistralVibeAdapter, OpenCodeAdapter, DevinAdapter, KimiAdapter, cursor_model_id
 from app.services.provider_adapter import TurnContext
 from tests.services.test_acp_adapter import FakeAcp
 
@@ -364,3 +364,75 @@ def test_devin_is_off_by_default_and_on_when_listed(monkeypatch):
     assert "devin" not in default_adapters()
     monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "devin")
     assert "devin" in default_adapters()
+
+
+KIMI_SESSION = {
+    "modes": {"currentModeId": "default", "availableModes": [{"id": "default"}, {"id": "plan"}, {"id": "auto"}, {"id": "yolo"}]},
+    "configOptions": [{"id": "model", "currentValue": "k-one", "options": [{"value": "k-one"}, {"value": "k-two"}]}],
+}
+
+
+async def test_kimi_runs_acp_and_always_sets_the_default_mode(fake):
+    fake.plan(session=KIMI_SESSION)
+    result = await run(KimiAdapter(), fake, approval_mode="approve_for_me")
+    assert result.status == "succeeded" and result.model == "k-one"
+    assert next(e["argv"] for e in fake.log() if e["event"] == "argv") == ["acp"]
+    assert [c["params"]["modeId"] for c in fake.received("session/set_mode")] == ["default"]
+
+
+async def test_kimi_plan_level_uses_plan_and_never_picks_yolo_or_auto(fake):
+    fake.plan(session=KIMI_SESSION)
+    assert (await run(KimiAdapter(), fake, approval_mode="plan")).status == "succeeded"
+    assert fake.received("session/set_mode")[0]["params"]["modeId"] == "plan"
+    from app.services.acp_presets import KIMI_MODES, pick_mode
+    assert pick_mode(["auto", "yolo"], "ask", KIMI_MODES) is None
+    assert pick_mode(["auto", "yolo"], "full_access", KIMI_MODES) is None
+
+
+async def test_kimi_without_an_offered_mode_fails_before_prompt(fake):
+    fake.plan(session={"configOptions": KIMI_SESSION["configOptions"]})
+    result = await run(KimiAdapter(), fake)
+    assert result.error_code == "engine_permission_mode_unavailable" and not fake.received("session/prompt")
+
+
+async def test_kimi_model_is_set_through_the_session_option_not_argv(fake):
+    fake.plan(session=KIMI_SESSION)
+    result = await run(KimiAdapter(), fake, model="k-two")
+    assert result.status == "succeeded" and result.model == "k-two"
+    sent = fake.received("session/set_config_option")[0]["params"]
+    assert sent["configId"] == "model" and sent["value"] == "k-two"
+    assert "-m" not in next(e["argv"] for e in fake.log() if e["event"] == "argv")
+
+
+def test_kimi_accepts_no_key_and_keeps_only_program_and_model():
+    adapter = KimiAdapter()
+    saved = adapter.validate_config({"api_key": "KIMI_CANARY", "command": "kimi", "model": "k-one"}, {"api_key": "OLD"})
+    assert saved == {"command": "kimi", "model": "k-one", "api_key": None}
+    assert "KIMI_CANARY" not in str(adapter.public_config(saved)) and adapter.public_config(saved)["has_api_key"] is False
+    assert "api_key" not in [f["name"] for f in adapter.config_fields]
+
+
+async def test_kimi_sign_in_reads_only_live_credential_files(tmp_path):
+    adapter = KimiAdapter()
+    env = {"KIMI_CODE_HOME": str(tmp_path / "home")}
+    assert await adapter.signed_in(env, {}) is False
+    credentials = tmp_path / "home" / "credentials"
+    credentials.mkdir(parents=True)
+    (credentials / "kimi-code.json").write_text(json.dumps({"access_token": "", "refresh_token": ""}))
+    assert await adapter.signed_in(env, {}) is False  # a revoked sign-in is kept as an empty token file
+    (credentials / "kimi-code-env-0a1b.json").write_text("not json")
+    assert await adapter.signed_in(env, {}) is False
+    (credentials / "kimi-code-env-0a1b.json").write_text(json.dumps({"access_token": "t", "refresh_token": "r"}))
+    assert await adapter.signed_in(env, {}) is True
+    (credentials / "kimi-code-env-0a1b.json").unlink()
+    (credentials / "other.json").write_text(json.dumps({"access_token": "t"}))
+    assert await adapter.signed_in(env, {}) is False
+    assert KimiAdapter().is_auth_error(RuntimeError("Not signed in. Run kimi login."))
+
+
+def test_kimi_is_off_by_default_and_on_when_listed(monkeypatch):
+    from app.services.engine_registry import default_adapters
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    assert "kimi" not in default_adapters()
+    monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "kimi")
+    assert "kimi" in default_adapters()

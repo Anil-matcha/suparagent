@@ -490,3 +490,86 @@ class DevinAdapter(PresetAdapter):
 
     async def select_model(self, call, session_id, session, model, effort=None):
         return await select_model_option(call, session_id, session, model, effort, keep=("agent-default",))
+
+
+KIMI_MODES = {
+    # Kimi offers default, plan, auto and yolo. Auto and yolo run commands without asking, so accept-edits has no
+    # matching mode and runs as ask.
+    "ask": ("default",),
+    "accept_edits": ("default",),
+    "plan": ("plan",),
+}
+# A kimi.com login lives in credentials/kimi-code.json, a kimi.ai one in credentials/kimi-code-env-<hash>.json.
+KIMI_TOKEN_FILE = re.compile(r"^kimi-code(?:-env-[0-9a-f]+)?\.json$")
+
+
+def kimi_token_held(path):
+    """A credential file with a token in it; a sign-in the provider revoked is kept as both tokens empty."""
+    try:
+        token = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(token, dict):
+        return False
+    return not (token.get("access_token") == "" and token.get("refresh_token") == "")
+
+
+class KimiAdapter(PresetAdapter):
+    """Kimi Code over ACP (`kimi acp`), billed to the Kimi Code account `kimi login` signed in."""
+
+    key = "kimi"
+    label = "Kimi Code (experimental)"
+    default_program = "kimi"
+    # No key field: only the stored sign-in is supported until Kimi's own key variable is checked against the CLI.
+    config_fields = [
+        {"name": "model", "label": "Default model", "advanced": True},
+        {"name": "command", "label": "Program path", "advanced": True, "help": "Program only; the ACP arguments are added automatically."},
+    ]
+    credential_names = ()
+    state_dirs = ("~/.kimi-code",)
+    setup = {
+        "sign_in": "kimi login",
+        "docs_url": "https://code.kimi.com",
+        "credential": "terminal",
+        "notes": [
+            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=kimi. Install Kimi Code from its site, then run `kimi login` in a terminal.",
+            "Kimi's auto and yolo modes run commands without asking, so they are never selected: ask and accept-edits use its default mode, plan uses plan.",
+        ],
+    }
+
+    def validate_config(self, payload, current):
+        saved = super().validate_config({**payload, "api_key": None, "clear_api_key": True}, current)
+        return {"command": saved["command"], "model": saved["model"], "api_key": None}
+
+    def mode_args(self, ctx, config):
+        return ["acp"]
+
+    def child_env(self, config, ctx=None):
+        return local_claude_runner.child_env(extra_names=("KIMI_CODE_HOME",))
+
+    def credentials_dir(self, env):
+        home = env.get("KIMI_CODE_HOME") or (Path(env.get("HOME") or env.get("USERPROFILE") or Path.home()) / ".kimi-code")
+        return Path(home) / "credentials"
+
+    async def signed_in(self, env, config):
+        try:
+            names = [p for p in self.credentials_dir(env).iterdir() if KIMI_TOKEN_FILE.match(p.name)]
+        except OSError:
+            return False
+        return any(kimi_token_held(p) for p in names)
+
+    def is_auth_error(self, exc):
+        return super().is_auth_error(exc) or "kimi login" in str(exc).lower()
+
+    async def configure_session(self, call, session_id, session, ctx):
+        # Kimi reports `default` even when its own configuration runs it in yolo, so the mode is always set.
+        modes = session.get("modes") if isinstance(session.get("modes"), dict) else {}
+        offered = [m.get("id") for m in modes.get("availableModes") or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+        target = pick_mode(offered, getattr(ctx, "approval_mode", None), KIMI_MODES)
+        if not target:
+            raise InvalidConfig("The CLI did not offer a mode for this approval level.")
+        await call("session/set_mode", {"sessionId": session_id, "modeId": target}, handle_incoming=True)
+
+    async def select_model(self, call, session_id, session, model, effort=None):
+        # Kimi ignores -m when it opens an ACP session; the model option selects subscription and configured providers.
+        return await select_model_option(call, session_id, session, model, effort)

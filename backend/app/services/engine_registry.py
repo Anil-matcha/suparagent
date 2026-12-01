@@ -97,7 +97,7 @@ def default_adapters() -> dict:
         return hosted_adapters()
     from app.services.acp_adapter import AcpAdapter
     from app.services.antigravity_adapter import AntigravityAdapter
-    from app.services.acp_presets import CopilotAdapter, DevinAdapter, GeminiAdapter, CursorAdapter, MistralVibeAdapter, OpenCodeAdapter
+    from app.services.acp_presets import CopilotAdapter, DevinAdapter, GeminiAdapter, CursorAdapter, KimiAdapter, MistralVibeAdapter, OpenCodeAdapter
     from app.services.claude_adapter import ClaudeAdapter
     from app.services.codex_adapter import CodexAdapter
     from app.services.openai_chat_adapter import MuapiChatAdapter, OpenAIChatAdapter, OpenRouterAdapter
@@ -113,6 +113,7 @@ def default_adapters() -> dict:
         ("copilot", "GitHub Copilot (experimental)", CopilotAdapter),
         ("vibe", "Mistral Vibe (experimental)", MistralVibeAdapter),
         ("devin", "Devin (experimental)", DevinAdapter),
+        ("kimi", "Kimi Code (experimental)", KimiAdapter),
         ("openrouter", "OpenRouter", OpenRouterAdapter),
         ("muapi", "MuAPI", MuapiChatAdapter),
         ("acp", "ACP agent", AcpAdapter),
@@ -120,7 +121,7 @@ def default_adapters() -> dict:
     ):
         selected = os.environ.get("SUPARAGENT_PRESET_ENGINES")
         enabled = {name.strip() for name in selected.split(",")} if selected is not None else {"gemini", "cursor", "openrouter", "muapi", "antigravity"}
-        if key in {"gemini", "cursor", "opencode", "copilot", "vibe", "devin", "openrouter", "muapi", "antigravity"} and key not in enabled:
+        if key in {"gemini", "cursor", "opencode", "copilot", "vibe", "devin", "kimi", "openrouter", "muapi", "antigravity"} and key not in enabled:
             continue
         try:
             adapters[key] = factory()
