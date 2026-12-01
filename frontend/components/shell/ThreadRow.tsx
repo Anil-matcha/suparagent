@@ -115,8 +115,8 @@ export function ThreadRow({
         onClick={onNavigate}
         aria-current={selected ? "page" : undefined}
         className={cn(
-          "flex items-center gap-2.5 rounded-field py-2 pl-2 pr-10 text-sm transition-colors duration-(--dur-fast) touch:py-2.5",
-          selected ? "bg-hover" : "hover:bg-hover/60",
+          "flex items-center gap-2.5 rounded-lg py-1.5 pl-2 pr-8 text-[13px] leading-[18px] transition-colors duration-(--dur-fast) touch:py-2",
+          selected ? "bg-raised ring-1 ring-inset ring-ink/[0.06]" : "hover:bg-hover/60",
           archived && "opacity-60",
         )}
       >

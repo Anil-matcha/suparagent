@@ -11,7 +11,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Menu, MenuItem, MenuSeparator } from "@/components/ui/Menu";
 import { StatusDot } from "./StatusDot";
 
-const ROW = "flex w-full cursor-pointer items-center gap-2.5 rounded-field py-2 pl-2 pr-2 text-left text-sm transition-colors duration-(--dur-fast) touch:py-2.5";
+const ROW = "flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1.5 pl-2 pr-2 text-left text-[13px] leading-[18px] transition-colors duration-(--dur-fast) touch:py-2";
 
 // One agent in the sidebar. Settings, lead and delete live in one menu (opened by the "…"
 // button, a right-click or the ContextMenu key) instead of three icons always on show.
@@ -52,7 +52,7 @@ export function AgentRow({
       <StatusDot status={status} />
     </>
   );
-  const cls = cn(ROW, "min-w-0 flex-1", selected ? "bg-hover" : "hover:bg-hover/60", hasMenu && "pr-10");
+  const cls = cn(ROW, "min-w-0 flex-1", selected ? "bg-raised ring-1 ring-inset ring-ink/[0.06]" : "hover:bg-hover/60", hasMenu && "pr-8");
   return (
     <li
       className="group relative flex min-w-0 items-center"

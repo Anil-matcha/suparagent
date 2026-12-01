@@ -3,11 +3,12 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { CalendarClock, Database, Globe, Monitor, Settings, X } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/use-i18n";
 import {
+  CHAT_MIN_WIDTH,
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   PANEL_WIDTH_KEY,
@@ -63,59 +64,113 @@ export function WorkspacePanel({
   const t = useT();
   const [browserLive, setBrowserLive] = useState(false);
   const [width, setWidth] = useState<number>(() => readPanelWidth());
+  const [maxWidth, setMaxWidth] = useState<number>(PANEL_MAX_WIDTH);
+  const [dragging, setDragging] = useState(false);
+  const asideRef = useRef<HTMLElement>(null);
+  const latestWidthRef = useRef(width);
   const draggingRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
 
+  useEffect(() => {
+    latestWidthRef.current = width;
+  }, [width]);
+
+  useEffect(
+    () => () => {
+      if (typeof document !== "undefined") {
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      }
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!inline) return;
+    const panel = asideRef.current;
+    const row = panel?.parentElement;
+    if (!panel || !row) return;
+    const measure = () => {
+      const chat = row.querySelector<HTMLElement>(":scope > main");
+      if (!chat) return;
+      const room = Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, panel.offsetWidth + chat.offsetWidth - CHAT_MIN_WIDTH));
+      setMaxWidth(room);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [inline]);
+
+  const effectiveWidth = Math.min(maxWidth, Math.max(PANEL_MIN_WIDTH, width));
+
+  const saveWidth = (next: number) => {
+    try {
+      window.localStorage.setItem(PANEL_WIDTH_KEY, String(Math.round(next)));
+    } catch {
+      // storage unavailable
+    }
+  };
+
+  const holdCursor = (held: boolean) => {
+    if (typeof document === "undefined") return;
+    document.body.style.cursor = held ? "col-resize" : "";
+    document.body.style.userSelect = held ? "none" : "";
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    draggingRef.current = { startX: event.clientX, startWidth: width };
+    draggingRef.current = { startX: event.clientX, startWidth: effectiveWidth };
+    setDragging(true);
+    holdCursor(true);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
     const delta = draggingRef.current.startX - event.clientX;
-    const next = clampPanelWidth(draggingRef.current.startWidth + delta);
+    const next = Math.min(maxWidth, clampPanelWidth(draggingRef.current.startWidth + delta, maxWidth));
+    latestWidthRef.current = next;
     setWidth(next);
   };
 
   const onPointerUp = () => {
     if (draggingRef.current) {
       draggingRef.current = null;
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage.setItem(PANEL_WIDTH_KEY, String(width));
-        } catch {
-          // storage unavailable
-        }
-      }
+      setDragging(false);
+      holdCursor(false);
+      saveWidth(latestWidthRef.current);
     }
   };
 
   const onSeparatorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "ArrowLeft") {
-      setWidth((w) => {
-        const next = clampPanelWidth(w + 40);
-        try { window.localStorage.setItem(PANEL_WIDTH_KEY, String(next)); } catch {}
-        return next;
-      });
+      event.preventDefault();
+      const next = Math.min(maxWidth, clampPanelWidth(effectiveWidth + 40, maxWidth));
+      latestWidthRef.current = next;
+      setWidth(next);
+      saveWidth(next);
     } else if (event.key === "ArrowRight") {
-      setWidth((w) => {
-        const next = clampPanelWidth(w - 40);
-        try { window.localStorage.setItem(PANEL_WIDTH_KEY, String(next)); } catch {}
-        return next;
-      });
+      event.preventDefault();
+      const next = Math.min(maxWidth, clampPanelWidth(effectiveWidth - 40, maxWidth));
+      latestWidthRef.current = next;
+      setWidth(next);
+      saveWidth(next);
     } else if (event.key === "Home") {
-      setWidth(() => {
-        const next = PANEL_MAX_WIDTH;
-        try { window.localStorage.setItem(PANEL_WIDTH_KEY, String(next)); } catch {}
-        return next;
-      });
+      event.preventDefault();
+      latestWidthRef.current = maxWidth;
+      setWidth(maxWidth);
+      saveWidth(maxWidth);
     } else if (event.key === "End") {
-      setWidth(() => {
-        const next = PANEL_MIN_WIDTH;
-        try { window.localStorage.setItem(PANEL_WIDTH_KEY, String(next)); } catch {}
-        return next;
-      });
+      event.preventDefault();
+      latestWidthRef.current = PANEL_MIN_WIDTH;
+      setWidth(PANEL_MIN_WIDTH);
+      saveWidth(PANEL_MIN_WIDTH);
     }
   };
 
@@ -259,11 +314,13 @@ export function WorkspacePanel({
   if (inline) {
     return (
       <aside
+        ref={asideRef}
+        suppressHydrationWarning
         aria-label={agent ? `Workspace · ${agent.name}` : "Workspace"}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
         }}
-        style={{ width: `min(${width}px, 60vw)` }}
+        style={{ width: effectiveWidth }}
         className="relative flex shrink-0 flex-col border-l border-line bg-surface"
       >
         <div
@@ -271,15 +328,21 @@ export function WorkspacePanel({
           aria-orientation="vertical"
           aria-label="Resize workspace panel"
           aria-valuemin={PANEL_MIN_WIDTH}
-          aria-valuemax={PANEL_MAX_WIDTH}
-          aria-valuenow={width}
+          aria-valuemax={maxWidth}
+          aria-valuenow={effectiveWidth}
           tabIndex={0}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onKeyDown={onSeparatorKeyDown}
-          className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize select-none transition-colors hover:bg-accent/25 focus:bg-accent/35 focus:outline-none"
+          className={cn(
+            "absolute inset-y-0 -left-1.5 z-20 w-3 cursor-col-resize touch-none select-none outline-none",
+            "after:absolute after:inset-y-0 after:left-[5px] after:w-0.5 after:transition-colors",
+            dragging
+              ? "after:bg-accent"
+              : "hover:after:bg-accent/50 focus-visible:after:bg-focus",
+          )}
         />
         {header}
         {body}

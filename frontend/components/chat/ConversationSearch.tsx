@@ -66,11 +66,11 @@ export function ConversationSearch({
   return (
     <>
       <div className="px-3 pb-2">
-        <div className="relative flex items-center">
+        <div className="relative flex h-8 items-center rounded-full bg-raised/90 px-3 ring-1 ring-inset ring-ink/[0.08] transition-colors duration-(--dur-fast) focus-within:ring-accent/60">
           <Search
             size={14}
             aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 text-muted"
+            className="pointer-events-none mr-2 shrink-0 text-muted"
           />
           <input
             ref={inputRef}
@@ -85,12 +85,12 @@ export function ConversationSearch({
             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
             placeholder={t("search.placeholder")}
             aria-label={t("search.label")}
-            className="w-full rounded-field border border-line bg-raised py-1.5 pl-8 pr-3 text-sm placeholder:text-faint transition-colors duration-(--dur-fast) focus:border-accent/60 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-faint focus:outline-none"
           />
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {active ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-3 px-1 pt-1 text-xs text-muted">

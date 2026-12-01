@@ -35,6 +35,8 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { ChatHeader } from "./ChatHeader";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
+import { clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
 import { Drawer } from "@/components/ui/Drawer";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { useT } from "@/lib/use-i18n";
@@ -180,11 +182,21 @@ export function ChatApp() {
   const [listTick, setListTick] = useState(0);
   // Below the sidebar breakpoint the conversation list is a drawer.
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readSidebarWidth());
+  const [viewportWidth, setViewportWidth] = useState<number | undefined>(
+    typeof window !== "undefined" ? window.innerWidth : undefined,
+  );
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE);
   const inspectorInline = useMediaQuery(SIDEBAR_AND_PANEL_FIT);
   const forkInline = useMediaQuery("(min-width: 960px)");
   // The right-hand inspector page, kept in the address (?panel=usage) so a reload reopens it.
   const panel = parsePanel(params.get("panel"));
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const setPanel = (next: Panel | null) => router.replace(chatHref(params.toString(), next));
   const [draft, setDraft] = useState("");
   const [pendingFirstTask, setPendingFirstTask] = useState<string | null>(null);
@@ -283,6 +295,8 @@ export function ChatApp() {
   const [forkState, setForkState] = useState<{ threadId: number | null; forkId: number | null }>({ threadId: null, forkId: null });
   const forkThreadId = !panel && forkState.threadId === threadId ? forkState.forkId : null;
   const setForkThreadId = useCallback((forkId: number | null) => setForkState({ threadId, forkId }), [threadId]);
+  const rightSidebarVisible = (panel !== null && inspectorInline) || (forkThreadId !== null && forkInline);
+  const clampedSidebarWidth = clampSidebarWidth(sidebarWidth, viewportWidth, rightSidebarVisible);
 
   const [findState, setFindState] = useState<{ threadId: number | null; open: boolean }>({ threadId: null, open: false });
   const findOpen = findState.threadId === threadId ? findState.open : false;
@@ -326,11 +340,28 @@ export function ChatApp() {
   const newAgentIdRef = useRef(newAgentId);
   useLayoutEffect(() => { newAgentIdRef.current = newAgentId; }, [newAgentId]);
   const [engines, setEngines] = useState<Engine[] | null>(null);
+  const enginesRef = useRef<Engine[] | null>(null);
+  useLayoutEffect(() => { enginesRef.current = engines; }, [engines]);
   const cachedPref = readCachedPreference();
+  const useUrlAgent = params.get("agent") !== null;
   const [newProvider, setNewProvider] = useState(() => params.get("engine") || cachedPref?.provider || "claude");
-  const [newProviderOverride, setNewProviderOverride] = useState<string | null>(() => params.get("engine"));
-  const [newModel, setNewModel] = useState<string | null>(() => params.get("model") || (newAgentId === null && params.get("engine") === null ? cachedPref?.model ?? null : null));
-  const [newEffort, setNewEffort] = useState<string | null>(() => params.get("effort") || (newAgentId === null && params.get("engine") === null ? cachedPref?.effort ?? null : null));
+  const [newProviderOverride, setNewProviderOverride] = useState<string | null>(() =>
+    params.get("engine") || (!useUrlAgent ? cachedPref?.provider ?? null : null),
+  );
+  const [newModel, setNewModel] = useState<string | null>(() =>
+    params.get("model") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.model ?? null : null),
+  );
+  const [newEffort, setNewEffort] = useState<string | null>(() =>
+    params.get("effort") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.effort ?? null : null),
+  );
+  const newProviderRef = useRef(newProvider);
+  const newModelRef = useRef(newModel);
+  const newEffortRef = useRef(newEffort);
+  useLayoutEffect(() => {
+    newProviderRef.current = newProvider;
+    newModelRef.current = newModel;
+    newEffortRef.current = newEffort;
+  }, [newProvider, newModel, newEffort]);
 
   const [modelDraft, setModelDraft] = useState<{ threadId: number | null; agentId: number | null; provider: string; model: string | null; effort: string | null } | null>(null);
   // A dropdown selection can reach the submit click before the parent render commits.
@@ -389,8 +420,9 @@ export function ChatApp() {
     api.getEnginePreference().then((saved) => {
       if (!live || !saved?.provider) return;
       writeCachedPreference({ provider: saved.provider, model: saved.model, effort: saved.effort });
-      if (!params.get("engine") && threadId === null && newAgentIdRef.current === null) {
+      if (!params.get("engine") && !params.get("agent") && threadId === null) {
         setNewProvider(saved.provider);
+        setNewProviderOverride(saved.provider);
         if (!params.get("model")) setNewModel(saved.model);
         if (!params.get("effort")) setNewEffort(saved.effort ?? null);
       }
@@ -400,24 +432,41 @@ export function ChatApp() {
 
   useEffect(() => {
     let cancelled = false;
-    // The chat opens on the status alone; the engine list (it checks every CLI, so it can take seconds)
-    // fills in when it arrives and nothing waits for it.
-    api.getEngines().then((items) => {
-      if (cancelled) return;
-      setEngines(items);
-      if (!params.get("engine") && threadId === null && newAgentIdRef.current === null) {
-        setNewProvider((current) => {
-          const resolved = resolveEngineModel({ provider: current, model: newModel, effort: newEffort }, items);
-          if (resolved.model !== newModel && !params.get("model")) {
+    let engineAttempts = 0;
+    const fetchEngines = () => {
+      api.getEngines().then((items) => {
+        if (cancelled) return;
+        setEngines(items);
+        if (!params.get("engine") && !params.get("agent") && threadId === null) {
+          const currentProvider = newProviderRef.current;
+          const resolved = resolveEngineModel(
+            { provider: currentProvider, model: newModelRef.current, effort: newEffortRef.current },
+            items,
+          );
+          if (resolved.provider !== currentProvider) {
+            setNewProvider(resolved.provider);
+            setNewProviderOverride(resolved.provider);
+          }
+          if (resolved.model !== newModelRef.current && !params.get("model")) {
             setNewModel(resolved.model);
           }
-          if (resolved.effort !== newEffort && !params.get("effort")) {
+          if (resolved.effort !== newEffortRef.current && !params.get("effort")) {
             setNewEffort(resolved.effort ?? null);
           }
-          return resolved.provider;
-        });
-      }
-    }).catch(() => { if (!cancelled) setEngines(null); });
+        }
+      }).catch(() => {
+        if (cancelled) return;
+        if (engineAttempts < 3) {
+          engineAttempts += 1;
+          setTimeout(() => {
+            if (!cancelled) fetchEngines();
+          }, 1500);
+          return;
+        }
+        if (enginesRef.current === null) setEngines(null);
+      });
+    };
+    fetchEngines();
     let attempts = 0;
     const fetchStatus = () => {
       const timeoutPromise = new Promise<never>((_, reject) =>
@@ -1113,9 +1162,9 @@ export function ChatApp() {
         } else {
           setNewProvider(target.provider);
           setNewProviderOverride(null);
-          writeCachedPreference({ provider: target.provider, model, effort });
-          void api.setEnginePreference({ provider: target.provider, model, effort }).catch(() => {});
         }
+        writeCachedPreference({ provider: target.provider, model, effort });
+        void api.setEnginePreference({ provider: target.provider, model, effort }).catch(() => {});
       }
       modelDraftRef.current = null;
       setModelDraft((previous) => previous === target ? null : previous);
@@ -1123,10 +1172,19 @@ export function ChatApp() {
     finally { setModelBusy(false); }
   };
 
-  const handleDirectModelChange = async (provider: string, model: string | null, effort?: string | null) => {
+  const handleDirectModelChange = async (
+    provider: string,
+    model: string | null,
+    effort?: string | null,
+    scope: "thread" | "default" = "default",
+  ) => {
     const nextModel = model?.trim() || null;
     const nextEffort = effort?.trim() || null;
     if (threadId !== null) {
+      if (scope === "default") {
+        writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
+        void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
+      }
       if (provider !== selectedProvider) {
         router.push(`/chat?engine=${encodeURIComponent(provider)}${nextModel ? `&model=${encodeURIComponent(nextModel)}` : ""}${nextEffort ? `&effort=${encodeURIComponent(nextEffort)}` : ""}`);
         return;
@@ -1146,6 +1204,8 @@ export function ChatApp() {
       } else {
         setNewProvider(provider);
         setNewProviderOverride(null);
+      }
+      if (scope === "default") {
         writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
         void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
       }
@@ -1502,7 +1562,20 @@ export function ChatApp() {
       </a>
       {ready && <CommandPalette agents={agents} threads={threads} onNewChat={startChat} />}
       {sidebarInline ? (
-        <aside className="w-72 shrink-0 border-r border-line">{sidebar}</aside>
+        <aside
+          ref={sidebarRef}
+          suppressHydrationWarning
+          style={{ width: clampedSidebarWidth }}
+          className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface"
+        >
+          {sidebar}
+          <SidebarResizeHandle
+            sidebarRef={sidebarRef}
+            width={clampedSidebarWidth}
+            rightPanelOpen={rightSidebarVisible}
+            onWidthChange={setSidebarWidth}
+          />
+        </aside>
       ) : (
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} label={t("shell.conversations")}>{sidebar}</Drawer>
       )}
@@ -1796,7 +1869,9 @@ export function ChatApp() {
             selectedProvider={selectedProvider}
             selectedModel={selectedModel}
             selectedEffort={selectedEffort}
+            isNewThread={threadId === null}
             onModelChange={handleDirectModelChange}
+            onEnginesRefreshed={setEngines}
             replyTo={replyTo}
             onClearReply={() => setReplyTo(null)}
             citations={citations}

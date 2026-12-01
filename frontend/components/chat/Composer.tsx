@@ -73,7 +73,9 @@ export function Composer({
   selectedProvider,
   selectedModel,
   selectedEffort,
+  isNewThread = false,
   onModelChange,
+  onEnginesRefreshed,
   replyTo = null,
   onClearReply,
   citations = [],
@@ -122,7 +124,9 @@ export function Composer({
   selectedProvider?: string;
   selectedModel?: string | null;
   selectedEffort?: string | null;
-  onModelChange?: (provider: string, model: string | null, effort?: string | null) => void;
+  isNewThread?: boolean;
+  onModelChange?: (provider: string, model: string | null, effort?: string | null, scope?: "thread" | "default") => void;
+  onEnginesRefreshed?: (engines: Engine[]) => void;
   replyTo?: ReplyTarget | null;
   onClearReply?: () => void;
   citations?: CitationAttachment[];
@@ -648,11 +652,14 @@ export function Composer({
               )}
               {engines && engines.length > 0 && selectedProvider && onModelChange && (
                 <ModelPicker
+                  key={draftKey ?? "global"}
                   engines={engines}
                   selectedProvider={selectedProvider}
                   selectedModel={selectedModel ?? null}
                   selectedEffort={selectedEffort}
+                  isNewThread={isNewThread}
                   onChange={onModelChange}
+                  onEnginesRefreshed={onEnginesRefreshed}
                   disabled={sending || running}
                 />
               )}

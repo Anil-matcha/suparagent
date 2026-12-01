@@ -23,7 +23,9 @@ export interface ModelPickerProps {
   selectedProvider: string;
   selectedModel: string | null;
   selectedEffort?: string | null;
-  onChange: (provider: string, model: string | null, effort?: string | null) => void;
+  isNewThread?: boolean;
+  onChange: (provider: string, model: string | null, effort?: string | null, scope?: "thread" | "default") => void;
+  onEnginesRefreshed?: (engines: Engine[]) => void;
   disabled?: boolean;
   className?: string;
 }
@@ -111,7 +113,9 @@ export function ModelPicker({
   selectedProvider,
   selectedModel,
   selectedEffort,
+  isNewThread = false,
   onChange,
+  onEnginesRefreshed,
   disabled = false,
   className,
 }: ModelPickerProps) {
@@ -120,7 +124,7 @@ export function ModelPicker({
   const [activeRailEngineId, setActiveRailEngineId] = useState<string>(selectedProvider);
   const [usageReport, setUsageReport] = useState<EngineUsageReport | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [threadScope, setThreadScope] = useState<"thread" | "default">("thread");
+  const [threadScope, setThreadScope] = useState<"thread" | "default">(isNewThread ? "default" : "thread");
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -147,7 +151,8 @@ export function ModelPicker({
   const handleRefreshEngines = async () => {
     setRefreshing(true);
     try {
-      await api.getEngines(true);
+      const next = await api.getEngines(true);
+      onEnginesRefreshed?.(next);
       fetchUsageLimits();
     } catch {
       // ignore
@@ -280,12 +285,12 @@ export function ModelPicker({
   }, [activeModelObj]);
 
   const handleSelectChoice = (choice: Choice) => {
-    onChange(choice.engineId, choice.modelId, choice.variantId ?? null);
+    onChange(choice.engineId, choice.modelId, choice.variantId ?? null, threadScope);
     setOpen(false);
   };
 
   const handleEffortDropdownChange = (newEffort: string) => {
-    onChange(selectedProvider, selectedModel, newEffort);
+    onChange(selectedProvider, selectedModel, newEffort, threadScope);
   };
 
   // Rail engines categorized

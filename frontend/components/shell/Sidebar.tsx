@@ -20,7 +20,6 @@ import { cn } from "@/lib/cn";
 import { useT } from "@/lib/use-i18n";
 import { agentTarget, recentVisible, rowStatus, sidebarAgents } from "@/lib/sidebar";
 import { ConversationSearch } from "@/components/chat/ConversationSearch";
-import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -51,20 +50,20 @@ function CollapsibleSectionHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between px-3 pb-1 pt-2.5">
+    <div className="flex items-center justify-between px-2 pb-1 pt-2.5">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
-        className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted hover:text-ink cursor-pointer select-none transition-colors"
+        className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-[12px] font-medium text-muted hover:text-ink cursor-pointer select-none transition-colors"
       >
-        {collapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-        <span>{title}</span>
+        {collapsed ? <ChevronRight size={12} aria-hidden="true" className="shrink-0" /> : <ChevronDown size={12} aria-hidden="true" className="shrink-0" />}
+        <span className="truncate">{title}</span>
         {count !== undefined && count > 0 && (
-          <span className="font-normal text-[11px] text-faint">({count})</span>
+          <span className="shrink-0 font-normal text-[11px] tabular-nums text-faint">{count}</span>
         )}
       </button>
-      <div className="flex items-center gap-0.5">{children}</div>
+      <div className="flex shrink-0 items-center gap-0.5">{children}</div>
     </div>
   );
 }
@@ -75,7 +74,7 @@ const RECENT_LIMIT = 8;
 const AGENT_LIMIT = 3;
 
 const ROW =
-  "flex w-full cursor-pointer items-center gap-2.5 rounded-field py-1.5 pl-2.5 pr-2 text-left text-sm transition-colors duration-(--dur-fast) touch:py-2.5";
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-5 text-ink/90 transition-colors duration-(--dur-fast) touch:py-2";
 
 // The app's left column: start a chat, search, recent conversations, agents, and external tools.
 export function Sidebar({
@@ -166,12 +165,17 @@ export function Sidebar({
   };
 
   return (
-    <nav aria-label={t("shell.conversations")} className="flex h-full min-h-0 flex-col bg-surface text-ink">
+    <nav aria-label={t("shell.conversations")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface text-ink">
       {workspaces}
-      <div className="space-y-2 p-3 pb-1">
-        <Button className="w-full" icon={<Plus size={16} aria-hidden="true" />} onClick={() => newChat()}>
-          {t("shell.newChat")}
-        </Button>
+      <div className="shrink-0 px-3 pt-3 pb-2">
+        <button
+          type="button"
+          onClick={() => newChat()}
+          className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-raised/90 px-3 text-[13px] font-medium text-ink ring-1 ring-inset ring-ink/[0.08] transition-colors duration-(--dur-fast) hover:bg-hover/70"
+        >
+          <Plus size={15} aria-hidden="true" className="shrink-0" />
+          <span className="truncate">{t("shell.newChat")}</span>
+        </button>
       </div>
       <ConversationSearch agentNames={names} onActive={setSearching} onNavigate={onNavigate}>
         {/* 1. Recent Conversations - Front and Center */}
@@ -350,7 +354,7 @@ export function Sidebar({
       {error && <p role="alert" className="px-4 pb-2 text-xs text-danger">{error}</p>}
 
       {/* Navigation Tools & Footer */}
-      <div className="mt-auto shrink-0 border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="mt-auto shrink-0 border-t border-line/60 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <div className="space-y-0.5">
           {onOpenPlanner && (
             <button
@@ -361,8 +365,8 @@ export function Sidebar({
               }}
               className={cn(ROW, "hover:bg-hover/60")}
             >
-              <Columns3 size={16} aria-hidden="true" className="shrink-0 text-muted" />
-              <span className="font-medium">{t("sidebar.planner")}</span>
+              <Columns3 size={15} aria-hidden="true" className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate">{t("sidebar.planner")}</span>
             </button>
           )}
           {onOpenRoutines && (
@@ -374,8 +378,8 @@ export function Sidebar({
               }}
               className={cn(ROW, "hover:bg-hover/60")}
             >
-              <CalendarClock size={16} aria-hidden="true" className="shrink-0 text-muted" />
-              <span className="font-medium">{t("sidebar.routines")}</span>
+              <CalendarClock size={15} aria-hidden="true" className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate">{t("sidebar.routines")}</span>
             </button>
           )}
           {onOpenWorkflows && (
@@ -387,40 +391,38 @@ export function Sidebar({
               }}
               className={cn(ROW, "hover:bg-hover/60")}
             >
-              <GitBranch size={16} aria-hidden="true" className="shrink-0 text-muted" />
-              <span className="font-medium">Workflows</span>
+              <GitBranch size={15} aria-hidden="true" className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate">Workflows</span>
             </button>
           )}
           {showApps && (
             <Link href="/apps/" className={cn(ROW, "hover:bg-hover/60")}>
-              <LayoutGrid size={16} aria-hidden="true" className="shrink-0 text-muted" />
-              <span className="font-medium">{t("sidebar.apps")}</span>
+              <LayoutGrid size={15} aria-hidden="true" className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate">{t("sidebar.apps")}</span>
             </Link>
           )}
         </div>
 
         {/* Bottom bar with Settings and Theme Toggle */}
-        <div className="mt-1.5 flex items-center justify-between border-t border-line/60 pt-1.5">
+        <div className="mt-1.5 flex min-w-0 items-center justify-between gap-2 border-t border-line/50 pt-1.5">
           <Link
             href="/settings/"
             onClick={onNavigate}
             title={`${t("sidebar.settings")} (⌘+, / Ctrl+,)`}
-            className="flex items-center gap-2 rounded-field px-2.5 py-1 text-sm font-medium text-muted transition-colors duration-(--dur-fast) hover:bg-hover/60 hover:text-ink"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition-colors duration-(--dur-fast) hover:bg-hover/60 hover:text-ink"
           >
-            <Settings size={16} aria-hidden="true" className="shrink-0 text-muted" />
-            <span>{t("sidebar.settings")}</span>
+            <Settings size={15} aria-hidden="true" className="shrink-0 text-muted" />
+            <span className="truncate">{t("sidebar.settings")}</span>
             {updateAvailable && (
               <span
-                className="ml-auto inline-flex items-center rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent"
+                className="ml-auto shrink-0 inline-flex items-center rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent"
                 title={`Suparagent ${latestVersion ?? ""} is available`}
               >
                 Update
               </span>
             )}
           </Link>
-          <div className="pr-1">
-            <ThemeToggle iconOnly />
-          </div>
+          <ThemeToggle iconOnly className="shrink-0" />
         </div>
       </div>
     </nav>
