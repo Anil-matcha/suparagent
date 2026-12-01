@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.acp_adapter import InvalidConfig
-from app.services.acp_presets import CursorAdapter, GeminiAdapter, OpenCodeAdapter, cursor_model_id
+from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, OpenCodeAdapter, cursor_model_id
 from app.services.provider_adapter import TurnContext
 from tests.services.test_acp_adapter import FakeAcp
 
@@ -171,3 +171,50 @@ def test_saved_api_key_can_be_explicitly_cleared():
     adapter = CursorAdapter()
     result = adapter.validate_config({"clear_api_key": True}, {"api_key": "OLD_CANARY"})
     assert result["api_key"] is None and adapter.public_config(result)["has_api_key"] is False
+
+
+COPILOT_MODELS = {"configOptions": [{"id": "model", "currentValue": "auto", "options": [{"value": "auto"}, {"value": "gpt-test"}]}]}
+
+
+async def test_copilot_launches_over_stdio_and_leaves_auto_alone(fake):
+    fake.plan(session=COPILOT_MODELS)
+    result = await run(CopilotAdapter(), fake, config={"api_key": "COPILOT_CANARY"})
+    assert result.status == "succeeded" and result.model == "auto"
+    argv = next(e for e in fake.log() if e["event"] == "argv")
+    assert argv["argv"] == ["--acp", "--stdio"]
+    assert "COPILOT_GITHUB_TOKEN" in argv["env_names"] and "TOKEN_ENCRYPTION_KEYS" not in argv["env_names"]
+    assert not fake.received("session/set_config_option")
+
+
+async def test_copilot_model_is_set_over_acp_and_confirmed(fake):
+    fake.plan(session=COPILOT_MODELS)
+    result = await run(CopilotAdapter(), fake, model="gpt-test")
+    assert result.status == "succeeded" and result.model == "gpt-test"
+    assert fake.received("session/set_config_option")[0]["params"]["value"] == "gpt-test"
+
+
+async def test_copilot_unoffered_model_fails_before_prompt(fake):
+    fake.plan(session=COPILOT_MODELS)
+    result = await run(CopilotAdapter(), fake, model="not-offered")
+    assert result.error_code == "engine_model_unavailable" and not fake.received("session/prompt")
+
+
+def test_copilot_only_an_error_naming_the_login_is_a_sign_in_problem():
+    adapter = CopilotAdapter()
+    assert adapter.is_auth_error(RuntimeError("Not signed in. Run copilot login first."))
+    assert not adapter.is_auth_error(RuntimeError("max tokens reached"))
+    assert not adapter.is_auth_error(RuntimeError("the MCP server refused the credential"))
+
+
+async def test_copilot_token_in_the_environment_counts_as_signed_in():
+    adapter = CopilotAdapter()
+    assert await adapter.signed_in({"GH_TOKEN": "x"}, {}) is True
+    assert await adapter.signed_in({}, {}) is None
+
+
+def test_copilot_is_off_by_default_and_on_when_listed(monkeypatch):
+    from app.services.engine_registry import default_adapters
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    assert "copilot" not in default_adapters()
+    monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "copilot")
+    assert "copilot" in default_adapters()

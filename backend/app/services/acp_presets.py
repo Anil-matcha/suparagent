@@ -218,6 +218,55 @@ class CursorAdapter(PresetAdapter):
         return mapped
 
 
+EFFORT_OPTION_IDS = ("thought_level", "effort")
+
+
+def config_option(session, *ids):
+    """The session's select-style config option with one of these ids, or None."""
+    return next((o for o in (session.get("configOptions") or []) if isinstance(o, dict) and o.get("id") in ids), None)
+
+
+def option_values(option):
+    """Every value an option offers, flattening grouped options."""
+    values = []
+    for item in option.get("options", []):
+        values.extend(item.get("options", []) if isinstance(item, dict) and "options" in item else [item])
+    return {v.get("value") for v in values if isinstance(v, dict)}
+
+
+async def set_effort_option(call, session_id, session, effort, ids=EFFORT_OPTION_IDS):
+    """Move the session's effort-style option to the wire value that matches `effort`, when it offers one."""
+    option = config_option(session, *ids)
+    if not effort or not option or option.get("type") != "select":
+        return
+    wire_map = {normalize_effort(o.get("value", "")): o.get("value") for o in option.get("options", []) if isinstance(o, dict)}
+    target = wire_map.get(effort)
+    if target and target != option.get("currentValue"):
+        await call("session/set_config_option", {"sessionId": session_id, "configId": option.get("id"), "value": target}, handle_incoming=True)
+
+
+async def select_model_option(call, session_id, session, model, effort=None, *, keep=(), effort_ids=EFFORT_OPTION_IDS):
+    """Select a model through the session's `model` config option and require the agent to confirm it.
+
+    A model in `keep` means "leave the session as the agent opened it" and sends nothing.
+    """
+    option = config_option(session, "model")
+    if not option:
+        if model and model not in keep:
+            raise InvalidConfig("The CLI did not offer model configuration.")
+        return session_models(session).get("currentModelId")
+    if not model or model in keep:
+        return option.get("currentValue") or model
+    if model not in option_values(option):
+        raise InvalidConfig("The session did not offer this model.")
+    result = await call("session/set_config_option", {"sessionId": session_id, "configId": "model", "value": model}, handle_incoming=True)
+    confirmed = next((o.get("currentValue") for o in (result or {}).get("configOptions", []) if isinstance(o, dict) and o.get("id") == "model"), None)
+    if confirmed != model:
+        raise InvalidConfig("The engine did not confirm this model.")
+    await set_effort_option(call, session_id, result or session, effort, effort_ids)
+    return confirmed
+
+
 class OpenCodeAdapter(PresetAdapter):
     key = "opencode"
     label = "OpenCode (experimental)"
@@ -263,29 +312,39 @@ class OpenCodeAdapter(PresetAdapter):
         return models[:600] or cached
 
     async def select_model(self, call, session_id, session, model, effort=None):
-        option = next((o for o in session.get("configOptions", []) if isinstance(o, dict) and o.get("id") == "model"), None)
-        if not option:
-            if model:
-                raise InvalidConfig("The CLI did not offer model configuration.")
-            return session_models(session).get("currentModelId")
-        if not model:
-            return option.get("currentValue")
-        values = []
-        for item in option.get("options", []):
-            values.extend(item.get("options", []) if isinstance(item, dict) and "options" in item else [item])
-        if model not in {v.get("value") for v in values if isinstance(v, dict)}:
-            raise InvalidConfig("The session did not offer this model.")
-        result = await call("session/set_config_option", {"sessionId": session_id, "configId": "model", "value": model}, handle_incoming=True)
-        confirmed = next((o.get("currentValue") for o in (result or {}).get("configOptions", []) if isinstance(o, dict) and o.get("id") == "model"), None)
-        if confirmed != model:
-            raise InvalidConfig("The engine did not confirm this model.")
-        if effort:
-            effort_opt = next((o for o in (result or session).get("configOptions", []) if isinstance(o, dict) and o.get("id") in ("thought_level", "effort")), None)
-            if effort_opt and effort_opt.get("type") == "select":
-                current_effort = effort_opt.get("currentValue")
-                options = effort_opt.get("options", [])
-                wire_map = {normalize_effort(o.get("value", "")): o.get("value") for o in options if isinstance(o, dict)}
-                target_wire = wire_map.get(effort)
-                if target_wire and target_wire != current_effort:
-                    await call("session/set_config_option", {"sessionId": session_id, "configId": effort_opt.get("id"), "value": target_wire}, handle_incoming=True)
-        return confirmed
+        return await select_model_option(call, session_id, session, model, effort)
+
+
+class CopilotAdapter(PresetAdapter):
+    """GitHub Copilot CLI over ACP (`copilot --acp --stdio`), billed to the signed-in Copilot plan."""
+
+    key = "copilot"
+    label = "GitHub Copilot (experimental)"
+    default_program = "copilot"
+    # The CLI reads these in this order; each beats its stored login.
+    credential_names = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
+    state_dirs = ("~/.copilot",)
+    # Auto lets Copilot choose; any other model id is checked against what the session offers.
+    models = [ModelOption("auto", "Auto", True)]
+    setup = {
+        "install": "npm install -g @github/copilot",
+        "sign_in": "copilot login",
+        "docs_url": "https://github.com/github/copilot-cli",
+        "credential": "either",
+        "notes": [
+            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=copilot. Usage is billed to your Copilot plan; premium models count more than one request.",
+            "Copilot's own allow-all option stays off, so every tool request reaches the approval card.",
+        ],
+    }
+
+    def mode_args(self, ctx, config):
+        return ["--acp", "--stdio"]
+
+    def is_auth_error(self, exc):
+        # Only an error that names the login counts; a "max tokens" or an MCP server's refusal does not.
+        return super().is_auth_error(exc) or "copilot login" in str(exc).lower()
+
+    async def select_model(self, call, session_id, session, model, effort=None):
+        return await select_model_option(
+            call, session_id, session, model, effort, keep=("auto",), effort_ids=(*EFFORT_OPTION_IDS, "reasoning_effort"),
+        )
