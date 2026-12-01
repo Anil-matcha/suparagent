@@ -15,8 +15,11 @@ app workspace. The interface currently supports English and offers system,
 light and dark appearance. Existing users with saved agents or the old desktop
 completion flag can open the guide from Settings without repeating setup.
 
-Choose a ready engine and model, then optionally give a starter agent a name
-and purpose. Writing, research and planning suggestions are editable. Supported
+Choose a ready engine and model. The first-agent step opens with a Chief of Staff
+already filled in (name, purpose and first request), shown as a short card with a
+Customize button, so the default path needs no typing. The fill happens once, only
+while the form is untouched. Writing, research and planning suggestions and a Start
+blank option replace it and are editable. Supported
 team-tool engines can optionally make the agent a team lead. Creation uses
 Ask-first approvals and does not enable connected apps or native desktop access.
 You can keep existing agents instead. The first request opens as an unsent chat
