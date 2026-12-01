@@ -554,3 +554,72 @@ def test_viewers_cap_and_tickets_expire(monkeypatch):
     ticket.until = 0  # lapsed before use
     assert manager.consume(token, -1, who) is None
     assert all(manager.reserve(-1, object()) for _ in range(3)) and manager.reserve(-1, object()) is None
+
+
+def test_reload_translates_to_page_reload():
+    assert tr({"t": "reload"}) == ("Page.reload", {})
+
+
+async def test_navigation_events_and_history_relay():
+    s, cdp, client, _ = session()
+    await s.on_chrome(json.dumps({"method": "Page.frameStartedLoading", "params": {"frameId": "f1"}}))
+    assert client.texts[-1] == {"t": "nav", "url": "", "title": "", "loading": True, "canGoBack": False, "canGoForward": False}
+    await s.on_chrome(json.dumps({"method": "Page.frameNavigated", "params": {"frame": {"id": "f1", "url": "https://example.com/a"}}}))
+    assert client.texts[-1]["url"] == "https://example.com/a"
+    req_id = cdp.sent[-1]["id"]
+    await s.on_chrome(json.dumps({
+        "id": req_id,
+        "result": {
+            "currentIndex": 1,
+            "entries": [
+                {"id": 10, "url": "https://example.com/", "title": "Home"},
+                {"id": 11, "url": "https://example.com/a", "title": "Page A"},
+            ],
+        },
+    }))
+    assert client.texts[-1] == {"t": "nav", "url": "https://example.com/a", "title": "Page A", "loading": True, "canGoBack": True, "canGoForward": False}
+    await s.on_chrome(json.dumps({"method": "Page.loadEventFired", "params": {}}))
+    assert client.texts[-1]["loading"] is False
+    assert await s.on_client('{"t":"history","delta":-1}') is None
+    hist_id = cdp.sent[-1]["id"]
+    await s.on_chrome(json.dumps({
+        "id": hist_id,
+        "result": {
+            "currentIndex": 1,
+            "entries": [
+                {"id": 10, "url": "https://example.com/", "title": "Home"},
+                {"id": 11, "url": "https://example.com/a", "title": "Page A"},
+            ],
+        },
+    }))
+    assert cdp.sent[-1]["method"] == "Page.navigateToHistoryEntry"
+    assert cdp.sent[-1]["params"] == {"entryId": 10}
+
+
+async def test_view_only_refuses_reload_history_and_tab_actions():
+    s, cdp, _, _ = session(view_only=True)
+    for msg in ('{"t":"reload"}', '{"t":"history","delta":-1}', '{"t":"tab","action":"new"}'):
+        assert await s.on_client(msg) == live.VIEW_ONLY_REFUSAL
+    assert cdp.sent == []
+
+
+async def test_subframe_loading_ignored_and_frame_stopped_clears_loading():
+    s, cdp, client, _ = session()
+    await s.enable_extras()
+    ft_id = next(c["id"] for c in cdp.sent if c["method"] == "Page.getFrameTree")
+    await s.on_chrome(json.dumps({"id": ft_id, "result": {"frameTree": {"frame": {"id": "top-1"}}}}))
+
+    # Subframe starting load must not spin the top-level reload indicator
+    await s.on_chrome(json.dumps({"method": "Page.frameStartedLoading", "params": {"frameId": "iframe-9"}}))
+    assert client.texts == []
+
+    # Top frame starts then stops (or navigates within SPA)
+    await s.on_chrome(json.dumps({"method": "Page.frameStartedLoading", "params": {"frameId": "top-1"}}))
+    assert client.texts[-1]["loading"] is True
+    await s.on_chrome(json.dumps({"method": "Page.frameStoppedLoading", "params": {"frameId": "top-1"}}))
+    assert client.texts[-1]["loading"] is False
+
+    # Same-document SPA navigation updates url and clears loading
+    await s.on_chrome(json.dumps({"method": "Page.navigatedWithinDocument", "params": {"frameId": "top-1", "url": "https://example.com/app"}}))
+    assert client.texts[-1]["url"] == "https://example.com/app"
+    assert client.texts[-1]["loading"] is False

@@ -20,6 +20,7 @@ from app.routers.sentinel import router as sentinel_router
 from app.routers.computers import router as computers_router
 from app.routers.computer_credentials import router as computer_credentials_router, muapi_router as muapi_credentials_router
 from app.routers.computer_credentials import boxd_router as boxd_credentials_router
+from app.routers.data import router as data_router
 from app.routers.browser_viewer import router as browser_viewer_router
 from app.routers.computer_viewer import router as computer_viewer_router
 from app.routers.claude_accounts import router as claude_accounts_router
@@ -80,6 +81,7 @@ router.include_router(boxd_credentials_router)
 router.include_router(computers_router)
 router.include_router(computer_viewer_router)
 router.include_router(browser_viewer_router)
+router.include_router(data_router)
 router.include_router(claude_accounts_router)
 router.include_router(engines_router)
 router.include_router(routines_router)

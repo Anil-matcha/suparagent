@@ -434,6 +434,13 @@ export function desktopViewerUrl(id: number, ticket: string, pageUrl: string): s
   return url.toString();
 }
 
+export function browserDownloadUrl(agentId: number, guid: string, fileName: string): string {
+  return `${API_BASE}/agents/${agentId}/browser/downloads/${encodeURIComponent(guid)}?name=${encodeURIComponent(fileName)}`;
+}
+
+export type BrowserProfileMode = "persistent" | "guest";
+export type BrowserProfileInfo = { mode: BrowserProfileMode; running: boolean };
+
 export type ComputerKind = "shell" | "desktop";
 
 export type ComputerSummary = {
@@ -1241,6 +1248,17 @@ export type NotificationPreferences = {
   quiet_hours_end?: string;
 };
 
+export type SqlColumn = { name: string; type: string };
+export type TableSummary = { name: string; columns: SqlColumn[]; row_count: number };
+export type AgentDataSummary = { agent_id: number; tables: TableSummary[]; recent_queries: string[] };
+export type SqlRunResult = {
+  status: "ready" | "failed";
+  columns: SqlColumn[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  execution_ms: number;
+};
+
 export const api = {
   speak: (body: { text: string; voice?: string }, signal?: AbortSignal) => requestSpeech(body, signal),
   speechVoices: () => request<import("./speechReplies").SpeechVoices>("/speech/voices"),
@@ -1753,7 +1771,33 @@ export const api = {
   releaseComputerControl: (id: number, leaseId: string) => request<ControlSnapshot>(`/computers/${id}/control`, { method: "POST", keepalive: true, body: JSON.stringify({ action: "release", lease_id: leaseId }) }),
   computerControlHeartbeat: (id: number, leaseId: string) => request<void>(`/computers/${id}/control/heartbeat`, { method: "POST", body: JSON.stringify({ lease_id: leaseId }) }),
   computerViewerTicket: (id: number, leaseId: string) => request<{ ticket: string }>(`/computers/${id}/viewer-ticket`, { method: "POST", body: JSON.stringify({ mode: "control", lease_id: leaseId }) }),
-  browserViewTicket: (agentId: number) => request<{ ticket: string; view_only: boolean }>(`/agents/${agentId}/browser/view`, { method: "POST" }),
+  startBrowser: (agentId: number, url?: string, profileMode?: BrowserProfileMode) =>
+    request<{ status: string; port: number }>(`/agents/${agentId}/browser/start`, {
+      method: "POST",
+      body: JSON.stringify({ url: url ?? null, ...(profileMode ? { profile_mode: profileMode } : {}) }),
+    }),
+  restartBrowser: (agentId: number, profileMode?: BrowserProfileMode) =>
+    request<{ status: string; port: number }>(`/agents/${agentId}/browser/restart`, {
+      method: "POST",
+      body: JSON.stringify({ ...(profileMode ? { profile_mode: profileMode } : {}) }),
+    }),
+  getBrowserProfile: (agentId: number) =>
+    request<BrowserProfileInfo>(`/agents/${agentId}/browser/profile`),
+  updateBrowserProfile: (agentId: number, payload: { action: "switch" | "reset"; mode?: BrowserProfileMode }) =>
+    request<{ mode: BrowserProfileMode; running?: boolean; cleared?: boolean; restarted?: boolean }>(`/agents/${agentId}/browser/profile`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  uploadBrowserFiles: (agentId: number, files: Array<{ name: string; data_base64: string }>) =>
+    request<{ paths: string[] }>(`/agents/${agentId}/browser/upload`, {
+      method: "POST",
+      body: JSON.stringify({ files }),
+    }),
+  browserViewTicket: (agentId: number, start = false) =>
+    request<{ ticket: string; view_only: boolean }>(
+      `/agents/${agentId}/browser/view${start ? "?start=true" : ""}`,
+      { method: "POST" },
+    ),
   takeBrowserControl: (agentId: number, leaseId?: string) => request<TakeControl>(`/agents/${agentId}/browser/control`, { method: "POST", body: JSON.stringify({ action: "take", ...(leaseId ? { lease_id: leaseId } : {}) }) }),
   releaseBrowserControl: (agentId: number, leaseId: string) => request<ControlSnapshot>(`/agents/${agentId}/browser/control`, { method: "POST", keepalive: true, body: JSON.stringify({ action: "release", lease_id: leaseId }) }),
   browserControlHeartbeat: (agentId: number, leaseId: string) => request<void>(`/agents/${agentId}/browser/control/heartbeat`, { method: "POST", body: JSON.stringify({ lease_id: leaseId }) }),
@@ -2013,6 +2057,31 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  // --- Workspace Data Surface ---
+  getAgentData: (agentId: number) => request<AgentDataSummary>(`/agents/${agentId}/data`),
+  importAgentCsv: (agentId: number, tableName: string, csvContent: string) =>
+    request<TableSummary>(`/agents/${agentId}/data/import`, {
+      method: "POST",
+      body: JSON.stringify({ table_name: tableName, csv_content: csvContent }),
+    }),
+  runAgentDataSql: (agentId: number, sql: string) =>
+    request<SqlRunResult>(`/agents/${agentId}/data/run`, {
+      method: "POST",
+      body: JSON.stringify({ sql }),
+    }),
+  exportAgentData: async (agentId: number, sql: string, format = "csv"): Promise<Blob> => {
+    const res = await fetch(`${API_BASE}/agents/${agentId}/data/export?format=${encodeURIComponent(format)}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...authHeaders("POST") },
+      body: JSON.stringify({ sql }),
+    });
+    if (!res.ok) {
+      throw new ApiError(res.status, res.statusText);
+    }
+    return res.blob();
+  },
 
   listNotifications: (limit = 30) => request<AppNotification[]>(`/notifications?limit=${limit}`),
   unreadNotifications: () => request<{ unread: number }>("/notifications/unread-count"),

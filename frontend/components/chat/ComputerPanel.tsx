@@ -90,9 +90,9 @@ function errorText(err: unknown): string {
 // An agent's computer: whether it has one, its state, image and limits, what
 // it ran last, and the buttons to make, start, stop, recreate or remove it.
 export function ComputerView({
-  agent, onChanged, engineSupportsComputers, engineLabel,
-}: { agent: Agent; onChanged?: () => void; engineSupportsComputers: boolean | undefined; engineLabel: string }) {
-  return <><NativeComputer key={agent.id} agent={agent.id} supported={agent.provider === "claude"} /><DockerComputerView agent={agent} onChanged={onChanged} engineSupportsComputers={engineSupportsComputers} engineLabel={engineLabel} /></>;
+  agent, onChanged, engineSupportsComputers, engineLabel, hideInlineBrowser,
+}: { agent: Agent; onChanged?: () => void; engineSupportsComputers: boolean | undefined; engineLabel: string; hideInlineBrowser?: boolean }) {
+  return <><NativeComputer key={agent.id} agent={agent.id} supported={agent.provider === "claude"} /><DockerComputerView agent={agent} onChanged={onChanged} engineSupportsComputers={engineSupportsComputers} engineLabel={engineLabel} hideInlineBrowser={hideInlineBrowser} /></>;
 }
 
 function DockerComputerView({
@@ -100,11 +100,13 @@ function DockerComputerView({
   onChanged,
   engineSupportsComputers,
   engineLabel,
+  hideInlineBrowser,
 }: {
   agent: Agent;
   onChanged?: () => void;
   engineSupportsComputers: boolean | undefined;
   engineLabel: string;
+  hideInlineBrowser?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [limits, setLimits] = useState<Limits | null>(null);
@@ -201,7 +203,7 @@ function DockerComputerView({
         <div className="space-y-2 text-sm text-muted">
           <p>{docker.error}</p>
           <p data-testid="hosted-browser-state">{hostedBrowserLine(docker)}</p>
-          {docker.browser_local && <LiveBrowser agentId={agent.id} />}
+          {docker.browser_local && !hideInlineBrowser && <LiveBrowser agentId={agent.id} />}
         </div>
       );
     }

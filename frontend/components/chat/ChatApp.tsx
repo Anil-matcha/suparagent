@@ -76,6 +76,8 @@ import { canUndo, latestTaskSnapshot, undoImpact } from "@/lib/workspace-undo";
 import { BASE_PATH } from "@/lib/paths";
 import { useThreadStream } from "./useThreadStream";
 import type { NeedsYouSnapshot } from "@/lib/needs-you";
+import { WorkspacePanel } from "./WorkspacePanel";
+import { useWorkspaceTab } from "@/lib/use-workspace-tab";
 
 const LIST_REFRESH_MS = 15_000;
 const COMPUTER_STATUS_REFRESH_MS = 15_000;
@@ -702,7 +704,11 @@ export function ChatApp() {
 
   const choosable = activeAgents(agents);
   // The chosen agent may have been archived since: then the chat starts plain.
-  const startingAgentId = choosable.some((a) => a.id === newAgentId) ? newAgentId : null;
+  const startingAgentId = newAgentId === -1
+    ? null
+    : choosable.some((a) => a.id === newAgentId)
+    ? newAgentId
+    : (newAgentId === null && params.get("agent") === null && choosable.length > 0 ? choosable[0].id : null);
   const startingAgent = choosable.find((agent) => agent.id === startingAgentId);
   const selectedProvider = thread?.provider ?? (startingAgent ? newProviderOverride ?? startingAgent.provider : newProviderOverride ?? newProvider);
   const selectedEngine = engines?.find((engine) => engine.id === selectedProvider);
@@ -715,6 +721,9 @@ export function ChatApp() {
     : thread?.effort ?? null;
   const skillAgent = threadId === null ? startingAgent : threadAgent;
   const skillAgentId = skillAgent?.id ?? null;
+  const activeAgent = threadAgent ?? startingAgent ?? (agents && agents.length > 0 ? agents[0] : null);
+  const activeComputer = threadComputer ?? activeAgent?.computer ?? null;
+  const [workspaceTab, setWorkspaceTab] = useWorkspaceTab(activeAgent?.id, activeComputer ? "screen" : "browser");
   const [skillsTick, setSkillsTick] = useState(0);
   useEffect(() => {
     if (!ready || skillAgentId === null) return;
@@ -1321,7 +1330,7 @@ export function ChatApp() {
       onOpenSidebar={withSidebar && !sidebarInline ? () => setDrawerOpen(true) : undefined}
       agentChoice={
         roomId === null && agents !== null && threadId === null
-          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
+          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
           : undefined
       }
       computer={
@@ -1329,7 +1338,25 @@ export function ChatApp() {
           ? {
               text: computerText,
               hint: `This conversation's commands and file edits run in ${threadAgent.name}'s computer (${threadComputer.image}), not on this machine.`,
-              onClick: () => setPanel("computer"),
+              onClick: () => {
+                setWorkspaceTab("screen");
+                setPanel("computer");
+              },
+            }
+          : undefined
+      }
+      workspace={
+        roomId === null
+          ? {
+              open: panel === "computer",
+              live: liveComputerState === "running",
+              onClick: () => {
+                if (panel === "computer") {
+                  setPanel(null);
+                } else {
+                  setPanel("computer");
+                }
+              },
             }
           : undefined
       }
@@ -1809,15 +1836,41 @@ export function ChatApp() {
           </div>
         </Inspector>
       )}
-      {panel === "computer" && threadAgent && (
-        <Inspector title={`Computer · ${threadAgent.name}`} inline={inspectorInline} onClose={() => setPanel(null)}>
-          <ComputerView
-            agent={threadAgent}
-            onChanged={() => setAgentTick((n) => n + 1)}
-            engineSupportsComputers={engines?.find((engine) => engine.id === threadAgent.provider)?.capabilities.computers}
-            engineLabel={engines?.find((engine) => engine.id === threadAgent.provider)?.label ?? threadAgent.provider}
-          />
-        </Inspector>
+      {panel === "computer" && (
+        <WorkspacePanel
+          agent={activeAgent}
+          agents={choosable}
+          onSelectAgent={(id) => {
+            setNewAgentId(id);
+            setNewProviderOverride(null);
+            setNewModel(null);
+            setNewEffort(null);
+          }}
+          inline={inspectorInline}
+          activeTab={workspaceTab}
+          onSelectTab={setWorkspaceTab}
+          onClose={() => setPanel(null)}
+          onAskAgent={(prompt) => {
+            setDraft(prompt);
+            setFocusComposer(true);
+          }}
+          computerLive={liveComputerState === "running"}
+          screenContent={
+            activeAgent ? (
+              <ComputerView
+                agent={activeAgent}
+                onChanged={() => setAgentTick((n) => n + 1)}
+                engineSupportsComputers={engines?.find((engine) => engine.id === activeAgent.provider)?.capabilities.computers}
+                engineLabel={engines?.find((engine) => engine.id === activeAgent.provider)?.label ?? activeAgent.provider}
+                hideInlineBrowser
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted">
+                <p>Choose an agent from the header to configure its isolated computer.</p>
+              </div>
+            )
+          }
+        />
       )}
       <Dialog
         open={todayOpen}

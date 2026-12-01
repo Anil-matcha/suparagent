@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, CalendarDays, Folder, Link2, Menu as MenuIcon, MoreHorizontal, Pin, Search, ShieldCheck, Undo2 } from "lucide-react";
+import { BarChart3, CalendarDays, Folder, Link2, Menu as MenuIcon, Monitor, MoreHorizontal, Pin, Search, ShieldCheck, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -22,6 +22,7 @@ export function ChatHeader({
   agentChoice,
   engine,
   computer,
+  workspace,
   approvalMode,
   onApprovals,
   onFiles,
@@ -44,6 +45,7 @@ export function ChatHeader({
   agentChoice?: { agents: Agent[]; value: number | null; onChange: (id: number | null) => void };
   engine?: { label: string; onClick: () => void; disabled: boolean };
   computer?: { text: string; hint: string; onClick: () => void };
+  workspace?: { open: boolean; live?: boolean; onClick: () => void };
   approvalMode?: { label: string; hint: string };
   onApprovals?: () => void;
   onFiles?: () => void;
@@ -70,6 +72,7 @@ export function ChatHeader({
   if (onFiles) secondary.push({ key: "files", label: t("header.files"), icon: <Folder size={16} />, run: onFiles });
   if (onUsage) secondary.push({ key: "usage", label: t("header.usage"), icon: <BarChart3 size={16} />, run: onUsage, hint: usageHint });
   if (onToday) secondary.push({ key: "today", label: t("header.today"), icon: <CalendarDays size={16} />, run: onToday, hint: t("header.todayHint") });
+  if (workspace) secondary.push({ key: "workspace", label: workspace.open ? "Close workspace" : "Workspace (Screen, Routines, Browser, Data)", icon: <Monitor size={16} />, run: workspace.onClick });
 
   if (onCopyLink) secondary.push({ key: "copyLink", label: t("header.copyLink"), icon: <Link2 size={16} />, run: onCopyLink });
   if (onUndo) secondary.push({ key: "undo", label: t("header.undo"), icon: <Undo2 size={16} />, run: onUndo });
@@ -124,6 +127,37 @@ export function ChatHeader({
       {engine && (
         <button type="button" aria-label={t("header.engine")} disabled={engine.disabled} onClick={engine.onClick} title={engine.label} className={CHIP}>
           <span className="truncate">{engine.label}</span>
+        </button>
+      )}
+      {workspace && !workspace.open && workspace.live && (
+        <button
+          type="button"
+          onClick={workspace.onClick}
+          title="Watch screen / browser"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 text-xs font-medium text-accent hover:bg-accent/20 touch:h-10"
+        >
+          <Monitor size={13} aria-hidden="true" />
+          <span>Watch</span>
+        </button>
+      )}
+      {workspace && (
+        <button
+          type="button"
+          onClick={workspace.onClick}
+          title={workspace.open ? "Close workspace" : "Workspace (Screen, Routines, Browser, Data)"}
+          aria-label={workspace.live ? "Workspace, Live" : "Workspace"}
+          className={cn(
+            "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-raised transition-colors duration-(--dur-fast) hover:bg-hover hover:text-ink touch:size-10",
+            workspace.open ? "border-accent/60 bg-accent/15 text-accent" : "text-muted",
+          )}
+        >
+          <Monitor size={16} />
+          {workspace.live && (
+            <span
+              aria-hidden="true"
+              className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-success"
+            />
+          )}
         </button>
       )}
 

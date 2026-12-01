@@ -11,6 +11,7 @@ Standard library only: the computer tool server that uses it is a child process 
 environment.
 """
 
+import atexit
 import contextlib
 import json
 import os
@@ -21,6 +22,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -64,6 +66,28 @@ def find_chrome() -> str | None:
         found = shutil.which(name)
         if found and _runs(found):
             return found
+    candidates: list[str] = []
+    if sys.platform == "win32":
+        for root in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+            if root:
+                candidates.append(os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"))
+                candidates.append(os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
+    elif sys.platform == "darwin":
+        candidates.extend([
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ])
+    else:
+        candidates.extend([
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+        ])
+    for cand in candidates:
+        if os.path.isfile(cand) and _runs(cand):
+            return cand
     return None
 
 
@@ -267,3 +291,264 @@ class LocalBrowser:
         runtime, self.runtime = self.runtime, None
         if runtime is not None:
             shutil.rmtree(runtime, ignore_errors=True)
+
+
+PROFILE_MODE_FILE = "profile_mode.json"
+
+
+def _read_profile_mode(folder: Path) -> str:
+    try:
+        data = json.loads((folder / PROFILE_MODE_FILE).read_text())
+        mode = data.get("mode")
+        if mode in ("persistent", "guest"):
+            return mode
+    except Exception:
+        pass
+    return "persistent"
+
+
+def _write_profile_mode(folder: Path, mode: str) -> str:
+    chosen = "guest" if mode == "guest" else "persistent"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / PROFILE_MODE_FILE).write_text(json.dumps({"mode": chosen}))
+    return chosen
+
+
+_LOCK_GUARD = threading.Lock()
+_AGENT_LOCKS: dict[int, threading.Lock] = {}
+_SPAWNED_PIDS: set[int] = set()
+
+
+def _agent_lock(agent_id: int) -> threading.Lock:
+    with _LOCK_GUARD:
+        lock = _AGENT_LOCKS.get(agent_id)
+        if lock is None:
+            lock = threading.Lock()
+            _AGENT_LOCKS[agent_id] = lock
+        return lock
+
+
+def _terminate_pid(pid: int) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, timeout=5)
+        else:
+            os.kill(pid, signal.SIGTERM)
+            time.sleep(0.3)
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+    except Exception:
+        pass
+
+
+def _cleanup_spawned_browsers() -> None:
+    for pid in list(_SPAWNED_PIDS):
+        _SPAWNED_PIDS.discard(pid)
+        _terminate_pid(pid)
+
+
+atexit.register(_cleanup_spawned_browsers)
+
+
+def _kill_orphans_for_profile(profile: Path) -> None:
+    """Terminate any orphaned browser process holding --user-data-dir=<profile>."""
+    target = str(profile.resolve())
+    try:
+        if sys.platform == "win32":
+            escaped = target.replace("'", "''")
+            ps_script = (
+                "Get-CimInstance Win32_Process | "
+                f"Where-Object {{ ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -like '*{escaped}*' }} | "
+                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, timeout=10)
+        else:
+            subprocess.run(["pkill", "-9", "-f", f"--user-data-dir={target}"], capture_output=True, timeout=5)
+    except Exception:
+        pass
+    time.sleep(0.2)
+
+
+def browser_profile_info(state_dir: Path, agent_id: int) -> dict[str, object]:
+    from app.computers import local_browser_viewer as live
+
+    folder = live.state_folder(state_dir, agent_id)
+    mode = _read_profile_mode(folder)
+    port = live.debug_port(folder)
+    return {"mode": mode, "running": port is not None}
+
+
+def _stop_locked(state_dir: Path, agent_id: int) -> bool:
+    from app.computers import local_browser_viewer as live
+
+    folder = live.state_folder(state_dir, agent_id)
+    cdp_file = folder / CDP_FILE
+    if not cdp_file.is_file():
+        return False
+    try:
+        record = json.loads(cdp_file.read_text())
+        pid = int(record["pid"])
+    except Exception:
+        cdp_file.unlink(missing_ok=True)
+        return False
+
+    cdp_file.unlink(missing_ok=True)
+    _SPAWNED_PIDS.discard(pid)
+    _terminate_pid(pid)
+    _bookkeeping(engine_processes.forget, pid)
+    return True
+
+
+def _ensure_locked(
+    state_dir: Path,
+    agent_id: int,
+    start_url: str = "about:blank",
+    profile_mode: str | None = None,
+) -> int:
+    import urllib.request
+    from app.computers import local_browser_viewer as live
+
+    folder = live.state_folder(state_dir, agent_id)
+    current_mode = _read_profile_mode(folder)
+    desired_mode = _write_profile_mode(folder, profile_mode) if profile_mode in ("persistent", "guest") else current_mode
+
+    port = live.debug_port(folder)
+    if port is not None:
+        if desired_mode != current_mode:
+            _stop_locked(state_dir, agent_id)
+        else:
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/json/version")
+                with urllib.request.urlopen(req, timeout=1) as resp:
+                    if resp.status == 200:
+                        return port
+            except Exception:
+                _stop_locked(state_dir, agent_id)
+    else:
+        (folder / CDP_FILE).unlink(missing_ok=True)
+
+    chrome = find_chrome()
+    if not chrome:
+        raise LocalBrowserError("No Chrome or Chromium is installed on this machine.")
+
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "downloads").mkdir(parents=True, exist_ok=True)
+    (folder / "uploads").mkdir(parents=True, exist_ok=True)
+
+    profile = folder / ("guest-profile" if desired_mode == "guest" else "profile")
+    if desired_mode == "guest":
+        _kill_orphans_for_profile(profile)
+        shutil.rmtree(profile, ignore_errors=True)
+    profile.mkdir(parents=True, exist_ok=True)
+
+    for attempt in range(2):
+        (profile / "DevToolsActivePort").unlink(missing_ok=True)
+        assigned_port = free_port()
+        args = [
+            chrome,
+            f"--remote-debugging-port={assigned_port}",
+            f"--user-data-dir={profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--disable-default-apps",
+            "--window-size=1280,800",
+            "--headless=new",
+            start_url,
+        ]
+        if not sandbox_usable():
+            args.append("--no-sandbox")
+
+        kwargs: dict = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "posix":
+            kwargs["start_new_session"] = True
+        elif sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+
+        proc = subprocess.Popen(args, **kwargs)
+        _SPAWNED_PIDS.add(proc.pid)
+        _bookkeeping(engine_processes.record, proc.pid, "local-browser")
+
+        cdp_record = {"port": assigned_port, "pid": proc.pid, "profile": desired_mode}
+        (folder / CDP_FILE).write_text(json.dumps(cdp_record))
+
+        deadline = time.monotonic() + 10
+        ready = False
+        exited_code: int | None = None
+        while time.monotonic() < deadline:
+            code = proc.poll()
+            if code is not None:
+                exited_code = code
+                break
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{assigned_port}/json/version")
+                with urllib.request.urlopen(req, timeout=1) as resp:
+                    if resp.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                pass
+            time.sleep(0.1)
+
+        if ready:
+            return assigned_port
+
+        _SPAWNED_PIDS.discard(proc.pid)
+        _bookkeeping(engine_processes.forget, proc.pid)
+        (folder / CDP_FILE).unlink(missing_ok=True)
+
+        if exited_code is not None:
+            if attempt == 0 and exited_code == 21:
+                _kill_orphans_for_profile(profile)
+                continue
+            raise LocalBrowserError(f"Chromium exited immediately with code {exited_code}.")
+
+        _terminate_pid(proc.pid)
+        raise LocalBrowserError("Timed out waiting for Chromium DevTools to be ready.")
+
+    raise LocalBrowserError("Failed to start Chromium.")
+
+
+def ensure_local_browser(
+    state_dir: Path,
+    agent_id: int,
+    start_url: str = "about:blank",
+    profile_mode: str | None = None,
+) -> int:
+    """Ensure a local Chromium browser instance is running for agent_id and return its loopback CDP port."""
+    with _agent_lock(agent_id):
+        return _ensure_locked(state_dir, agent_id, start_url, profile_mode=profile_mode)
+
+
+def restart_local_browser(state_dir: Path, agent_id: int, profile_mode: str | None = None) -> int:
+    with _agent_lock(agent_id):
+        _stop_locked(state_dir, agent_id)
+        return _ensure_locked(state_dir, agent_id, "about:blank", profile_mode=profile_mode)
+
+
+def reset_local_browser_profile(state_dir: Path, agent_id: int) -> dict[str, object]:
+    from app.computers import local_browser_viewer as live
+
+    with _agent_lock(agent_id):
+        folder = live.state_folder(state_dir, agent_id)
+        mode = _read_profile_mode(folder)
+        was_running = _stop_locked(state_dir, agent_id)
+        _kill_orphans_for_profile(folder / "profile")
+        _kill_orphans_for_profile(folder / "guest-profile")
+        shutil.rmtree(folder / "profile", ignore_errors=True)
+        shutil.rmtree(folder / "guest-profile", ignore_errors=True)
+        if was_running:
+            _ensure_locked(state_dir, agent_id, "about:blank", profile_mode=mode)
+        return {"mode": mode, "cleared": True, "restarted": was_running}
+
+
+def stop_local_browser(state_dir: Path, agent_id: int) -> bool:
+    """Terminate the local Chromium browser for agent_id if running."""
+    with _agent_lock(agent_id):
+        return _stop_locked(state_dir, agent_id)
+
