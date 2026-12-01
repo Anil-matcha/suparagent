@@ -231,6 +231,10 @@ class AcpAdapter:
     def authenticate(self, methods: list, env: dict) -> str | None:
         return None
 
+    def auth_meta(self, env: dict) -> dict | None:
+        """Extra `_meta` for the authenticate request (a credential the agent wants there, never on argv)."""
+        return None
+
     async def auth_failure_allowed(self, env: dict, config: dict) -> bool:
         return False
 
@@ -486,7 +490,11 @@ class _AcpTurn:
         method = self.adapter.authenticate(init.get("authMethods") or [], self.env or {})
         if method:
             try:
-                await self._call("authenticate", {"methodId": method}, handle_incoming=True)
+                params = {"methodId": method}
+                meta = self.adapter.auth_meta(self.env or {})
+                if meta:
+                    params["_meta"] = meta
+                await self._call("authenticate", params, handle_incoming=True)
             except (RpcError, RpcClosed, asyncio.TimeoutError):
                 if not await self.adapter.auth_failure_allowed(self.env or {}, config):
                     return self._failed(self.adapter.signed_out_message(), "engine_signed_out")

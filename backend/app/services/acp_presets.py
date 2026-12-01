@@ -276,17 +276,17 @@ MODE_CANDIDATES = {
 }
 
 
-def pick_mode(offered, approval_mode):
+def pick_mode(offered, approval_mode, table=MODE_CANDIDATES):
     """The offered mode id for this approval level, or None. approve_for_me and full_access run as ask."""
-    level = approval_mode if approval_mode in MODE_CANDIDATES else "ask"
+    level = approval_mode if approval_mode in table else "ask"
     by_name = {str(m).lower(): m for m in offered}
-    return next((by_name[c] for c in MODE_CANDIDATES[level] if c in by_name), None)
+    return next((by_name[c] for c in table[level] if c in by_name), None)
 
 
-async def set_mode_option(call, session_id, session, approval_mode):
+async def set_mode_option(call, session_id, session, approval_mode, table=MODE_CANDIDATES):
     """Set the session's `mode` config option for this approval level and require the agent to confirm it."""
     option = config_option(session, "mode")
-    target = pick_mode(option_values(option), approval_mode) if option else None
+    target = pick_mode(option_values(option), approval_mode, table) if option else None
     if not target:
         raise InvalidConfig("The CLI did not offer a mode for this approval level.")
     result = await call("session/set_config_option", {"sessionId": session_id, "configId": "mode", "value": target}, handle_incoming=True)
@@ -426,3 +426,67 @@ class MistralVibeAdapter(PresetAdapter):
 
     async def select_model(self, call, session_id, session, model, effort=None):
         return await select_model_option(call, session_id, session, model, effort, effort_ids=(*EFFORT_OPTION_IDS, "thinking"))
+
+
+DEVIN_MODES = {
+    # Devin's own `ask` mode is not an edit mode; accept-edits is the strictest one that can still edit.
+    "ask": ("accept-edits",),
+    "accept_edits": ("accept-edits",),
+    "plan": ("plan",),
+}
+
+
+class DevinAdapter(PresetAdapter):
+    """Devin CLI over ACP (`devin acp`), billed to the Devin account it is signed in to, or to WINDSURF_API_KEY."""
+
+    key = "devin"
+    label = "Devin (experimental)"
+    default_program = "devin"
+    credential_names = ("WINDSURF_API_KEY",)
+    state_dirs = ("~/.local/share/devin", "~/.config/devin")
+    # Leaves the session on the model the person set in Devin itself; any other id must be offered by the session.
+    models = [ModelOption("agent-default", "Devin default", True)]
+    setup = {
+        "sign_in": "devin auth login",
+        "docs_url": "https://docs.devin.ai/cli/enterprise/devin-auth",
+        "credential": "either",
+        "notes": [
+            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=devin. Sign in once with `devin auth login`, or save a key here.",
+            "Devin's accept-edits mode lets it change files without asking first; shell commands still reach the approval card. Plan mode edits nothing.",
+        ],
+    }
+
+    def mode_args(self, ctx, config):
+        return ["acp"]
+
+    def credential_files(self, env):
+        home = Path(env.get("HOME") or env.get("USERPROFILE") or Path.home())
+        if sys.platform == "win32":
+            dirs = [Path(env.get("APPDATA") or home / "AppData" / "Roaming")]
+        else:
+            dirs = [Path(env.get("XDG_DATA_HOME") or home / ".local" / "share"), Path(env.get("XDG_CONFIG_HOME") or home / ".config")]
+        return [d / "devin" / "credentials.toml" for d in dirs]
+
+    async def signed_in(self, env, config):
+        if await super().signed_in(env, config):
+            return True
+        return True if any(f.is_file() for f in self.credential_files(env)) else None
+
+    def authenticate(self, methods, env):
+        if not env.get("WINDSURF_API_KEY"):
+            return None
+        ids = [m.get("id") for m in methods if isinstance(m, dict) and isinstance(m.get("id"), str)]
+        return "devin-browser" if "devin-browser" in ids else next((i for i in ids if i.startswith("devin-")), None)
+
+    def auth_meta(self, env):
+        key = (env.get("WINDSURF_API_KEY") or "").strip()
+        return {"api_key": key} if key else None
+
+    def is_auth_error(self, exc):
+        return super().is_auth_error(exc) or "devin auth login" in str(exc).lower()
+
+    async def configure_session(self, call, session_id, session, ctx):
+        await set_mode_option(call, session_id, session, getattr(ctx, "approval_mode", None), DEVIN_MODES)
+
+    async def select_model(self, call, session_id, session, model, effort=None):
+        return await select_model_option(call, session_id, session, model, effort, keep=("agent-default",))

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.acp_adapter import InvalidConfig
-from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, MistralVibeAdapter, OpenCodeAdapter, cursor_model_id
+from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, MistralVibeAdapter, OpenCodeAdapter, DevinAdapter, cursor_model_id
 from app.services.provider_adapter import TurnContext
 from tests.services.test_acp_adapter import FakeAcp
 
@@ -291,3 +291,76 @@ def test_vibe_is_off_by_default_and_on_when_listed(monkeypatch):
     assert "vibe" not in default_adapters()
     monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "vibe")
     assert "vibe" in default_adapters()
+
+
+DEVIN_SESSION = {"configOptions": [
+    {"id": "mode", "currentValue": "bypass", "options": [{"value": "accept-edits"}, {"value": "smart"}, {"value": "ask"}, {"value": "plan"}, {"value": "bypass"}]},
+    {"id": "model", "currentValue": "swe-test", "options": [{"value": "swe-test"}, {"value": "other-test"}]},
+]}
+
+
+async def test_devin_runs_acp_in_accept_edits_even_when_it_opens_in_bypass(fake):
+    fake.plan(session=DEVIN_SESSION)
+    result = await run(DevinAdapter(), fake)
+    assert result.status == "succeeded" and result.model == "swe-test"
+    argv = next(e["argv"] for e in fake.log() if e["event"] == "argv")
+    assert argv == ["acp"]
+    sent = [(c["params"]["configId"], c["params"]["value"]) for c in fake.received("session/set_config_option")]
+    assert sent == [("mode", "accept-edits")]
+
+
+async def test_devin_plan_level_uses_plan(fake):
+    fake.plan(session=DEVIN_SESSION)
+    assert (await run(DevinAdapter(), fake, approval_mode="plan")).status == "succeeded"
+    assert fake.received("session/set_config_option")[0]["params"]["value"] == "plan"
+
+
+async def test_devin_unoffered_mode_fails_closed(fake):
+    fake.plan(session={"configOptions": [{"id": "mode", "options": [{"value": "bypass"}]}]})
+    result = await run(DevinAdapter(), fake)
+    assert result.error_code == "engine_permission_mode_unavailable" and not fake.received("session/prompt")
+
+
+async def test_devin_key_goes_to_authenticate_meta_never_argv(fake):
+    fake.plan(session=DEVIN_SESSION, auth_methods=[{"id": "devin-browser"}])
+    result = await run(DevinAdapter(), fake, config={"api_key": "DEVIN_CANARY"})
+    assert result.status == "succeeded"
+    auth = fake.received("authenticate")[0]["params"]
+    assert auth == {"methodId": "devin-browser", "_meta": {"api_key": "DEVIN_CANARY"}}
+    argv = next(e for e in fake.log() if e["event"] == "argv")
+    assert "DEVIN_CANARY" not in str(argv["argv"]) and "WINDSURF_API_KEY" in argv["env_names"]
+
+
+async def test_devin_without_a_key_does_not_authenticate_and_signed_out_error_is_clean(fake, monkeypatch):
+    monkeypatch.delenv("WINDSURF_API_KEY", raising=False)
+    fake.plan(session=DEVIN_SESSION, auth_methods=[{"id": "devin-browser"}])
+    assert (await run(DevinAdapter(), fake)).status == "succeeded"
+    assert not fake.received("authenticate")
+    assert DevinAdapter().is_auth_error(RuntimeError("Not signed in. Run devin auth login."))
+
+
+async def test_devin_agent_default_model_sends_nothing_and_other_model_is_confirmed(fake):
+    fake.plan(session=DEVIN_SESSION)
+    await run(DevinAdapter(), fake, model="agent-default")
+    assert [c["params"]["configId"] for c in fake.received("session/set_config_option")] == ["mode"]
+    result = await run(DevinAdapter(), fake, model="other-test")
+    assert result.status == "succeeded" and result.model == "other-test"
+
+
+async def test_devin_credentials_file_counts_as_signed_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    adapter = DevinAdapter()
+    env = {"HOME": str(tmp_path)}
+    assert await adapter.signed_in(env, {}) is None
+    (tmp_path / ".config" / "devin").mkdir(parents=True)
+    (tmp_path / ".config" / "devin" / "credentials.toml").write_text("x")
+    assert await adapter.signed_in(env, {}) is True
+    assert await adapter.signed_in({"WINDSURF_API_KEY": "k"}, {}) is True
+
+
+def test_devin_is_off_by_default_and_on_when_listed(monkeypatch):
+    from app.services.engine_registry import default_adapters
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    assert "devin" not in default_adapters()
+    monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "devin")
+    assert "devin" in default_adapters()
