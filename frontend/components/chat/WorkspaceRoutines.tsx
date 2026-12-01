@@ -1,6 +1,7 @@
 "use client";
 
-import { CalendarClock, Check, FileText, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { CalendarClock, Check, ExternalLink, FileText, Loader2, Pause, Play, Plus, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   api,
@@ -11,7 +12,7 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { Dialog } from "@/components/ui/Dialog";
-import { formatWhen, nextRunText, routineStatus, runStateTone } from "@/lib/routines";
+import { formatWhen, isActiveRun, nextRunText, routineStatus, runStateTone } from "@/lib/routines";
 
 const TONE_CLASSES: Record<ReturnType<typeof runStateTone>, string> = {
   ok: "bg-success/15 text-success border-success/30",
@@ -136,7 +137,7 @@ export function WorkspaceRoutines({
         agent_id: agent.id,
         prompt: draftPrompt.trim(),
         schedule_kind: "cron",
-        schedule_spec: { expr: draftSchedule.trim() || "0 9 * * *" },
+        schedule_spec: { expression: draftSchedule.trim() || "0 9 * * *" },
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
         run_limit_minutes: 60,
         approval_mode: "ask",
@@ -177,6 +178,13 @@ export function WorkspaceRoutines({
             <Plus size={14} />
             <span>Create routine</span>
           </button>
+          <Link
+            href="/automations"
+            className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:bg-hover"
+          >
+            <ExternalLink size={13} />
+            <span>Automations</span>
+          </Link>
         </div>
       </div>
 
@@ -355,7 +363,28 @@ export function WorkspaceRoutines({
                     <span className="font-semibold text-ink">Run #{run.id}</span>
                     <span className="text-muted">{formatWhen(run.started_at)}</span>
                   </div>
-                  <div className="mt-1 text-muted">State: {run.state}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-muted">
+                    <span>State: {run.state}</span>
+                    <div className="flex items-center gap-2 font-sans">
+                      {run.thread_id && (
+                        <Link href={`/chat?thread=${run.thread_id}`} className="text-accent hover:underline">
+                          Open thread
+                        </Link>
+                      )}
+                      {historyRoutine && isActiveRun(run) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.cancelRoutineRun(historyRoutine.id, run.id).catch(() => {});
+                            await openHistory(historyRoutine);
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 text-danger hover:underline"
+                        >
+                          <Square size={10} /> Stop
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   {run.error && <p className="mt-1 text-danger break-words">{run.error}</p>}
                 </div>
               ))}

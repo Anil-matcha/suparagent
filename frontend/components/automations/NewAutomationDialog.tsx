@@ -1,0 +1,1059 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { MessageSquare, PhoneCall, Sparkles } from "lucide-react";
+import { AppEventEditor, buildMultiAppPayload, multiAppDraftOf, type MultiAppEventDraft } from "@/components/automations/AppEventEditor";
+import { CronScheduleFields } from "@/components/automations/CronScheduleFields";
+import { WebhookTriggerEditor, parseWebhookFilterJson, type WebhookDraft } from "@/components/automations/WebhookTriggerEditor";
+import { Avatar } from "@/components/ui/Avatar";
+import { Banner } from "@/components/ui/Banner";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { Select } from "@/components/ui/Select";
+import { useToast } from "@/components/ui/Toast";
+import { activeAgents, approvalModesForProvider } from "@/lib/agents";
+import {
+  ApiError,
+  api,
+  type Agent,
+  type ApprovalMode,
+  type ConnectedAppGrant,
+  type Routine,
+  type RoutineInput,
+  type ScheduleKind,
+  type SchedulePreview,
+  type Thread,
+} from "@/lib/api";
+import {
+  appEventDraftOf,
+  appEventInput,
+  appEventProblem,
+  type AppEventDraft,
+} from "@/lib/app-event";
+import type { ComposioAccount } from "@/lib/connected-apps";
+import { COMMON_TIMEZONES } from "@/lib/cron-presets";
+import { ROUTINE_APP_TOOL_GROUPS } from "@/lib/routine-grants";
+import {
+  DAY_LABELS,
+  browserTimezone,
+  emptySchedule,
+  formatSchedulePreviewWhen,
+  localInputValue,
+  scheduleDraftOf,
+  schedulePreviewKey,
+  scheduleSpec,
+  type ScheduleDraft,
+} from "@/lib/routines";
+
+export type AutomationPreset = {
+  agentId?: number | null;
+  triggerCategory?: "schedule" | "webhook" | "app_event" | "limit_reset";
+  scheduleKind?: ScheduleKind;
+  atIso?: string | null;
+  scheduleTime?: string | null;
+  scheduleDays?: number[];
+};
+
+type TriggerCategory = "schedule" | "webhook" | "app_event" | "limit_reset";
+
+function initialCategory(editing: Routine | null, preset?: AutomationPreset | null): TriggerCategory {
+  if (editing) {
+    if (editing.app_event) return "app_event";
+    if (editing.webhook_enabled) return "webhook";
+    if (editing.schedule_kind === "limit_reset") return "limit_reset";
+    return "schedule";
+  }
+  return preset?.triggerCategory ?? "schedule";
+}
+
+function initialSchedule(editing: Routine | null, preset?: AutomationPreset | null): ScheduleDraft {
+  if (editing) return scheduleDraftOf(editing);
+  const tz = browserTimezone();
+  const base = emptySchedule(tz);
+  if (preset?.scheduleKind) base.kind = preset.scheduleKind;
+  if (preset?.atIso && (!preset.scheduleKind || preset.scheduleKind === "once")) {
+    base.kind = "once";
+    base.at = localInputValue(preset.atIso, tz);
+  }
+  if (preset?.scheduleTime) {
+    base.time = preset.scheduleTime;
+  }
+  if (preset?.scheduleDays?.length) base.days = preset.scheduleDays;
+  return base;
+}
+
+export function NewAutomationDialog({
+  open,
+  onOpenChange,
+  agents,
+  threads,
+  accounts,
+  editing,
+  preset,
+  onSaved,
+  onOpenCallModal,
+  onOpenChatWithAgent,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  agents: readonly Agent[];
+  threads: readonly Thread[];
+  accounts: ComposioAccount[] | null;
+  editing: Routine | null;
+  preset?: AutomationPreset | null;
+  onSaved: (routine: Routine, created: boolean) => void;
+  onOpenCallModal?: () => void;
+  onOpenChatWithAgent?: (agentId: number, draftPrompt: string) => void;
+}) {
+  const formKey = `${open ? "open" : "closed"}:${editing?.id ?? "new"}:${preset?.triggerCategory ?? ""}:${preset?.agentId ?? ""}:${preset?.atIso ?? ""}`;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={editing ? `Edit “${editing.name}”` : "New automation"}
+      description={
+        editing
+          ? "Adjust schedule, triggers, limits, or app permissions."
+          : "Set up a scheduled task, webhook listener, app trigger, or rate-limit reset job."
+      }
+      size="wide"
+    >
+      {open && (
+        <NewAutomationForm
+          key={formKey}
+          agents={agents}
+          threads={threads}
+          accounts={accounts}
+          editing={editing}
+          preset={preset}
+          onClose={() => onOpenChange(false)}
+          onSaved={onSaved}
+          onOpenCallModal={onOpenCallModal}
+          onOpenChatWithAgent={onOpenChatWithAgent}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+function NewAutomationForm({
+  agents,
+  threads,
+  accounts,
+  editing,
+  preset,
+  onClose,
+  onSaved,
+  onOpenCallModal,
+  onOpenChatWithAgent,
+}: {
+  agents: readonly Agent[];
+  threads: readonly Thread[];
+  accounts: ComposioAccount[] | null;
+  editing: Routine | null;
+  preset?: AutomationPreset | null;
+  onClose: () => void;
+  onSaved: (routine: Routine, created: boolean) => void;
+  onOpenCallModal?: () => void;
+  onOpenChatWithAgent?: (agentId: number, draftPrompt: string) => void;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const selectable = activeAgents(agents);
+  const firstAgentId = editing?.agent_id ?? preset?.agentId ?? selectable[0]?.id ?? null;
+
+  const [entryMode, setEntryMode] = useState<"manual" | "chat">("manual");
+  const [chatGoal, setChatGoal] = useState("");
+  const [triggerCategory, setTriggerCategory] = useState<TriggerCategory>(() => initialCategory(editing, preset));
+  const [advanced, setAdvanced] = useState<boolean>(Boolean(editing));
+
+  const [name, setName] = useState(editing?.name ?? "");
+  const [agentId, setAgentId] = useState<number | null>(firstAgentId);
+  const [prompt, setPrompt] = useState(editing?.prompt ?? "");
+  const [schedule, setSchedule] = useState<ScheduleDraft>(() => initialSchedule(editing, preset));
+  const [durationMinutes, setDurationMinutes] = useState(String(editing?.duration_minutes ?? 30));
+
+  // Interval window extras
+  const [windowEnabled, setWindowEnabled] = useState(
+    Boolean(schedule.intervalWindowStart && schedule.intervalWindowEnd)
+  );
+
+  // Webhook trigger draft
+  const [webhookDraft, setWebhookDraft] = useState<WebhookDraft>(() => ({
+    eventTypesText: editing?.webhook_event_types?.join(", ") ?? "",
+    payloadFilterText: editing?.webhook_payload_filter
+      ? JSON.stringify(editing.webhook_payload_filter, null, 2)
+      : "",
+    deliveryMode: editing?.delivery_mode === "post" ? "post" : "run",
+    resultsThreadId: editing?.results_thread_id ?? null,
+    maxPending: String(editing?.webhook_max_pending ?? 20),
+  }));
+
+  // App event draft (Gmail + generic Composio)
+  const [gmailDraft, setGmailDraft] = useState<AppEventDraft>(() => ({
+    ...appEventDraftOf(editing?.app_event as never),
+    enabled: editing?.app_event?.app === "gmail" || initialCategory(editing, preset) === "app_event",
+  }));
+  const [multiAppDraft, setMultiAppDraft] = useState<MultiAppEventDraft>(() =>
+    multiAppDraftOf(editing?.app_event as Record<string, unknown> | null | undefined)
+  );
+
+  // Advanced execution options
+  const [computer, setComputer] = useState(editing?.computer ?? "");
+  const [overlapPolicy, setOverlapPolicy] = useState<"skip" | "queue" | "allow">(
+    editing?.overlap_policy === "queue" || editing?.overlap_policy === "allow"
+      ? editing.overlap_policy
+      : "skip"
+  );
+  const [runOnStartup, setRunOnStartup] = useState(Boolean(editing?.run_on_startup));
+  const [sameConversation, setSameConversation] = useState(Boolean(editing?.same_conversation));
+  const [resultsThreadId, setResultsThreadId] = useState<number | null>(editing?.results_thread_id ?? null);
+  const [quietReporting, setQuietReporting] = useState(Boolean(editing?.quiet_reporting));
+  const [quietWindowOn, setQuietWindowOn] = useState(Boolean(editing?.quiet_window));
+  const [quietStart, setQuietStart] = useState(editing?.quiet_window?.start ?? "22:00");
+  const [quietEnd, setQuietEnd] = useState(editing?.quiet_window?.end ?? "07:00");
+  const [maxRuns, setMaxRuns] = useState(editing?.max_runs ? String(editing.max_runs) : "");
+  const [expiresAt, setExpiresAt] = useState(
+    editing?.expires_at ? localInputValue(editing.expires_at, editing.timezone) : ""
+  );
+  const [runLimit, setRunLimit] = useState(String(editing?.run_limit_minutes ?? 30));
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>(editing?.approval_mode ?? "ask");
+  const [approvalWait, setApprovalWait] = useState(String(editing?.approval_timeout_minutes ?? 30));
+  const [catchUp, setCatchUp] = useState(String(editing?.catch_up_minutes ?? 60));
+  const [retryLimit, setRetryLimit] = useState(String(editing?.retry_limit ?? 0));
+  const [retryDelay, setRetryDelay] = useState(String(editing?.retry_delay_minutes ?? 5));
+  const [grants, setGrants] = useState<ConnectedAppGrant[]>(editing?.connected_app_grants ?? []);
+  const [uninterruptedAccess, setUninterruptedAccess] = useState(Boolean(editing?.uninterrupted_access));
+
+  const [preview, setPreview] = useState<SchedulePreview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedAgent = selectable.find((a) => a.id === agentId);
+  const agentThreads = threads.filter((t) => !agentId || t.agent_id === agentId);
+  const effectiveScheduleKind: ScheduleKind =
+    triggerCategory === "limit_reset"
+      ? "limit_reset"
+      : triggerCategory === "webhook" && !editing
+        ? "manual"
+        : triggerCategory === "app_event" && !editing
+          ? "manual"
+          : schedule.kind;
+
+  const effectiveScheduleDraft: ScheduleDraft = { ...schedule, kind: effectiveScheduleKind };
+  const resolvedSpec: Record<string, unknown> =
+    effectiveScheduleKind === "limit_reset"
+      ? { engine: selectedAgent?.provider || "claude", repeat: "once" }
+      : scheduleSpec(effectiveScheduleDraft);
+  const previewKey = schedulePreviewKey(effectiveScheduleDraft);
+
+  useEffect(() => {
+    if (effectiveScheduleKind === "manual" || effectiveScheduleKind === "limit_reset") {
+      return;
+    }
+    let cancelled = false;
+    const handle = setTimeout(() => {
+      api
+        .previewSchedule(effectiveScheduleKind, scheduleSpec(effectiveScheduleDraft), effectiveScheduleDraft.timezone || "UTC")
+        .then((res) => {
+          if (!cancelled) {
+            setPreview(res);
+            setPreviewError(null);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            setPreview(null);
+            setPreviewError(err instanceof ApiError ? err.message : "Could not preview schedule.");
+          }
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [previewKey, effectiveScheduleKind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const tzOptions = COMMON_TIMEZONES.includes(schedule.timezone as (typeof COMMON_TIMEZONES)[number])
+    ? COMMON_TIMEZONES
+    : [schedule.timezone, ...COMMON_TIMEZONES];
+
+  const availableApprovals = approvalModesForProvider(selectedAgent?.provider);
+
+  const toggleGrant = (tool: string, accountIdValue: string) => {
+    setGrants((prev) => {
+      const exists = prev.some((g) => g.tool === tool && g.account_id === accountIdValue);
+      return exists ? prev.filter((g) => !(g.tool === tool && g.account_id === accountIdValue)) : [...prev, { tool, account_id: accountIdValue }];
+    });
+  };
+
+  const handleAskInChat = () => {
+    if (!agentId) {
+      setError("Pick an agent first.");
+      return;
+    }
+    if (!chatGoal.trim()) {
+      setError("Describe what you want automated.");
+      return;
+    }
+    const brief = `Set up a recurring automation for me:\n\n${chatGoal.trim()}`;
+    onClose();
+    if (onOpenChatWithAgent) {
+      onOpenChatWithAgent(agentId, brief);
+    } else {
+      router.push(`/chat?agent=${agentId}&draft=${encodeURIComponent(brief)}`);
+    }
+  };
+
+  const handleSave = async () => {
+    setError(null);
+    if (!agentId) return setError("Choose an agent.");
+    if (!name.trim()) return setError("Enter a name for this automation.");
+    if (!prompt.trim() && !(triggerCategory === "webhook" && webhookDraft.deliveryMode === "post")) {
+      return setError("Write the instruction prompt for the agent.");
+    }
+
+    const filterParsed = parseWebhookFilterJson(webhookDraft.payloadFilterText);
+    if (triggerCategory === "webhook" && filterParsed.error) {
+      return setError(filterParsed.error);
+    }
+
+    let appEventPayload: RoutineInput["app_event"] = undefined;
+    if (triggerCategory === "app_event") {
+      if (multiAppDraft.app === "gmail") {
+        const problem = appEventProblem({ ...gmailDraft, enabled: true });
+        if (problem) return setError(problem);
+        appEventPayload = appEventInput({ ...gmailDraft, enabled: true });
+      } else {
+        const built = buildMultiAppPayload(multiAppDraft);
+        if (built.error) return setError(built.error);
+        appEventPayload = built.config;
+      }
+    } else if (editing?.app_event) {
+      appEventPayload = null;
+    }
+
+    const eventTypes = webhookDraft.eventTypesText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload: RoutineInput = {
+      agent_id: agentId,
+      name: name.trim(),
+      prompt: prompt.trim() || name.trim(),
+      schedule_kind: effectiveScheduleKind,
+      schedule_spec: resolvedSpec,
+      timezone: schedule.timezone.trim() || "UTC",
+      duration_minutes: Math.max(5, Math.min(240, Number(durationMinutes) || 30)),
+      computer: computer.trim() || null,
+      same_conversation: sameConversation,
+      results_thread_id: resultsThreadId ?? webhookDraft.resultsThreadId ?? null,
+      delivery_mode: triggerCategory === "webhook" ? webhookDraft.deliveryMode : "run",
+      overlap_policy: overlapPolicy,
+      run_on_startup: runOnStartup,
+      max_runs: maxRuns.trim() ? Number(maxRuns) : null,
+      expires_at: expiresAt.trim() ? expiresAt.trim() : null,
+      quiet_window: quietWindowOn ? { start: quietStart, end: quietEnd } : null,
+      run_limit_minutes: Math.max(1, Number(runLimit) || 30),
+      approval_mode: approvalModesForProvider(selectedAgent?.provider).some((m) => m.value === approvalMode)
+        ? approvalMode
+        : "ask",
+      approval_timeout_minutes: Math.max(1, Number(approvalWait) || 30),
+      catch_up_minutes: Math.max(0, Number(catchUp) || 0),
+      quiet_reporting: quietReporting,
+      retry_limit: Math.max(0, Number(retryLimit) || 0),
+      retry_delay_minutes: Math.max(1, Number(retryDelay) || 5),
+      connected_app_grants: grants,
+      uninterrupted_access: uninterruptedAccess,
+      webhook_event_types: eventTypes,
+      webhook_payload_filter: filterParsed.value,
+      webhook_max_pending: Math.max(1, Number(webhookDraft.maxPending) || 20),
+      ...(appEventPayload !== undefined ? { app_event: appEventPayload } : {}),
+    };
+
+    setSaving(true);
+    try {
+      let saved: Routine;
+      if (editing) {
+        saved = await api.updateRoutine(editing.id, payload);
+        if (triggerCategory === "webhook" && !saved.webhook_enabled) {
+          const wh = await api.enableRoutineWebhook(saved.id);
+          saved = wh.routine;
+        }
+      } else {
+        saved = await api.createRoutine(payload);
+        if (triggerCategory === "webhook" && !saved.webhook_enabled) {
+          const wh = await api.enableRoutineWebhook(saved.id);
+          saved = wh.routine;
+          toast("Automation created with webhook enabled — copy the secret in Details");
+        } else {
+          toast("Automation created");
+        }
+      }
+      onSaved(saved, !editing);
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save automation.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {!editing && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+          <div className="inline-flex rounded-field border border-line bg-inset p-0.5">
+            <button
+              type="button"
+              onClick={() => setEntryMode("manual")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-field px-3 py-1 text-xs font-medium ${
+                entryMode === "manual" ? "bg-raised text-ink shadow-xs" : "text-muted hover:text-ink"
+              }`}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              Set up yourself
+            </button>
+            <button
+              type="button"
+              onClick={() => setEntryMode("chat")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-field px-3 py-1 text-xs font-medium ${
+                entryMode === "chat" ? "bg-raised text-ink shadow-xs" : "text-muted hover:text-ink"
+              }`}
+            >
+              <MessageSquare size={13} aria-hidden="true" />
+              Describe in chat
+            </button>
+          </div>
+          {onOpenCallModal && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<PhoneCall size={14} aria-hidden="true" />}
+              onClick={() => {
+                onClose();
+                onOpenCallModal();
+              }}
+            >
+              Schedule a multi-agent call…
+            </Button>
+          )}
+        </div>
+      )}
+
+      {error && <Banner tone="danger">{error}</Banner>}
+
+      {!editing && entryMode === "chat" ? (
+        <div className="space-y-4">
+          <label className="block space-y-1.5 text-sm">
+            <span className="font-medium text-ink">Choose agent</span>
+            <Select
+              value={agentId ? String(agentId) : ""}
+              onChange={(e) => setAgentId(Number(e.target.value))}
+              aria-label="Agent for conversational setup"
+            >
+              {selectable.map((agent) => (
+                <option key={agent.id} value={String(agent.id)}>
+                  {agent.name}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="block space-y-1.5 text-sm">
+            <span className="font-medium text-ink">What should happen automatically?</span>
+            <textarea
+              rows={5}
+              value={chatGoal}
+              onChange={(e) => setChatGoal(e.target.value)}
+              placeholder="Every Monday and Thursday at 9:00 AM, check open issues assigned to me, group them by urgency, and summarize blockers."
+              className="w-full rounded-field border border-line bg-raised px-3 py-2 text-sm text-ink"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button onClick={onClose}>Cancel</Button>
+            <Button variant="primary" onClick={handleAskInChat}>
+              Open in chat
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-ink">Automation name</span>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Morning inbox triage"
+                className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-ink">Agent</span>
+              <Select
+                value={agentId ? String(agentId) : ""}
+                onChange={(e) => setAgentId(Number(e.target.value))}
+                aria-label="Assigned agent"
+              >
+                {selectable.map((agent) => (
+                  <option key={agent.id} value={String(agent.id)}>
+                    {agent.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-ink">Trigger type</div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ["schedule", "Schedule"],
+                  ["webhook", "Webhook"],
+                  ["app_event", "App trigger"],
+                  ["limit_reset", "Limit reset"],
+                ] as const
+              ).map(([cat, label]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setTriggerCategory(cat)}
+                  className={`cursor-pointer rounded-field border px-3 py-1.5 text-xs font-medium ${
+                    triggerCategory === cat
+                      ? "border-accent bg-accent/15 text-accent"
+                      : "border-line bg-raised text-muted hover:text-ink"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {triggerCategory === "schedule" && (
+            <div className="space-y-3 rounded-field border border-line bg-inset/40 p-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-ink">Schedule cadence</span>
+                  <Select
+                    value={schedule.kind}
+                    onChange={(e) =>
+                      setSchedule((prev) => ({ ...prev, kind: e.target.value as ScheduleKind }))
+                    }
+                    aria-label="Schedule cadence"
+                  >
+                    <option value="weekdays">Days of week at a time</option>
+                    <option value="interval">Repeating interval</option>
+                    <option value="cron">Monthly / Yearly / Cron</option>
+                    <option value="once">One-time date &amp; time</option>
+                    <option value="manual">Manual only</option>
+                  </Select>
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-ink">Timezone</span>
+                  <Select
+                    value={schedule.timezone}
+                    onChange={(e) => setSchedule((prev) => ({ ...prev, timezone: e.target.value }))}
+                    aria-label="Timezone"
+                  >
+                    {tzOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              </div>
+
+              {schedule.kind === "weekdays" && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {DAY_LABELS.map((label, idx) => {
+                      const active = schedule.days.includes(idx);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() =>
+                            setSchedule((prev) => ({
+                              ...prev,
+                              days: active ? prev.days.filter((d) => d !== idx) : [...prev.days, idx].sort(),
+                            }))
+                          }
+                          className={`cursor-pointer rounded-field border px-2.5 py-1 text-xs font-medium ${
+                            active ? "border-accent bg-accent/15 text-accent" : "border-line bg-raised text-muted"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="block space-y-1 text-xs">
+                    <span className="text-muted">Time</span>
+                    <input
+                      type="time"
+                      value={schedule.time}
+                      onChange={(e) => setSchedule((prev) => ({ ...prev, time: e.target.value }))}
+                      className="w-40 rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {schedule.kind === "interval" && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="block space-y-1 text-xs">
+                      <span className="text-muted">Every (minutes, min 5)</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={10080}
+                        value={schedule.everyMinutes}
+                        onChange={(e) => setSchedule((prev) => ({ ...prev, everyMinutes: e.target.value }))}
+                        className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+                      />
+                    </label>
+                    <label className="block space-y-1 text-xs">
+                      <span className="text-muted">Stops after date (optional)</span>
+                      <input
+                        type="datetime-local"
+                        value={schedule.intervalEndsAt ?? ""}
+                        onChange={(e) => setSchedule((prev) => ({ ...prev, intervalEndsAt: e.target.value }))}
+                        className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {DAY_LABELS.map((label, idx) => {
+                      const activeList = schedule.intervalWeekdays ?? [];
+                      const active = activeList.length === 0 || activeList.includes(idx);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => {
+                            const base = activeList.length === 0 ? [0, 1, 2, 3, 4, 5, 6] : activeList;
+                            const next = base.includes(idx) ? base.filter((d) => d !== idx) : [...base, idx].sort();
+                            setSchedule((prev) => ({ ...prev, intervalWeekdays: next.length === 7 ? [] : next }));
+                          }}
+                          className={`cursor-pointer rounded border px-2 py-0.5 text-[11px] ${
+                            active ? "border-accent bg-accent/15 text-accent" : "border-line bg-raised text-muted"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+                    <input
+                      type="checkbox"
+                      checked={windowEnabled}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setWindowEnabled(on);
+                        setSchedule((prev) => ({
+                          ...prev,
+                          intervalWindowStart: on ? prev.intervalWindowStart || "09:00" : undefined,
+                          intervalWindowEnd: on ? prev.intervalWindowEnd || "18:00" : undefined,
+                        }));
+                      }}
+                    />
+                    <span>Restrict interval to daily active hours</span>
+                  </label>
+                  {windowEnabled && (
+                    <div className="flex items-center gap-2 text-xs">
+                      <input
+                        type="time"
+                        value={schedule.intervalWindowStart ?? "09:00"}
+                        onChange={(e) => setSchedule((prev) => ({ ...prev, intervalWindowStart: e.target.value }))}
+                        className="rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                      />
+                      <span className="text-muted">to</span>
+                      <input
+                        type="time"
+                        value={schedule.intervalWindowEnd ?? "18:00"}
+                        onChange={(e) => setSchedule((prev) => ({ ...prev, intervalWindowEnd: e.target.value }))}
+                        className="rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {schedule.kind === "cron" && (
+                <CronScheduleFields
+                  expression={schedule.expression}
+                  timezone={schedule.timezone}
+                  onChangeExpression={(expr) => setSchedule((prev) => ({ ...prev, expression: expr }))}
+                />
+              )}
+
+              {schedule.kind === "once" && (
+                <label className="block space-y-1 text-xs">
+                  <span className="text-muted">Run once at ({schedule.timezone})</span>
+                  <input
+                    type="datetime-local"
+                    value={schedule.at}
+                    onChange={(e) => setSchedule((prev) => ({ ...prev, at: e.target.value }))}
+                    className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+                  />
+                </label>
+              )}
+
+              {effectiveScheduleKind !== "manual" && (
+                <div className="rounded-field border border-line/70 bg-raised px-3 py-2 text-xs">
+                  {previewError ? (
+                    <span className="text-danger">{previewError}</span>
+                  ) : preview ? (
+                    <div className="space-y-1">
+                      <div className="font-medium text-ink">{preview.summary}</div>
+                      {preview.next_dates.length > 0 && (
+                        <div className="text-muted">
+                          Next: {preview.next_dates.slice(0, 3).map((iso) => formatSchedulePreviewWhen(iso, schedule.timezone)).join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-muted">Computing next runs…</span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {triggerCategory === "limit_reset" && (
+            <Banner tone="info">
+              Automatically runs once whenever a rate-limited engine quota resets, without needing a fixed clock time.
+            </Banner>
+          )}
+
+          {triggerCategory === "webhook" && (
+            <WebhookTriggerEditor value={webhookDraft} onChange={setWebhookDraft} threads={agentThreads} />
+          )}
+
+          {triggerCategory === "app_event" && (
+            <AppEventEditor
+              agent={selectedAgent}
+              accounts={accounts}
+              gmailDraft={gmailDraft}
+              onChangeGmailDraft={setGmailDraft}
+              grants={grants}
+              uninterruptedAccess={uninterruptedAccess}
+              timezone={schedule.timezone || "UTC"}
+              appStatus={editing?.app_event_status ?? null}
+              multiDraft={multiAppDraft}
+              onChangeMultiDraft={setMultiAppDraft}
+            />
+          )}
+
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium text-ink">Instruction prompt</span>
+            <textarea
+              rows={4}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Check unread emails labeled Urgent, draft replies for approval, and summarize anything blocking the team."
+              className="w-full rounded-field border border-line bg-raised px-3 py-2 text-sm text-ink"
+            />
+          </label>
+
+          <div className="flex items-center justify-between border-t border-line pt-2">
+            <button
+              type="button"
+              onClick={() => setAdvanced((a) => !a)}
+              className="cursor-pointer text-xs font-medium text-accent hover:underline"
+            >
+              {advanced ? "Hide advanced options" : "Show advanced options (limits, continuity, app grants)"}
+            </button>
+            <label className="flex items-center gap-2 text-xs text-muted">
+              <span>Calendar duration (min)</span>
+              <input
+                type="number"
+                min={5}
+                max={240}
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(e.target.value)}
+                className="w-16 rounded-field border border-line bg-raised px-2 py-1 text-xs text-ink"
+              />
+            </label>
+          </div>
+
+          {advanced && (
+            <div className="space-y-4 rounded-field border border-line bg-inset/30 p-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block space-y-1">
+                  <span className="text-muted">Overlap policy</span>
+                  <Select
+                    value={overlapPolicy}
+                    onChange={(e) => setOverlapPolicy(e.target.value as "skip" | "queue" | "allow")}
+                    aria-label="Overlap policy"
+                  >
+                    <option value="skip">Skip if still running</option>
+                    <option value="queue">Queue next run</option>
+                    <option value="allow">Allow parallel runs</option>
+                  </Select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-muted">Approval mode</span>
+                  <Select
+                    value={approvalMode}
+                    onChange={(e) => setApprovalMode(e.target.value as ApprovalMode)}
+                    aria-label="Approval mode"
+                  >
+                    {availableApprovals.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-muted">Computer label (optional)</span>
+                  <input
+                    type="text"
+                    value={computer}
+                    onChange={(e) => setComputer(e.target.value)}
+                    placeholder="This computer"
+                    className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <label className="block space-y-1">
+                  <span className="text-muted">Run limit (min)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={runLimit}
+                    onChange={(e) => setRunLimit(e.target.value)}
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-muted">Approval wait (min)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={approvalWait}
+                    onChange={(e) => setApprovalWait(e.target.value)}
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-muted">Catch-up (min)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={catchUp}
+                    onChange={(e) => setCatchUp(e.target.value)}
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-muted">Max total runs</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={maxRuns}
+                    onChange={(e) => setMaxRuns(e.target.value)}
+                    placeholder="∞"
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block space-y-1">
+                  <span className="text-muted">Retries on failure</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={retryLimit}
+                    onChange={(e) => setRetryLimit(e.target.value)}
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-muted">Retry delay (min)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={retryDelay}
+                    onChange={(e) => setRetryDelay(e.target.value)}
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-muted">Expires at (optional)</span>
+                  <input
+                    type="datetime-local"
+                    value={expiresAt}
+                    onChange={(e) => setExpiresAt(e.target.value)}
+                    className="w-full rounded-field border border-line bg-raised px-2 py-1 text-xs text-ink"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-4">
+                <label className="flex cursor-pointer items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={sameConversation}
+                    onChange={(e) => setSameConversation(e.target.checked)}
+                  />
+                  <span>Continue in the same conversation</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={runOnStartup}
+                    onChange={(e) => setRunOnStartup(e.target.checked)}
+                  />
+                  <span>Also run on app startup</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={quietReporting}
+                    onChange={(e) => setQuietReporting(e.target.checked)}
+                  />
+                  <span>Quiet reporting (only notify on findings)</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-ink">
+                  <input
+                    type="checkbox"
+                    checked={quietWindowOn}
+                    onChange={(e) => setQuietWindowOn(e.target.checked)}
+                  />
+                  <span>Quiet hours window</span>
+                </label>
+              </div>
+
+              {quietWindowOn && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="time"
+                    value={quietStart}
+                    onChange={(e) => setQuietStart(e.target.value)}
+                    className="rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                  <span className="text-muted">to</span>
+                  <input
+                    type="time"
+                    value={quietEnd}
+                    onChange={(e) => setQuietEnd(e.target.value)}
+                    className="rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
+                  />
+                </div>
+              )}
+
+              {sameConversation && (
+                <label className="block space-y-1">
+                  <span className="text-muted">Target thread (optional)</span>
+                  <Select
+                    value={resultsThreadId ? String(resultsThreadId) : ""}
+                    onChange={(e) => setResultsThreadId(e.target.value ? Number(e.target.value) : null)}
+                    aria-label="Automation conversation thread"
+                  >
+                    <option value="">Reuse latest run thread</option>
+                    {agentThreads.map((t) => (
+                      <option key={t.id} value={String(t.id)}>
+                        {t.title} (#{t.id})
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              )}
+
+              <div className="space-y-2 border-t border-line pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-ink">Connected app grants</span>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-ink">
+                    <input
+                      type="checkbox"
+                      checked={uninterruptedAccess}
+                      onChange={(e) => setUninterruptedAccess(e.target.checked)}
+                    />
+                    <span>Full unattended access</span>
+                  </label>
+                </div>
+
+                {(accounts ?? []).filter((a) => a.status === "ACTIVE").length === 0 ? (
+                  <p className="text-muted">No connected external app accounts found.</p>
+                ) : (
+                  <div className="max-h-40 space-y-2 overflow-y-auto rounded-field border border-line bg-raised p-2">
+                    {ROUTINE_APP_TOOL_GROUPS.map((group) => {
+                      const matchingAccts = (accounts ?? []).filter(
+                        (a) => a.status === "ACTIVE" && a.toolkit.toLowerCase() === group.app.toLowerCase()
+                      );
+                      if (matchingAccts.length === 0) return null;
+                      return (
+                        <div key={group.app} className="space-y-1">
+                          <div className="font-medium text-ink">{group.label}</div>
+                          {matchingAccts.map((acct) => (
+                            <div key={acct.id} className="flex flex-wrap gap-1.5 pl-1">
+                              {[...group.tools, ...group.writes].map(([tool, label]) => {
+                                const active = grants.some((g) => g.tool === tool && g.account_id === acct.id);
+                                return (
+                                  <button
+                                    key={`${tool}:${acct.id}`}
+                                    type="button"
+                                    onClick={() => toggleGrant(tool, acct.id)}
+                                    className={`cursor-pointer rounded border px-2 py-0.5 text-[11px] ${
+                                      active ? "border-accent bg-accent/15 text-accent" : "border-line text-muted hover:text-ink"
+                                    }`}
+                                    title={`${acct.alias || acct.id}: ${label}`}
+                                  >
+                                    {label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {selectedAgent && (
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <Avatar agentId={selectedAgent.id} name={selectedAgent.name} size="sm" />
+              <span>Runs as {selectedAgent.name}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-line pt-3">
+            <Button onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={saving} onClick={handleSave}>
+              {editing ? "Save changes" : "Create automation"}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

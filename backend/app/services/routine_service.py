@@ -30,12 +30,23 @@ from app import gmail_share
 from app.db.models.agent import Agent
 from app.db.models.app_event import AppEventDay, AppEventReceipt, AppEventTrigger
 from app.db.models.approval import Approval
-from app.db.models.routine import ACTIVE_RUN_STATES, SCHEDULED_TRIGGERS, Routine, RoutineRun, RoutineAppAction, WebhookReceipt
+from app.db.models.routine import (
+    ACTIVE_RUN_STATES,
+    OVERLAP_POLICIES,
+    ROUTINE_DELIVERY_MODES,
+    SCHEDULED_TRIGGERS,
+    Routine,
+    RoutineAppAction,
+    RoutineRun,
+    RoutineWebhookAttempt,
+    WebhookReceipt,
+)
+from app.db.models.team import Room
 from app.db.models.turn import Turn
 from app.db.models.thread import Thread
 from app.db.models.work_item import WorkItemRun
 from app.db.transactions import begin_write
-from app.services import approval_modes, notification_feed, spend
+from app.services import approval_modes, notification_feed, spend, thread_store
 from app.services import routine_schedule as schedules
 from app.services import thread_runtime as runtime_module
 from app.services import work_events, work_reminders
@@ -76,12 +87,19 @@ LIMITS = {
     "catch_up_minutes": (0, 1440),
     "retry_limit": (0, 3),
     "retry_delay_minutes": (1, 1440),
+    "duration_minutes": (5, 240),
+    "webhook_max_pending": (1, 50),
 }
 EDITABLE = {
     "agent_id", "name", "prompt", "schedule_kind", "schedule_spec", "timezone",
     "run_limit_minutes", "approval_mode", "approval_timeout_minutes", "catch_up_minutes",
     "retry_limit", "retry_delay_minutes", "quiet_reporting",
+    "duration_minutes", "computer", "same_conversation", "results_thread_id",
+    "delivery_mode", "group_id", "overlap_policy", "run_on_startup", "max_runs",
+    "expires_at", "quiet_window", "webhook_event_types", "webhook_payload_filter",
+    "webhook_max_pending",
 }
+COMPUTER_OVERRIDES = ("local", "vm", "cloud", "browser")
 
 RETRY_REPLACED = "Skipped: a newer scheduled run of this routine replaced this retry."
 INTERRUPTED_MESSAGE = (
@@ -408,6 +426,67 @@ def _clean_text(value, field: str, limit: int) -> str:
     return value
 
 
+def _apply_extended_fields(routine: Routine, data: dict) -> None:
+    if "computer" in data:
+        comp = data["computer"]
+        if comp is not None and comp not in COMPUTER_OVERRIDES:
+            raise InvalidRoutine("Computer must be local, vm, cloud, browser, or default.", "invalid_computer")
+        routine.computer = comp
+    if "same_conversation" in data:
+        routine.same_conversation = bool(data["same_conversation"])
+    if "results_thread_id" in data:
+        tid = data["results_thread_id"]
+        if tid is not None and (type(tid) is not int or tid <= 0):
+            raise InvalidRoutine("Results thread id must be positive.", "invalid_results_thread")
+        routine.results_thread_id = tid
+    if "delivery_mode" in data:
+        dm = data["delivery_mode"] or "run"
+        if dm not in ROUTINE_DELIVERY_MODES:
+            raise InvalidRoutine("Delivery mode must be 'run' or 'post'.", "invalid_delivery")
+        routine.delivery_mode = dm
+    if "group_id" in data:
+        gid = data["group_id"]
+        if gid is not None and (type(gid) is not int or gid <= 0):
+            raise InvalidRoutine("Group room id must be positive.", "invalid_group")
+        routine.group_id = gid
+    if "overlap_policy" in data:
+        op = data["overlap_policy"] or "skip"
+        if op not in OVERLAP_POLICIES:
+            raise InvalidRoutine("Overlap policy must be 'skip' or 'queue'.", "invalid_overlap")
+        routine.overlap_policy = op
+    if "run_on_startup" in data:
+        routine.run_on_startup = bool(data["run_on_startup"])
+    if "max_runs" in data:
+        mr = data["max_runs"]
+        if mr is not None and (type(mr) is not int or not 1 <= mr <= 10_000):
+            raise InvalidRoutine("Max runs must be between 1 and 10,000.", "invalid_max_runs")
+        routine.max_runs = mr
+    if "expires_at" in data:
+        routine.expires_at = data["expires_at"]
+    if "quiet_window" in data:
+        qw = data["quiet_window"]
+        if qw is not None:
+            if (not isinstance(qw, dict) or set(qw) != {"from", "to"}
+                    or not all(_clock_time(qw[k]) is not None for k in ("from", "to"))
+                    or qw["from"] == qw["to"]):
+                raise InvalidRoutine("Quiet hours need two different times such as 22:00 and 07:00.", "invalid_quiet")
+        routine.quiet_window = qw
+    if "webhook_event_types" in data:
+        raw_types = data["webhook_event_types"] or []
+        if not isinstance(raw_types, list) or len(raw_types) > 20:
+            raise InvalidRoutine("Up to 20 webhook event types may be configured.", "invalid_webhook_filter")
+        routine.webhook_event_types = [str(item).strip()[:80] for item in raw_types if str(item).strip()]
+    if "webhook_payload_filter" in data:
+        raw_filter = data["webhook_payload_filter"] or {}
+        if not isinstance(raw_filter, dict) or len(raw_filter) > 10:
+            raise InvalidRoutine("Up to 10 webhook payload filter pairs may be configured.", "invalid_webhook_filter")
+        routine.webhook_payload_filter = {
+            str(k).strip()[:80]: str(v).strip()[:200]
+            for k, v in raw_filter.items()
+            if str(k).strip()
+        }
+
+
 def _apply(routine: Routine, now: datetime) -> None:
     """Validate the schedule fields together and set the next run."""
     try:
@@ -453,7 +532,10 @@ async def create_routine(
         quiet_reporting=_quiet_setting(data.get("quiet_reporting", False)),
         retry_limit=_bounded("retry_limit", data.get("retry_limit", 0)),
         retry_delay_minutes=_bounded("retry_delay_minutes", data.get("retry_delay_minutes", 5)),
+        duration_minutes=_bounded("duration_minutes", data.get("duration_minutes", 30)),
+        webhook_max_pending=_bounded("webhook_max_pending", data.get("webhook_max_pending", 3)),
     )
+    _apply_extended_fields(routine, data)
     _apply(routine, now)
     db.add(routine)
     await db.flush()
@@ -479,12 +561,38 @@ async def get_routine(
     return routine
 
 
-async def list_routines(db: AsyncSession, owner_id: str) -> list[Routine]:
-    result = await db.execute(
-        select(Routine).where(Routine.owner_id == owner_id,
-            ~exists().where(WorkItemRun.routine_id == Routine.id)).order_by(Routine.created_at, Routine.id)
+async def list_routines(
+    db: AsyncSession,
+    owner_id: str,
+    *,
+    agent_id: int | None = None,
+    paused: bool | None = None,
+    trigger_kind: str | None = None,
+    q: str | None = None,
+) -> list[Routine]:
+    query = select(Routine).where(
+        Routine.owner_id == owner_id,
+        ~exists().where(WorkItemRun.routine_id == Routine.id),
     )
-    return list(result.scalars().all())
+    if agent_id is not None:
+        query = query.where(Routine.agent_id == agent_id)
+    if paused is not None:
+        query = query.where(Routine.paused.is_(paused))
+    if trigger_kind == "webhook":
+        query = query.where(Routine.webhook_secret_hash.is_not(None))
+    elif trigger_kind == "app_event":
+        query = query.where(Routine.app_event.is_not(None))
+    elif trigger_kind == "limit_reset":
+        query = query.where(Routine.schedule_kind == "limit_reset")
+    elif trigger_kind == "manual":
+        query = query.where(Routine.schedule_kind == "manual", Routine.webhook_secret_hash.is_(None), Routine.app_event.is_(None))
+    elif trigger_kind == "schedule":
+        query = query.where(Routine.schedule_kind.in_(("cron", "weekdays", "interval", "once")))
+    rows = list((await db.execute(query.order_by(Routine.created_at, Routine.id))).scalars().all())
+    if q and q.strip():
+        needle = q.strip().lower()
+        rows = [r for r in rows if needle in r.name.lower() or needle in r.prompt.lower()]
+    return rows
 
 
 async def update_routine(
@@ -511,6 +619,7 @@ async def update_routine(
             setattr(routine, field, _bounded(field, changes[field]))
     if "quiet_reporting" in changes:
         routine.quiet_reporting = _quiet_setting(changes["quiet_reporting"])
+    _apply_extended_fields(routine, changes)
     schedule_fields = {"schedule_kind", "schedule_spec", "timezone"} & changes.keys()
     if schedule_fields:
         if "schedule_kind" in changes:
@@ -519,6 +628,7 @@ async def update_routine(
             routine.schedule_spec = changes["schedule_spec"] or {}
         if "timezone" in changes:
             routine.timezone = (changes["timezone"] or "UTC").strip()
+        routine.failure_streak = 0
         _apply(routine, now)
         if routine.schedule_kind == "once" and routine.next_run_at is not None:
             agent = await db.get(Agent, routine.agent_id)
@@ -561,6 +671,7 @@ async def set_paused(
             raise InvalidRoutine("The assigned agent no longer exists or is archived.", "agent_missing")
     routine.paused = paused
     routine.paused_reason = None
+    routine.failure_streak = 0
     if paused:
         # Pausing also cancels a retry that is waiting for its time.
         await db.execute(
@@ -580,6 +691,157 @@ async def set_paused(
         await db.commit()
     await db.refresh(routine)
     return routine
+
+
+async def bulk_pause_resume(
+    db: AsyncSession, owner_id: str, routine_ids: list[int], paused: bool, *, now: datetime | None = None
+) -> dict:
+    """Pause or resume multiple routines in one batch, returning updated items and any spent/missing skips."""
+    now = now or utcnow()
+    updated: list[Routine] = []
+    skipped: list[dict] = []
+    for rid in dict.fromkeys(routine_ids):
+        try:
+            row = await set_paused(db, owner_id, rid, paused, now=now, commit=True)
+            updated.append(row)
+        except (RoutineNotFound, InvalidRoutine) as exc:
+            skipped.append({"id": rid, "reason": str(exc)})
+    return {"updated": updated, "skipped": skipped}
+
+
+async def duplicate_routine(
+    db: AsyncSession, owner_id: str, routine_id: int, *, now: datetime | None = None
+) -> Routine:
+    """Clone an existing routine paused by default, stripping webhook secrets and app-event triggers."""
+    now = now or utcnow()
+    src = await get_routine(db, owner_id, routine_id)
+    base_name = f"{src.name} (copy)"[:NAME_CHARS]
+    clone_kind = "manual" if src.schedule_kind == "once" and schedules.next_after("once", src.schedule_spec, src.timezone, now) is None else src.schedule_kind
+    clone_spec = {} if clone_kind == "manual" else dict(src.schedule_spec or {})
+    data = {
+        "agent_id": src.agent_id,
+        "name": base_name,
+        "prompt": src.prompt,
+        "schedule_kind": clone_kind,
+        "schedule_spec": clone_spec,
+        "timezone": src.timezone,
+        "paused": True,
+        "run_limit_minutes": src.run_limit_minutes,
+        "approval_mode": src.approval_mode,
+        "approval_timeout_minutes": src.approval_timeout_minutes,
+        "catch_up_minutes": src.catch_up_minutes,
+        "quiet_reporting": src.quiet_reporting,
+        "retry_limit": src.retry_limit,
+        "retry_delay_minutes": src.retry_delay_minutes,
+        "duration_minutes": src.duration_minutes or 30,
+        "computer": src.computer,
+        "same_conversation": src.same_conversation,
+        "results_thread_id": src.results_thread_id,
+        "delivery_mode": src.delivery_mode or "run",
+        "group_id": src.group_id,
+        "overlap_policy": src.overlap_policy or "skip",
+        "run_on_startup": src.run_on_startup,
+        "max_runs": src.max_runs,
+        "expires_at": src.expires_at,
+        "quiet_window": src.quiet_window,
+        "webhook_event_types": list(src.webhook_event_types or []),
+        "webhook_payload_filter": dict(src.webhook_payload_filter or {}),
+        "webhook_max_pending": src.webhook_max_pending or 3,
+    }
+    return await create_routine(db, owner_id, data, now=now)
+
+
+async def move_routine_schedule(
+    db: AsyncSession,
+    owner_id: str,
+    routine_id: int,
+    target_at: datetime,
+    *,
+    original_at: datetime | None = None,
+    now: datetime | None = None,
+) -> Routine:
+    """Shift a non-cron routine's schedule when dragged on the calendar."""
+    now = now or utcnow()
+    await begin_write(db)
+    routine = await get_routine(db, owner_id, routine_id, lock=True)
+    try:
+        new_spec = schedules.shift_schedule(
+            routine.schedule_kind,
+            routine.schedule_spec,
+            routine.timezone,
+            target_at,
+            original_at=original_at,
+        )
+    except schedules.InvalidSchedule as exc:
+        raise InvalidRoutine(str(exc), "invalid_schedule") from None
+    routine.schedule_spec = new_spec
+    _apply(routine, now)
+    await db.commit()
+    await db.refresh(routine)
+    return routine
+
+
+async def cancel_run(
+    db: AsyncSession,
+    owner_id: str,
+    routine_id: int,
+    run_id: int,
+    *,
+    rt=None,
+    now: datetime | None = None,
+) -> RoutineRun:
+    """Cancel a queued, running, or waiting routine run."""
+    now = now or utcnow()
+    await begin_write(db)
+    routine = await get_routine(db, owner_id, routine_id, lock=True)
+    run = await db.get(RoutineRun, run_id, with_for_update=True)
+    if run is None or run.routine_id != routine.id:
+        raise RoutineNotFound(run_id)
+    if run.state not in ACTIVE_RUN_STATES:
+        await db.commit()
+        return run
+    stop_thread = run.thread_id if run.state in ("running", "needs_input") and run.turn_id is not None else None
+    RoutineScheduler._close_wait(run, now)
+    run.state = "cancelled"
+    run.finished_at = now
+    run.error = "Cancelled by user."
+    await work_events.execution(db, run, "cancelled")
+    await db.commit()
+    if stop_thread is not None and rt is not None:
+        try:
+            await rt.stop_turn(stop_thread)
+        except (runtime_module.NoRunningTurn, runtime_module.TurnNotHere):
+            pass
+    await db.refresh(run)
+    return run
+
+
+async def mark_run_seen(db: AsyncSession, owner_id: str, run_id: int, *, now: datetime | None = None) -> None:
+    now = now or utcnow()
+    await begin_write(db)
+    run = await db.scalar(
+        select(RoutineRun).join(Routine, Routine.id == RoutineRun.routine_id)
+        .where(Routine.owner_id == owner_id, RoutineRun.id == run_id)
+    )
+    if run is not None and run.seen_at is None:
+        run.seen_at = now
+    await db.commit()
+
+
+async def mark_all_runs_seen(
+    db: AsyncSession, owner_id: str, *, routine_id: int | None = None, now: datetime | None = None
+) -> None:
+    now = now or utcnow()
+    await begin_write(db)
+    sub = select(Routine.id).where(Routine.owner_id == owner_id)
+    if routine_id is not None:
+        sub = sub.where(Routine.id == routine_id)
+    await db.execute(
+        update(RoutineRun)
+        .where(RoutineRun.routine_id.in_(sub), RoutineRun.seen_at.is_(None))
+        .values(seen_at=now)
+    )
+    await db.commit()
 
 
 async def _has_active_run(db: AsyncSession, routine_id: int, trigger: str | None = None) -> bool:
@@ -626,7 +888,17 @@ async def run_now(
 
 
 async def list_runs(
-    db: AsyncSession, owner_id: str, routine_id: int | None = None, *, limit: int = 50
+    db: AsyncSession,
+    owner_id: str,
+    routine_id: int | None = None,
+    *,
+    agent_id: int | None = None,
+    state: str | None = None,
+    trigger: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    limit: int = 50,
+    offset: int = 0,
 ) -> list[RoutineRun]:
     query = (
         select(RoutineRun)
@@ -635,7 +907,19 @@ async def list_runs(
     )
     if routine_id is not None:
         query = query.where(RoutineRun.routine_id == routine_id)
-    query = query.order_by(RoutineRun.created_at.desc(), RoutineRun.id.desc()).limit(limit)
+    else:
+        query = query.where(~exists().where(WorkItemRun.routine_id == Routine.id))
+    if agent_id is not None:
+        query = query.where(Routine.agent_id == agent_id)
+    if state:
+        query = query.where(RoutineRun.state == state)
+    if trigger:
+        query = query.where(RoutineRun.trigger == trigger)
+    if start is not None:
+        query = query.where(RoutineRun.created_at >= start)
+    if end is not None:
+        query = query.where(RoutineRun.created_at < end)
+    query = query.order_by(RoutineRun.created_at.desc(), RoutineRun.id.desc()).offset(max(0, offset)).limit(limit)
     return list((await db.execute(query)).scalars().all())
 
 
@@ -772,6 +1056,88 @@ async def authorize_webhook(
     return routine
 
 
+async def list_webhook_attempts(
+    db: AsyncSession, owner_id: str, routine_id: int, *, limit: int = 50
+) -> list[RoutineWebhookAttempt]:
+    await get_routine(db, owner_id, routine_id)
+    rows = await db.execute(
+        select(RoutineWebhookAttempt)
+        .where(RoutineWebhookAttempt.routine_id == routine_id)
+        .order_by(RoutineWebhookAttempt.created_at.desc(), RoutineWebhookAttempt.id.desc())
+        .limit(limit)
+    )
+    return list(rows.scalars().all())
+
+
+def _json_path_value(obj: object, path: str) -> object:
+    cur = obj
+    for part in path.split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return None
+    return cur
+
+
+def _webhook_matches_filters(
+    routine: Routine,
+    payload: str,
+    content_type: str | None,
+    event_name: str | None,
+) -> tuple[bool, str | None, str | None]:
+    parsed: object = None
+    if payload and "json" in (content_type or "json").lower():
+        try:
+            parsed = json.loads(payload)
+        except ValueError:
+            parsed = None
+    inferred_event = event_name
+    if not inferred_event and isinstance(parsed, dict):
+        raw_ev = parsed.get("event") or parsed.get("type")
+        if isinstance(raw_ev, str) and raw_ev.strip():
+            inferred_event = raw_ev.strip()[:80]
+    allowed_events = [str(e).strip() for e in (routine.webhook_event_types or []) if str(e).strip()]
+    if allowed_events and (not inferred_event or inferred_event not in allowed_events):
+        return False, inferred_event, f"Ignored: event type {inferred_event!r} is not in allowlist."
+    filt = routine.webhook_payload_filter or {}
+    if isinstance(filt, dict) and filt:
+        if not isinstance(parsed, dict):
+            return False, inferred_event, "Ignored: payload filter requires a JSON object body."
+        for key, expected in filt.items():
+            actual = _json_path_value(parsed, key)
+            if actual is None or str(actual) != str(expected):
+                return False, inferred_event, f"Ignored: payload filter mismatch on {key!r}."
+    return True, inferred_event, None
+
+
+def _log_webhook_attempt(
+    db: AsyncSession,
+    routine_id: int,
+    *,
+    outcome: str,
+    status_code: int,
+    event_name: str | None = None,
+    delivery_id: str | None = None,
+    preview: str | None = None,
+    reason: str | None = None,
+    run_id: int | None = None,
+    thread_id: int | None = None,
+) -> None:
+    db.add(
+        RoutineWebhookAttempt(
+            routine_id=routine_id,
+            outcome=outcome,
+            status_code=status_code,
+            event_name=event_name[:80] if event_name else None,
+            delivery_id=delivery_id[:128] if delivery_id else None,
+            preview=preview[:300] if preview else None,
+            reason=reason[:500] if reason else None,
+            run_id=run_id,
+            thread_id=thread_id,
+        )
+    )
+
+
 async def accept_webhook(
     db: AsyncSession,
     routine_id: int,
@@ -781,15 +1147,51 @@ async def accept_webhook(
     *,
     now: datetime | None = None,
     delivery_id: str | None = None,
-) -> RoutineRun:
+    event_name: str | None = None,
+) -> RoutineRun | None:
     now = now or utcnow()
     await begin_write(db)
     # Checked again inside the write transaction: a rotation since the first
     # check must refuse this delivery.
     routine = await authorize_webhook(db, routine_id, secret, lock=True)
+    return await _process_verified_webhook(
+        db, routine, payload, content_type, now=now, delivery_id=delivery_id, event_name=event_name
+    )
+
+
+async def test_webhook(
+    db: AsyncSession,
+    owner_id: str,
+    routine_id: int,
+    payload: str,
+    content_type: str | None,
+    *,
+    now: datetime | None = None,
+    event_name: str | None = None,
+) -> RoutineRun | None:
+    """Owner-initiated in-app test fire using the routine's filter & delivery path."""
+    now = now or utcnow()
+    await begin_write(db)
+    routine = await get_routine(db, owner_id, routine_id, lock=True)
+    return await _process_verified_webhook(
+        db, routine, payload, content_type, now=now, delivery_id=None, event_name=event_name
+    )
+
+
+async def _process_verified_webhook(
+    db: AsyncSession,
+    routine: Routine,
+    payload: str,
+    content_type: str | None,
+    *,
+    now: datetime,
+    delivery_id: str | None = None,
+    event_name: str | None = None,
+) -> RoutineRun | None:
     # PostgreSQL serializes admissions on this routine row. SQLite uses the
     # write transaction above. A retry never consumes an admission slot.
     key_hash = payload_hash = None
+    preview = payload.strip().replace("\n", " ")[:240] if payload else None
     if delivery_id is not None:
         if not (1 <= len(delivery_id) <= WEBHOOK_DELIVERY_ID_CHARS) or any(
             ord(c) < 33 or ord(c) > 126 for c in delivery_id
@@ -801,26 +1203,95 @@ async def accept_webhook(
         ).hexdigest()
         # Expired keys can be reused; the original run history stays intact.
         await db.execute(delete(WebhookReceipt).where(
-            WebhookReceipt.routine_id == routine_id, WebhookReceipt.expires_at <= now
+            WebhookReceipt.routine_id == routine.id, WebhookReceipt.expires_at <= now
         ))
-        receipt = await db.get(WebhookReceipt, (routine_id, key_hash))
+        receipt = await db.get(WebhookReceipt, (routine.id, key_hash))
         if receipt is not None:
             if receipt.payload_hash != payload_hash:
+                _log_webhook_attempt(
+                    db, routine.id, outcome="rejected", status_code=409,
+                    event_name=event_name, delivery_id=delivery_id, preview=preview,
+                    reason="Idempotency-Key was already used with a different body or content type",
+                )
+                await db.commit()
                 raise WebhookRejected(409, "Idempotency-Key was already used with a different body or content type")
             run = await db.get(RoutineRun, receipt.run_id)
+            _log_webhook_attempt(
+                db, routine.id, outcome="duplicate", status_code=202,
+                event_name=event_name, delivery_id=delivery_id, preview=preview,
+                run_id=run.id if run else None, thread_id=run.thread_id if run else None,
+            )
             await db.commit()
             return run
     if routine.paused:
+        _log_webhook_attempt(
+            db, routine.id, outcome="rejected", status_code=409,
+            event_name=event_name, delivery_id=delivery_id, preview=preview,
+            reason="This routine is paused",
+        )
+        await db.commit()
         raise WebhookRejected(409, "This routine is paused")
-    if await _count_active(db, routine.id, "webhook") >= MAX_PENDING_WEBHOOK_RUNS:
+    matched, resolved_event, ignore_reason = _webhook_matches_filters(routine, payload, content_type, event_name)
+    if not matched:
+        _log_webhook_attempt(
+            db, routine.id, outcome="ignored", status_code=200,
+            event_name=resolved_event, delivery_id=delivery_id, preview=preview,
+            reason=ignore_reason,
+        )
+        await db.commit()
+        return None
+    if (routine.delivery_mode or "run") == "post" and routine.group_id is not None:
+        room = await db.get(Room, routine.group_id)
+        if room is None or room.deleting_at is not None or room.archived_at is not None:
+            _log_webhook_attempt(
+                db, routine.id, outcome="rejected", status_code=409,
+                event_name=resolved_event, delivery_id=delivery_id, preview=preview,
+                reason="Target team room was not found or is archived.",
+            )
+            await db.commit()
+            raise WebhookRejected(409, "Target team room was not found or is archived.")
+        from app.services.agent_memory import redact_secrets
+        raw_text = payload.strip()
+        if "json" in (content_type or "json").lower():
+            try:
+                parsed_body = json.loads(payload)
+                if isinstance(parsed_body, dict) and isinstance(parsed_body.get("text"), str):
+                    raw_text = parsed_body["text"].strip()
+            except ValueError:
+                pass
+        clean = redact_secrets(raw_text or f"Webhook event: {resolved_event or routine.name}")[0][:8000]
+        event = await thread_store._add_event(
+            db, room.thread_id, "room.message",
+            {"author": {"kind": "webhook", "label": routine.name[:40]}, "text": clean,
+             "mentions": [], "source": {"origin": "webhook"}}, None,
+        )
+        room.updated_at = now
+        routine.last_run_at = now
+        routine.webhook_delivery_count = (routine.webhook_delivery_count or 0) + 1
+        _log_webhook_attempt(
+            db, routine.id, outcome="accepted", status_code=202,
+            event_name=resolved_event, delivery_id=delivery_id, preview=preview,
+            thread_id=room.thread_id, reason=f"Posted message #{event.seq} directly to room.",
+        )
+        await db.commit()
+        return None
+    max_pending = routine.webhook_max_pending or MAX_PENDING_WEBHOOK_RUNS
+    if await _count_active(db, routine.id, "webhook") >= max_pending:
+        _log_webhook_attempt(
+            db, routine.id, outcome="rejected", status_code=429,
+            event_name=resolved_event, delivery_id=delivery_id, preview=preview,
+            reason=f"Already has {max_pending} unfinished webhook runs",
+        )
+        await db.commit()
         raise WebhookRejected(
-            429, f"This routine already has {MAX_PENDING_WEBHOOK_RUNS} unfinished webhook runs"
+            429, f"This routine already has {max_pending} unfinished webhook runs"
         )
     run = RoutineRun(
         routine_id=routine.id,
         trigger="webhook",
         state="queued",
         scheduled_for=now,
+        trigger_payload={"event_name": resolved_event} if resolved_event else None,
         prompt=compose_prompt(
             name=routine.name,
             prompt=routine.prompt,
@@ -833,11 +1304,17 @@ async def accept_webhook(
     )
     db.add(run)
     await db.flush()
+    routine.webhook_delivery_count = (routine.webhook_delivery_count or 0) + 1
     if key_hash is not None:
         db.add(WebhookReceipt(
             routine_id=routine.id, key_hash=key_hash, payload_hash=payload_hash,
             run_id=run.id, expires_at=now + timedelta(days=WEBHOOK_RECEIPT_DAYS),
         ))
+    _log_webhook_attempt(
+        db, routine.id, outcome="accepted", status_code=202,
+        event_name=resolved_event, delivery_id=delivery_id, preview=preview,
+        run_id=run.id,
+    )
     await db.commit()
     await db.refresh(run)
     return run
@@ -1129,11 +1606,17 @@ class RoutineScheduler:
             logger.exception("routine pass failed")
 
     async def tick(self) -> None:
+        from app.services import calendar_call_service
         async with self._lock:
             await self._deliver(await work_reminders.remind_due(self.session, self.owner_id, self.clock()))
             await self._enqueue_due()
             await self._start_queued()
             await self._follow_active()
+            try:
+                async with self.session() as db:
+                    await calendar_call_service.process_due_calls(db, self.owner_id, now=self.clock())
+            except Exception:  # noqa: BLE001
+                logger.exception("could not process due calendar calls")
 
     # -- notifications
 
@@ -1299,8 +1782,23 @@ class RoutineScheduler:
             routine.paused_reason = f"Its schedule can no longer be read: {exc}"
             return [self._notify(db, routine, None, "routine_failed",
                                  f"Routine “{routine.name}” was paused", routine.paused_reason)]
+        if routine.expires_at is not None and latest > routine.expires_at:
+            routine.paused, routine.next_run_at = True, None
+            routine.paused_reason = "Reached its scheduled end date."
+            return []
+        if routine.max_runs is not None:
+            done_count = len((await db.execute(select(RoutineRun.id).where(
+                RoutineRun.routine_id == routine.id,
+                RoutineRun.state.in_(("completed", "running", "queued", "needs_input")),
+            ))).all())
+            if done_count >= routine.max_runs:
+                routine.paused, routine.next_run_at = True, None
+                routine.paused_reason = f"Completed all {routine.max_runs} scheduled runs."
+                return []
         staged = []
         if passed:
+            routine.skipped_runs = (routine.skipped_runs or 0) + passed
+            routine.last_skipped_at = now
             missed = RoutineRun(
                 routine_id=routine.id, trigger="schedule", state="missed", scheduled_for=first,
                 finished_at=now,
@@ -1310,7 +1808,16 @@ class RoutineScheduler:
             if await self._record(db, missed):
                 staged.append(self._notify(db, routine, missed, "routine_missed",
                                            f"Routine “{routine.name}” missed runs", missed.error))
+        if routine.quiet_window is not None:
+            shifted = after_quiet_hours(latest, routine.quiet_window, tz)
+            if shifted > latest:
+                routine.next_run_at = shifted if routine.next_run_at is None or shifted < routine.next_run_at else routine.next_run_at
+                routine.skipped_runs = (routine.skipped_runs or 0) + 1
+                routine.last_skipped_at = now
+                return staged
         if self._too_late(routine, latest, now):
+            routine.skipped_runs = (routine.skipped_runs or 0) + 1
+            routine.last_skipped_at = now
             run = RoutineRun(
                 routine_id=routine.id, trigger="schedule", state="missed", scheduled_for=latest,
                 finished_at=now,
@@ -1329,7 +1836,9 @@ class RoutineScheduler:
                    RoutineRun.state == "queued")
             .values(state="skipped", finished_at=now, error=RETRY_REPLACED)
         )
-        if await _has_active_run(db, routine.id):
+        if await _has_active_run(db, routine.id) and (routine.overlap_policy or "skip") != "queue":
+            routine.skipped_runs = (routine.skipped_runs or 0) + 1
+            routine.last_skipped_at = now
             await self._record(db, RoutineRun(
                 routine_id=routine.id, trigger="schedule", state="skipped", scheduled_for=latest,
                 finished_at=now, error="Skipped: the previous run of this routine was still in progress.",
@@ -1438,6 +1947,11 @@ class RoutineScheduler:
             routine = await db.get(Routine, run.routine_id)
             self._close_wait(run, now)
             run.state, run.error, run.finished_at = "failed", _clip(error, ERROR_CHARS), now
+            routine.failure_streak = (routine.failure_streak or 0) + 1
+            if routine.failure_streak >= 3 and routine.next_run_at is not None and not routine.paused and pause_reason is None:
+                backoff = timedelta(minutes=60 if routine.failure_streak == 3 else 240)
+                if routine.next_run_at < now + backoff:
+                    routine.next_run_at = now + backoff
             await work_events.execution(db, run, "failed")
             if pause_reason is not None:
                 routine.paused, routine.paused_reason, routine.next_run_at = True, pause_reason, None
@@ -1528,7 +2042,29 @@ class RoutineScheduler:
                 current = await db.get(Routine, routine.id)
                 uninterrupted = bool(current and current.uninterrupted_access and run.trigger in SCHEDULED_TRIGGERS)
                 capabilities = await routine_uninterrupted.snapshot(db, self.owner_id, routine.agent_id) if uninterrupted else {}
-            thread = await rt.create_thread(agent_id=agent.id, title=title)
+                reuse_thread_id: int | None = None
+                if current and current.results_thread_id:
+                    cand = await db.get(Thread, current.results_thread_id)
+                    if cand is not None and cand.owner_id == routine.owner_id and cand.archived_at is None:
+                        reuse_thread_id = cand.id
+                elif current and current.same_conversation:
+                    prev_tid = await db.scalar(
+                        select(RoutineRun.thread_id)
+                        .where(RoutineRun.routine_id == routine.id, RoutineRun.thread_id.is_not(None))
+                        .order_by(RoutineRun.id.desc())
+                        .limit(1)
+                    )
+                    if prev_tid is not None:
+                        cand = await db.get(Thread, prev_tid)
+                        if cand is not None and cand.owner_id == routine.owner_id and cand.archived_at is None:
+                            reuse_thread_id = cand.id
+            if reuse_thread_id is not None:
+                class _ReusedThread:
+                    def __init__(self, tid: int) -> None:
+                        self.id = tid
+                thread = _ReusedThread(reuse_thread_id)
+            else:
+                thread = await rt.create_thread(agent_id=agent.id, title=title)
             await self._set(run.id, thread_id=thread.id, prompt=prompt_text, connected_app_grants=(
                 routine.connected_app_grants if not uninterrupted and run.trigger in SCHEDULED_TRIGGERS else []
             ), uninterrupted_access=uninterrupted, capability_snapshot=capabilities)
@@ -1679,6 +2215,7 @@ class RoutineScheduler:
         limited = bool(spent and spent["refused"])
         if status == "succeeded":
             run.state, run.error = "completed", None
+            routine.failure_streak = 0
             details = run.outcome_details or {}
             actions = list((await db.scalars(select(RoutineAppAction).where(RoutineAppAction.run_id == run.id))).all())
             quiet, checked = await _verified_no_change(db, run, actions)
@@ -1687,6 +2224,7 @@ class RoutineScheduler:
             failed_checks = any(a.status != "completed" or (a.result or {}).get("coverage_complete") is False for a in actions)
             if details.get("requested") == "source_failed" or failed_checks:
                 run.state, run.outcome = "failed", "source_failed"
+                routine.failure_streak = (routine.failure_streak or 0) + 1
                 run.error = details.get("reason") or "A required connected-app check failed or returned incomplete coverage. See the action history for missing coverage."
                 return [self._notify(db, routine, run, "routine_failed", f"Routine “{routine.name}” has incomplete coverage",
                                      run.error + ("\n\nPartial report: " + run.result if run.result else ""))]
@@ -1710,6 +2248,11 @@ class RoutineScheduler:
             # Stopped by a person (or by the run limit): never retried.
             run.error = "The run was stopped."
         else:
+            routine.failure_streak = (routine.failure_streak or 0) + 1
+            if routine.failure_streak >= 3 and routine.next_run_at is not None and not routine.paused:
+                backoff = timedelta(minutes=60 if routine.failure_streak == 3 else 240)
+                if routine.next_run_at < now + backoff:
+                    routine.next_run_at = now + backoff
             run.error = _clip(turn.error or "The engine reported a failure.", ERROR_CHARS)
             body = run.error + await self._queue_retry(db, routine, run, now)
         return [self._notify(db, routine, run, "routine_failed",

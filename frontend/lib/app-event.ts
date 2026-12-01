@@ -13,6 +13,20 @@ export type AppEventConfig = {
   quiet?: { from: string; to: string };
 };
 
+export type GenericAppEventConfig = {
+  app: string;
+  account_id?: string | null;
+  trigger_slug?: string;
+  event_slug?: string;
+  delivery?: "run" | "post" | string;
+  filter?: Record<string, unknown>;
+  config?: Record<string, unknown>;
+  query?: string;
+  debounce_minutes?: number;
+  max_runs_per_day?: number;
+  quiet?: { from: string; to: string };
+};
+
 export type AppEventState = "active" | "paused" | "error" | "removed";
 export const COUNTERS = ["received", "started", "merged", "duplicate", "outside_share", "rejected", "unrouted", "dropped_cap", "dropped_quiet"] as const;
 export type AppEventCounter = (typeof COUNTERS)[number];
@@ -189,3 +203,61 @@ export function lastEventText(iso: string | null, now: number = Date.now()): str
 
 export const EXPLANATION = "New mail wakes this routine only when your mail provider reports it; the worker is told which threads and reads them itself. "
   + "It never receives the email text from the notification. If events cannot reach this computer, the routine just keeps its schedule.";
+
+export function parseAnyAppEvent(raw: unknown): GenericAppEventConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const app = typeof data.app === "string" ? data.app.trim().toLowerCase() : "";
+  if (!app) return null;
+  if (app === "gmail") {
+    const parsedGmail = parseAppEvent(raw);
+    if (parsedGmail) return parsedGmail;
+  }
+  const out: GenericAppEventConfig = { app };
+  if (typeof data.account_id === "string" && data.account_id.trim()) out.account_id = data.account_id.trim();
+  const slug = typeof data.trigger_slug === "string" ? data.trigger_slug.trim()
+    : typeof data.event_slug === "string" ? data.event_slug.trim() : "";
+  if (slug) out.trigger_slug = slug;
+  if (typeof data.delivery === "string" && data.delivery) out.delivery = data.delivery;
+  if (data.filter && typeof data.filter === "object" && !Array.isArray(data.filter)) {
+    out.filter = data.filter as Record<string, unknown>;
+  }
+  if (data.config && typeof data.config === "object" && !Array.isArray(data.config)) {
+    out.config = data.config as Record<string, unknown>;
+  }
+  if (typeof data.debounce_minutes === "number" && Number.isInteger(data.debounce_minutes)) {
+    out.debounce_minutes = data.debounce_minutes;
+  }
+  if (typeof data.max_runs_per_day === "number" && Number.isInteger(data.max_runs_per_day)) {
+    out.max_runs_per_day = data.max_runs_per_day;
+  }
+  return out;
+}
+
+export function connectedAppToolkits(agent: AgentAccess, accounts: ComposioAccount[] | null): string[] {
+  const toolkits = new Set<string>();
+  for (const account of accounts ?? []) {
+    if (account.status === "ACTIVE" && account.toolkit) {
+      const scope = agent?.connector_scopes?.[account.toolkit];
+      if (!agent?.connector_scopes || scope === undefined || scope !== "off") {
+        toolkits.add(account.toolkit.toLowerCase());
+      }
+    }
+  }
+  return [...toolkits].sort();
+}
+
+export function choicesForToolkit(
+  toolkit: string,
+  agent: AgentAccess,
+  accounts: ComposioAccount[] | null,
+): ComposioAccount[] {
+  if (!accounts || !toolkit) return [];
+  if (toolkit === "gmail" && agent?.connector_scopes?.gmail !== undefined) {
+    return gmailChoices(agent, accounts);
+  }
+  const allowed = agent?.connector_account_scopes?.[toolkit];
+  return accountsOf(accounts, toolkit).filter(
+    (account) => account.status === "ACTIVE" && (!allowed || allowed.length === 0 || allowed.includes(account.id)),
+  );
+}

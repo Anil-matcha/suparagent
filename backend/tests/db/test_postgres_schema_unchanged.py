@@ -26,7 +26,15 @@ COMPUTER_TABLES = {"computer"}
 AUTH_TABLES = {"auth_owner", "auth_session", "auth_pairing_code"}
 TEAM_TABLES = {"team", "team_event", "agent_job", "agent_job_event", "agent_job_inbox", "team_setup_request"}
 ROOM_TABLES = {"room", "room_member", "room_dispatch", "room_webhook_receipt"}
-ROUTINE_TABLES = {"routine", "routine_run", "routine_app_action", "notification", "routine_webhook_receipt"}
+ROUTINE_TABLES = {
+    "routine",
+    "routine_run",
+    "routine_app_action",
+    "notification",
+    "routine_webhook_receipt",
+    "routine_webhook_attempt",
+    "calendar_call",
+}
 NEEDS_YOU_TABLES = {"needs_you_state"}
 NOTICE_TABLES = {"team_notice"}
 PLANNER_TABLES = {"work_board", "work_column", "work_item"}

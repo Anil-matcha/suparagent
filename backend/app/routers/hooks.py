@@ -91,9 +91,12 @@ async def _deliver(routine_id: int, request: Request, scheduler: service.Routine
             run = await service.accept_webhook(
                 db, routine_id, secret, payload, request.headers.get("content-type"),
                 delivery_id=request.headers.get("idempotency-key"),
+                event_name=request.headers.get("x-github-event") or request.headers.get("x-event-type"),
             )
         except service.WebhookRejected as exc:
             return _refuse(exc.status_code, exc.message)
+    if run is None:
+        return JSONResponse(status_code=202, content={"accepted": True, "run_id": None}, headers={"Cache-Control": "no-store"})
     # Only the backend that runs routines starts one now; the ingress process
     # (app/ingress.py) just queues, and the backend's next poll starts it.
     if getattr(request.app.state, "routines_run_here", False):

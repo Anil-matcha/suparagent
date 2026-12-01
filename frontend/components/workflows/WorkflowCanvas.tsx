@@ -4293,16 +4293,18 @@ export function WorkflowCanvas({
                           </div>
                           <div className="flex items-center gap-1.5 bg-zinc-950 rounded-lg p-1.5 border border-zinc-800">
                             <span className="truncate font-mono text-[11px] text-zinc-400 flex-1">
-                              {step.webhook_secret || "whsec_live_9a7b2c4e6f801"}
+                              {step.webhook_secret || "Click Rotate to generate a signing secret"}
                             </span>
                             <button
                               type="button"
+                              disabled={!step.webhook_secret}
                               onClick={() => {
-                                navigator.clipboard.writeText(step.webhook_secret || "whsec_live_9a7b2c4e6f801");
+                                if (!step.webhook_secret) return;
+                                navigator.clipboard.writeText(step.webhook_secret);
                                 setExecutionNotice("Secret copied to clipboard!");
                                 setTimeout(() => setExecutionNotice(null), 3000);
                               }}
-                              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+                              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors disabled:opacity-40"
                               title="Copy Secret"
                             >
                               <Copy size={12} />

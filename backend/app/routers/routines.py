@@ -8,17 +8,22 @@ Errors a client acts on carry a machine-readable code:
 `{"detail": {"error_code": "...", "message": "..."}}`.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import AwareDatetime
 
 from app.core.config import settings
 from app.schemas.routine import (
     AppEventStatus,
+    BulkPauseRequest,
+    BulkPauseResponse,
     NotificationResponse,
-    RoutineCreateRequest,
     RoutineAppActionResponse,
+    RoutineCalendarResponse,
+    RoutineCreateRequest,
     RoutineImportRequest,
+    RoutineMoveRequest,
     RoutineResponse,
     RoutineRunResponse,
     RoutineUpdateRequest,
@@ -27,9 +32,12 @@ from app.schemas.routine import (
     UnreadCountResponse,
     WaitingApproval,
     WaitingRoutineRun,
+    WebhookAttemptResponse,
     WebhookSecretResponse,
+    WebhookTestRequest,
 )
 from app.services import app_events, notification_feed
+from app.services import routine_calendar_service
 from app.services import routine_schedule as schedules
 from app.services import routine_service as service
 from app.services.local_access_policy import require_local_access
@@ -130,6 +138,7 @@ def _describe(routine, latest=None, now: datetime | None = None) -> RoutineRespo
         "next_dates": dates,
         "status": _routine_status(routine, now),
         "webhook_enabled": routine.webhook_secret_hash is not None,
+        "webhook_path": _hook_path(routine.id) if routine.webhook_secret_hash is not None else None,
         "latest_run": RoutineRunResponse.model_validate(latest) if latest is not None else None,
     })
 
@@ -149,9 +158,17 @@ def _hook_path(routine_id: int) -> str:
 
 
 @router.get("/routines", response_model=list[RoutineResponse])
-async def list_routines(sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+async def list_routines(
+    agent_id: int | None = Query(default=None, ge=1),
+    paused: bool | None = Query(default=None),
+    trigger_kind: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
     async with sch.session() as db:
-        routines = await service.list_routines(db, sch.owner_id)
+        routines = await service.list_routines(
+            db, sch.owner_id, agent_id=agent_id, paused=paused, trigger_kind=trigger_kind, q=q
+        )
         latest = await service.latest_runs(db, [r.id for r in routines])
         now = datetime.now(UTC)
         return [await _enriched(db, _describe(r, latest.get(r.id), now), r) for r in routines]
@@ -183,13 +200,86 @@ async def create_routine(payload: RoutineCreateRequest, sch: service.RoutineSche
 
 @router.get("/routines/app-event/readiness")
 async def app_event_readiness(sch: service.RoutineScheduler = Depends(service.get_scheduler)):
-    """Whether this install can wake a routine on new mail, for the editor to show before anything is switched on."""
+    """Whether this install can wake a routine on app events, for the editor to show before anything is switched on."""
     from app.services import composio_service
     async with sch.session() as db:
         configured = await composio_service.configured(db, sch.owner_id)
     problem = app_events.endpoint_problem()
     return {"composio_configured": configured, "can_receive": problem is None,
             "reason": problem[0] if problem else None, "message": problem[1] if problem else None}
+
+
+@router.get("/routines/app-event/events")
+async def app_event_catalog(
+    agent_id: int = Query(..., ge=1),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
+    async with sch.session() as db:
+        try:
+            items = await app_events.list_available_triggers(db, sch.owner_id, agent_id, _composio_factory())
+        except app_events.AppEventError as exc:
+            raise _app_event_error(exc) from None
+    return {"events": items}
+
+
+@router.get("/routines/calendar", response_model=RoutineCalendarResponse)
+async def routines_calendar(
+    start: AwareDatetime,
+    end: AwareDatetime,
+    agent_id: int | None = Query(default=None, ge=1),
+    include_paused: bool = Query(default=True),
+    kind: str | None = Query(default=None),
+    trigger_kind: str | None = Query(default=None),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
+    if end <= start or end - start > timedelta(days=62):
+        raise _error(422, "invalid_window", "Choose a calendar window of at most 62 days.")
+    async with sch.session() as db:
+        return await routine_calendar_service.build_calendar(
+            db,
+            sch.owner_id,
+            start,
+            end,
+            agent_id=agent_id,
+            include_paused=include_paused,
+            kind=kind,
+            trigger_kind=trigger_kind,
+        )
+
+
+@router.post("/routines/bulk-pause", response_model=BulkPauseResponse)
+async def bulk_pause_routines(
+    payload: BulkPauseRequest, sch: service.RoutineScheduler = Depends(service.get_scheduler)
+):
+    async with sch.session() as db:
+        res = await service.bulk_pause_resume(db, sch.owner_id, payload.routine_ids, payload.paused)
+        if res["updated"]:
+            now = datetime.now(UTC)
+            latest = await service.latest_runs(db, [r.id for r in res["updated"]])
+            updated = []
+            for r in res["updated"]:
+                if r.app_event is not None:
+                    await app_events.set_paused(db, sch.owner_id, r, payload.paused, _composio_factory())
+                updated.append(await _enriched(db, _describe(r, latest.get(r.id), now), r))
+            return BulkPauseResponse(updated=updated, skipped=res["skipped"])
+        return BulkPauseResponse(updated=[], skipped=res["skipped"])
+
+
+@router.post("/routines/runs/seen-all", status_code=204)
+async def mark_all_runs_seen(
+    routine_id: int | None = Query(default=None, ge=1),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
+    async with sch.session() as db:
+        await service.mark_all_runs_seen(db, sch.owner_id, routine_id=routine_id)
+    return Response(status_code=204)
+
+
+@router.post("/routines/runs/{run_id}/seen", status_code=204)
+async def mark_run_seen(run_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+    async with sch.session() as db:
+        await service.mark_run_seen(db, sch.owner_id, run_id)
+    return Response(status_code=204)
 
 
 @router.post("/routines/preview", response_model=SchedulePreviewResponse)
@@ -220,9 +310,30 @@ async def import_routines(payload: RoutineImportRequest, sch: service.RoutineSch
 
 
 @router.get("/routines/runs", response_model=list[RoutineRunResponse])
-async def recent_runs(limit: int = Query(50, ge=1, le=500), sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+async def recent_runs(
+    routine_id: int | None = Query(default=None, ge=1),
+    agent_id: int | None = Query(default=None, ge=1),
+    state: str | None = Query(default=None),
+    trigger: str | None = Query(default=None),
+    start: AwareDatetime | None = Query(default=None),
+    end: AwareDatetime | None = Query(default=None),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
     async with sch.session() as db:
-        return await service.list_runs(db, sch.owner_id, limit=limit)
+        return await service.list_runs(
+            db,
+            sch.owner_id,
+            routine_id=routine_id,
+            agent_id=agent_id,
+            state=state,
+            trigger=trigger,
+            start=start,
+            end=end,
+            limit=limit,
+            offset=offset,
+        )
 
 
 @router.get("/routines/waiting", response_model=list[WaitingRoutineRun])
@@ -355,14 +466,62 @@ async def run_routine_now(routine_id: int, sch: service.RoutineScheduler = Depen
 
 @router.get("/routines/{routine_id}/runs", response_model=list[RoutineRunResponse])
 async def routine_runs(
-    routine_id: int, limit: int = Query(50, ge=1, le=500), sch: service.RoutineScheduler = Depends(service.get_scheduler)
+    routine_id: int,
+    state: str | None = Query(default=None),
+    trigger: str | None = Query(default=None),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
 ):
     async with sch.session() as db:
         try:
             await service.get_routine(db, sch.owner_id, routine_id)
         except service.RoutineNotFound:
             raise _not_found() from None
-        return await service.list_runs(db, sch.owner_id, routine_id, limit=limit)
+        return await service.list_runs(
+            db, sch.owner_id, routine_id, state=state, trigger=trigger, limit=limit, offset=offset
+        )
+
+
+@router.post("/routines/{routine_id}/runs/{run_id}/cancel", response_model=RoutineRunResponse)
+async def cancel_routine_run(
+    routine_id: int, run_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)
+):
+    async with sch.session() as db:
+        try:
+            return await service.cancel_run(
+                db, sch.owner_id, routine_id, run_id, rt=getattr(sch, "runtime", None)
+            )
+        except service.RoutineNotFound:
+            raise _not_found() from None
+
+
+@router.post("/routines/{routine_id}/duplicate", response_model=RoutineResponse, status_code=201)
+async def duplicate_routine(routine_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+    async with sch.session() as db:
+        try:
+            clone = await service.duplicate_routine(db, sch.owner_id, routine_id)
+        except service.RoutineNotFound:
+            raise _not_found() from None
+        except service.InvalidRoutine as exc:
+            raise _invalid(exc) from None
+        return await _one(db, clone)
+
+
+@router.post("/routines/{routine_id}/move", response_model=RoutineResponse)
+async def move_routine(
+    routine_id: int, payload: RoutineMoveRequest, sch: service.RoutineScheduler = Depends(service.get_scheduler)
+):
+    async with sch.session() as db:
+        try:
+            updated = await service.move_routine_schedule(
+                db, sch.owner_id, routine_id, payload.target_at, original_at=payload.original_at
+            )
+        except service.RoutineNotFound:
+            raise _not_found() from None
+        except service.InvalidRoutine as exc:
+            raise _invalid(exc) from None
+        return await _one(db, updated)
 
 
 @router.get("/routines/{routine_id}/runs/{run_id}/app-actions", response_model=list[RoutineAppActionResponse])
@@ -416,6 +575,40 @@ async def disable_webhook(routine_id: int, sch: service.RoutineScheduler = Depen
         except service.RoutineNotFound:
             raise _not_found() from None
         return await _one(db, routine)
+
+
+@router.get("/routines/{routine_id}/webhook/attempts", response_model=list[WebhookAttemptResponse])
+async def list_webhook_attempts(
+    routine_id: int,
+    limit: int = Query(50, ge=1, le=200),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
+    async with sch.session() as db:
+        try:
+            return await service.list_webhook_attempts(db, sch.owner_id, routine_id, limit=limit)
+        except service.RoutineNotFound:
+            raise _not_found() from None
+
+
+@router.post("/routines/{routine_id}/webhook/test")
+async def test_routine_webhook(
+    routine_id: int,
+    payload: WebhookTestRequest,
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
+    async with sch.session() as db:
+        try:
+            run = await service.test_webhook(
+                db, sch.owner_id, routine_id, payload.payload, payload.content_type, event_name=payload.event_name
+            )
+        except service.RoutineNotFound:
+            raise _not_found() from None
+        except service.WebhookRejected as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"error_code": "webhook_rejected", "message": exc.message}) from None
+    if run is not None:
+        sch.kick()
+        return {"accepted": True, "run_id": run.id}
+    return {"accepted": True, "run_id": None}
 
 
 # --- notifications ---------------------------------------------------------------------------

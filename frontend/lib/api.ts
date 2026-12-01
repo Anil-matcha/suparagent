@@ -4,7 +4,7 @@ import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview
 import type { SpendLimits, SpendLimitsChange, SpendOverview, WorkerSpend } from "./spend";
 import type { HireReceipt, LatestSuggestion, SuggestGoal, Suggestion, TemplateCatalog, TemplateSkill } from "./templates";
 import type { ComposioAccount, ComposioApp, ComposioLink } from "./connected-apps";
-import type { AppEventConfig, AppEventStatus } from "./app-event";
+import type { AppEventConfig, AppEventStatus, GenericAppEventConfig } from "./app-event";
 import type { ShadowReport } from "./shadow-report";
 import type { FeedbackBody, FeedbackResult, ShareSuggestion } from "./shadow-feedback";
 import type { UndoResult, WorkerLabels } from "./worker-labels";
@@ -1029,7 +1029,8 @@ export type DesktopSettings = {
 
 // --- Routines (docs/ROUTINES.md) ---
 
-export type ScheduleKind = "cron" | "weekdays" | "interval" | "once" | "manual";
+export type ScheduleKind = "cron" | "weekdays" | "interval" | "once" | "manual" | "limit_reset";
+export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "app_event" | "startup" | "retry";
 export type RoutineRunState =
   | "queued"
   | "running"
@@ -1038,12 +1039,13 @@ export type RoutineRunState =
   | "failed"
   | "missed"
   | "skipped"
-  | "interrupted";
+  | "interrupted"
+  | "cancelled";
 
 export type RoutineRun = {
   id: number;
   routine_id: number;
-  trigger: "schedule" | "manual" | "webhook" | "retry";
+  trigger: RoutineRunTrigger;
   state: RoutineRunState;
   scheduled_for: string | null;
   thread_id: number | null;
@@ -1056,6 +1058,8 @@ export type RoutineRun = {
   waited_seconds: number;
   attempt: number;
   retry_of: number | null;
+  seen_at?: string | null;
+  trigger_payload?: Record<string, unknown> | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -1085,6 +1089,8 @@ export type RoutineAppAction = {
   created_at: string;
 };
 
+export type RoutineQuietWindow = { start: string; end: string };
+
 export type Routine = {
   id: number;
   agent_id: number;
@@ -1093,6 +1099,17 @@ export type Routine = {
   schedule_kind: ScheduleKind;
   schedule_spec: Record<string, unknown>;
   timezone: string;
+  duration_minutes?: number;
+  computer?: string | null;
+  same_conversation?: boolean;
+  results_thread_id?: number | null;
+  delivery_mode?: "run" | "post" | string;
+  group_id?: number | null;
+  overlap_policy?: "skip" | "queue" | "allow" | string;
+  run_on_startup?: boolean;
+  max_runs?: number | null;
+  expires_at?: string | null;
+  quiet_window?: RoutineQuietWindow | null;
   paused: boolean;
   paused_reason: string | null;
   next_run_at: string | null;
@@ -1110,11 +1127,19 @@ export type Routine = {
   status?: "on" | "off" | "done";
   next_dates: string[];
   webhook_enabled: boolean;
+  webhook_path?: string | null;
+  webhook_event_types?: string[];
+  webhook_payload_filter?: Record<string, unknown> | null;
+  webhook_max_pending?: number;
+  webhook_delivery_count?: number;
+  failure_streak?: number;
+  skipped_runs?: number;
+  last_skipped_at?: string | null;
   latest_run: RoutineRun | null;
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
-  // The optional new-mail trigger and how it is doing (BL-177); absent on a server that predates it.
-  app_event?: AppEventConfig | null;
+  // Optional app-event trigger and live health metrics.
+  app_event?: AppEventConfig | GenericAppEventConfig | null;
   app_event_status?: AppEventStatus | null;
 };
 
@@ -1125,6 +1150,17 @@ export type RoutineInput = {
   schedule_kind: ScheduleKind;
   schedule_spec: Record<string, unknown>;
   timezone: string;
+  duration_minutes?: number;
+  computer?: string | null;
+  same_conversation?: boolean;
+  results_thread_id?: number | null;
+  delivery_mode?: "run" | "post" | string;
+  group_id?: number | null;
+  overlap_policy?: "skip" | "queue" | "allow" | string;
+  run_on_startup?: boolean;
+  max_runs?: number | null;
+  expires_at?: string | null;
+  quiet_window?: RoutineQuietWindow | null;
   run_limit_minutes: number;
   approval_mode: ApprovalMode;
   approval_timeout_minutes: number;
@@ -1134,12 +1170,88 @@ export type RoutineInput = {
   retry_delay_minutes: number;
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
+  webhook_event_types?: string[];
+  webhook_payload_filter?: Record<string, unknown> | null;
+  webhook_max_pending?: number;
   // A config turns the trigger on, null removes it, leaving it out keeps what the routine has.
-  app_event?: AppEventConfig | null;
+  app_event?: AppEventConfig | GenericAppEventConfig | null;
 };
 
 export type SchedulePreview = { summary: string; next_dates: string[] };
 export type WebhookSecret = { routine: Routine; secret: string; path: string };
+export type WebhookAttempt = {
+  id: number;
+  routine_id: number;
+  status: string;
+  reason: string | null;
+  source_ip: string | null;
+  event_type: string | null;
+  headers: Record<string, string>;
+  payload_preview: string | null;
+  run_id: number | null;
+  created_at: string;
+};
+export type WebhookTestResult = {
+  ok: boolean;
+  accepted: boolean;
+  reason: string | null;
+  run: RoutineRun | null;
+  attempt: WebhookAttempt | null;
+};
+export type BulkPauseResult = { updated: number[]; skipped: number[] };
+export type RoutineCalendarEvent = {
+  id: string;
+  kind: "routine" | "run" | "call";
+  routine_id?: number | null;
+  call_id?: number | null;
+  agent_id?: number | null;
+  agent_ids?: number[];
+  title: string;
+  at: string;
+  duration_minutes: number;
+  paused?: boolean;
+  schedule_kind?: string | null;
+  trigger_kind?: string | null;
+  state: string;
+  thread_id: number | null;
+  room_id?: number | null;
+  work_item_id?: number | null;
+};
+export type RoutineCalendarResponse = { events: RoutineCalendarEvent[]; warnings: string[] };
+export type AppEventReadiness = { can_receive: boolean; public_base: string | null; reason: string | null };
+export type AppEventCatalogItem = {
+  slug: string;
+  name: string;
+  description?: string | null;
+  toolkit: string;
+  config?: Record<string, unknown>;
+  payload?: Record<string, unknown>;
+};
+export type CalendarCall = {
+  id: number;
+  owner_id?: string;
+  title: string;
+  agent_ids: number[];
+  schedule_kind: string;
+  schedule_spec: Record<string, unknown>;
+  timezone: string;
+  duration_minutes: number;
+  paused: boolean;
+  room_id: number | null;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CalendarCallInput = {
+  title: string;
+  agent_ids: number[];
+  schedule_kind?: string;
+  schedule_spec?: Record<string, unknown>;
+  timezone?: string;
+  duration_minutes?: number;
+  paused?: boolean;
+};
 
 
 export type WorkflowStep = {
@@ -2068,7 +2180,15 @@ export const api = {
       `/schedules/${scheduleId}?user_id=${encodeURIComponent(userId)}`,
       { method: "DELETE" }
     ),
-  listRoutines: () => request<Routine[]>("/routines"),
+  listRoutines: (params?: { agent_id?: number; paused?: boolean; trigger_kind?: string; q?: string }) => {
+    const search = new URLSearchParams();
+    if (params?.agent_id !== undefined) search.set("agent_id", String(params.agent_id));
+    if (params?.paused !== undefined) search.set("paused", String(params.paused));
+    if (params?.trigger_kind) search.set("trigger_kind", params.trigger_kind);
+    if (params?.q) search.set("q", params.q);
+    const qs = search.toString();
+    return request<Routine[]>(qs ? `/routines?${qs}` : "/routines");
+  },
   getRoutine: (id: number) => request<Routine>(`/routines/${id}`),
   createRoutine: (input: RoutineInput & { paused?: boolean }) =>
     request<Routine>("/routines", { method: "POST", body: JSON.stringify(input) }),
@@ -2077,9 +2197,61 @@ export const api = {
   deleteRoutine: (id: number) => request<void>(`/routines/${id}`, { method: "DELETE" }),
   pauseRoutine: (id: number) => request<Routine>(`/routines/${id}/pause`, { method: "POST" }),
   resumeRoutine: (id: number) => request<Routine>(`/routines/${id}/resume`, { method: "POST" }),
+  bulkPauseRoutines: (routine_ids: number[], paused: boolean) =>
+    request<BulkPauseResult>("/routines/bulk-pause", {
+      method: "POST",
+      body: JSON.stringify({ routine_ids, paused }),
+    }),
+  duplicateRoutine: (id: number) => request<Routine>(`/routines/${id}/duplicate`, { method: "POST" }),
+  moveRoutine: (id: number, target_at: string, original_at?: string | null) =>
+    request<Routine>(`/routines/${id}/move`, {
+      method: "POST",
+      body: JSON.stringify({ target_at, original_at: original_at ?? undefined }),
+    }),
+  exportRoutine: (id: number) => request<Record<string, unknown>>(`/routines/${id}/export`),
+  importRoutines: (agent_id: number, documents: Record<string, unknown>[]) =>
+    request<Routine[]>("/routines/import", {
+      method: "POST",
+      body: JSON.stringify({ agent_id, documents }),
+    }),
   listWaitingRoutineRuns: (agentId: number) => request<WaitingRoutineRun[]>(`/routines/waiting?agent_id=${agentId}`),
   runRoutineNow: (id: number) => request<RoutineRun>(`/routines/${id}/run`, { method: "POST" }),
-  listRoutineRuns: (id: number, limit = 50) => request<RoutineRun[]>(`/routines/${id}/runs?limit=${limit}`),
+  listRoutineRuns: (id: number, limit = 50, opts?: { state?: string; trigger?: string; offset?: number }) => {
+    const search = new URLSearchParams({ limit: String(limit) });
+    if (opts?.state) search.set("state", opts.state);
+    if (opts?.trigger) search.set("trigger", opts.trigger);
+    if (opts?.offset !== undefined) search.set("offset", String(opts.offset));
+    return request<RoutineRun[]>(`/routines/${id}/runs?${search.toString()}`);
+  },
+  listAllRoutineRuns: (params?: {
+    routine_id?: number;
+    agent_id?: number;
+    state?: string;
+    trigger?: string;
+    start?: string;
+    end?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const search = new URLSearchParams();
+    if (params?.routine_id !== undefined) search.set("routine_id", String(params.routine_id));
+    if (params?.agent_id !== undefined) search.set("agent_id", String(params.agent_id));
+    if (params?.state) search.set("state", params.state);
+    if (params?.trigger) search.set("trigger", params.trigger);
+    if (params?.start) search.set("start", params.start);
+    if (params?.end) search.set("end", params.end);
+    if (params?.limit !== undefined) search.set("limit", String(params.limit));
+    if (params?.offset !== undefined) search.set("offset", String(params.offset));
+    const qs = search.toString();
+    return request<RoutineRun[]>(qs ? `/routines/runs?${qs}` : "/routines/runs");
+  },
+  cancelRoutineRun: (routineId: number, runId: number) =>
+    request<RoutineRun>(`/routines/${routineId}/runs/${runId}/cancel`, { method: "POST" }),
+  markRoutineRunSeen: (runId: number) => request<RoutineRun>(`/routines/runs/${runId}/seen`, { method: "POST" }),
+  markAllRoutineRunsSeen: (routineId?: number) => {
+    const qs = routineId !== undefined ? `?routine_id=${routineId}` : "";
+    return request<{ updated: number }>(`/routines/runs/seen-all${qs}`, { method: "POST" });
+  },
   listRoutineRunAppActions: (routineId: number, runId: number) =>
     request<RoutineAppAction[]>(`/routines/${routineId}/runs/${runId}/app-actions`),
   previewSchedule: (kind: ScheduleKind, spec: Record<string, unknown>, timezone: string) =>
@@ -2087,6 +2259,43 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ schedule_kind: kind, schedule_spec: spec, timezone }),
     }),
+  getRoutineCalendar: (params: {
+    start: string;
+    end: string;
+    agent_id?: number;
+    include_paused?: boolean;
+    kind?: string;
+    trigger_kind?: string;
+  }) => {
+    const search = new URLSearchParams({ start: params.start, end: params.end });
+    if (params.agent_id !== undefined) search.set("agent_id", String(params.agent_id));
+    if (params.include_paused !== undefined) search.set("include_paused", String(params.include_paused));
+    if (params.kind) search.set("kind", params.kind);
+    if (params.trigger_kind) search.set("trigger_kind", params.trigger_kind);
+    return request<RoutineCalendarResponse>(`/routines/calendar?${search.toString()}`);
+  },
+  listWebhookAttempts: (routineId: number, limit = 30) =>
+    request<WebhookAttempt[]>(`/routines/${routineId}/webhook/attempts?limit=${limit}`),
+  testRoutineWebhook: (
+    routineId: number,
+    input: { payload?: Record<string, unknown> | string; content_type?: string; event_name?: string } = {}
+  ) =>
+    request<WebhookTestResult>(`/routines/${routineId}/webhook/test`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  getAppEventReadiness: () => request<AppEventReadiness>("/routines/app-event/readiness"),
+  listAppEventCatalog: (agentId?: number | null) => {
+    const qs = agentId !== undefined && agentId !== null ? `?agent_id=${agentId}` : "";
+    return request<{ events: AppEventCatalogItem[] }>(`/routines/app-event/events${qs}`);
+  },
+  listCalendarCalls: () => request<CalendarCall[]>("/calendar-calls"),
+  createCalendarCall: (input: CalendarCallInput) =>
+    request<CalendarCall>("/calendar-calls", { method: "POST", body: JSON.stringify(input) }),
+  updateCalendarCall: (id: number, input: Partial<CalendarCallInput>) =>
+    request<CalendarCall>(`/calendar-calls/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
+  deleteCalendarCall: (id: number) => request<void>(`/calendar-calls/${id}`, { method: "DELETE" }),
+  openCalendarCallRoom: (id: number) => request<CalendarCall>(`/calendar-calls/${id}/room`, { method: "POST" }),
   listClaudeAccounts: () => request<ClaudeAccount[]>("/engines/claude/accounts"),
   createClaudeAccount: (label: string) => request<ClaudeAccount>("/engines/claude/accounts", { method: "POST", body: JSON.stringify({ label }) }),
   renameClaudeAccount: (id: string, label: string) => request<ClaudeAccount>(`/engines/claude/accounts/${id}`, { method: "PATCH", body: JSON.stringify({ label }) }),

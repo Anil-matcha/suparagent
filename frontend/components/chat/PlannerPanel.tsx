@@ -262,7 +262,15 @@ export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId 
                   {days.map(day => {
                     const key = dateKey(day);
                     const cards = filtered.filter(item => deadlineDay(item) === key);
-                    const events = showRoutines ? (calendar?.events ?? []).filter(event => dateKey(new Date(event.at)) === key) : [];
+                    const events = showRoutines
+                      ? (calendar?.events ?? []).filter((event) => {
+                          if (dateKey(new Date(event.at)) !== key) return false;
+                          if (!assignee) return true;
+                          if (assignee === "unassigned") return !event.agent_id;
+                          if (assignee.startsWith("team:")) return false;
+                          return String(event.agent_id ?? "") === assignee;
+                        })
+                      : [];
                     return <section key={key} aria-label={day.toLocaleDateString([], { dateStyle: "full" })} onDragOver={acceptDrop} onDrop={event => drop(event, item => rescheduleDeadline(item, key, timezone))}
                       className={cn("min-h-28 border-b border-r border-line p-1.5", view === "week" && "min-h-[40dvh]", view === "month" && day.getMonth() !== anchor.getMonth() && "bg-inset/50")}>
                       <div className="mb-1 flex items-center justify-between gap-1"><span className={cn("inline-flex size-6 items-center justify-center rounded-full text-xs", key === dateKey(new Date()) && "bg-accent font-semibold text-accent-fg")}>{day.getDate()}</span>

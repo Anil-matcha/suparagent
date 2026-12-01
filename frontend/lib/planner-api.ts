@@ -12,7 +12,7 @@ export type WorkItem = {
 };
 export type WorkInput = Pick<WorkItem, "board_id" | "column_id" | "title" | "description" | "priority" | "due_date" | "due_at" | "timezone" | "agent_id" | "team_id" | "thread_id">;
 export type WorkChanges = Partial<Omit<WorkInput, "board_id">> & { archived?: boolean };
-export type CalendarEvent = { id: string; kind: "routine" | "run"; routine_id: number; title: string; at: string; state: string; thread_id: number | null; work_item_id?: number | null };
+export type CalendarEvent = { id: string; kind: "routine" | "run" | "call"; routine_id: number; agent_id?: number | null; title: string; at: string; state: string; thread_id: number | null; work_item_id?: number | null };
 export type RoutineCalendar = { events: CalendarEvent[]; warnings: string[] };
 export type WorkRunInput = { revision: number; idempotency_key: string; agent_id: number; prompt: string; approval_mode: "ask" | "accept_edits" | "approve_for_me" | "plan"; scheduled_for: string | null };
 export type WorkEvent = { id: number; receipt_id: number | null; kind: string; actor: string; detail: string | null; created_at: string };

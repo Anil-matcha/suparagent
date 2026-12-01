@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import app_settings
 from app.db.models import Agent, AgentRevision, Routine
+from app.db.models.work_item import WorkItemRun
 from app.services import agent_memory, agent_skills, local_claude_runner, workspaces
 from app.services.composio_bridge import apps_for
 
@@ -20,7 +21,13 @@ def _approx_tokens(byte_count: int) -> int:
 async def build_overview(db: AsyncSession, rt, agent: Agent) -> dict:
     """Return agent setup progress, workspace path, capability summary, and activity counts."""
     routine_count = int(
-        (await db.execute(select(func.count()).select_from(Routine).where(Routine.agent_id == agent.id))).scalar()
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(Routine)
+                .where(Routine.agent_id == agent.id, ~exists().where(WorkItemRun.routine_id == Routine.id))
+            )
+        ).scalar()
         or 0
     )
     revision_count = int(

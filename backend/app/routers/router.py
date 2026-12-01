@@ -26,6 +26,7 @@ from app.routers.computer_viewer import router as computer_viewer_router
 from app.routers.claude_accounts import router as claude_accounts_router
 from app.routers.engines import router as engines_router
 from app.routers.routines import router as routines_router
+from app.routers.calendar_calls import router as calendar_calls_router
 from app.routers.work_planner import router as planner_router
 from app.routers.search import router as search_router
 from app.routers.attachments import router as attachments_router
@@ -85,6 +86,7 @@ router.include_router(data_router)
 router.include_router(claude_accounts_router)
 router.include_router(engines_router)
 router.include_router(routines_router)
+router.include_router(calendar_calls_router)
 router.include_router(planner_router)
 router.include_router(search_router)
 router.include_router(attachments_router)

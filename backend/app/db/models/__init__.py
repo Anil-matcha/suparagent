@@ -15,7 +15,7 @@ from app.db.models.approval import Approval
 from app.db.models.app_setting import AppSetting, SettingAudit
 from app.db.models.computer import Computer
 from app.db.models.spend_ledger import SpendLedger
-from app.db.models.routine import Routine, RoutineRun, RoutineAppAction, WebhookReceipt
+from app.db.models.routine import CalendarCall, Routine, RoutineAppAction, RoutineRun, RoutineWebhookAttempt, WebhookReceipt
 from app.db.models.shadow_prediction import ShadowPrediction
 from app.db.models.shadow_feedback import ShadowFeedback
 from app.db.models.worker_label import WorkerLabel, WorkerLabelAction
@@ -71,6 +71,8 @@ __all__ = [
     "Routine",
     "RoutineRun",
     "RoutineAppAction",
+    "RoutineWebhookAttempt",
+    "CalendarCall",
     "ShadowPrediction",
     "ShadowFeedback",
     "SavedApp",

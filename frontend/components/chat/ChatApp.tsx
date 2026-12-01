@@ -21,6 +21,7 @@ import { AgentsPanel } from "./AgentsPanel";
 import { NotificationBell } from "./NotificationBell";
 import { LanguageSelect } from "@/components/settings/LanguageSelect";
 import { RoutinesPanel } from "./RoutinesPanel";
+import { attentionCountForRoutines } from "@/lib/automations";
 import { WorkflowsPanel } from "@/components/workflows/WorkflowsPanel";
 import { PlannerPanel } from "./PlannerPanel";
 import { EngineModelFields } from "./EngineModelFields";
@@ -247,7 +248,7 @@ export function ChatApp() {
     );
     router.replace(chatHref(params.toString(), next));
   };
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => params.get("draft") ?? "");
   const [pendingFirstTask, setPendingFirstTask] = useState<string | null>(null);
   const [firstTaskSuggestion, setFirstTaskSuggestion] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -304,9 +305,10 @@ export function ChatApp() {
   // The Agents panel opened from New agent starts on the form.
   const [agentsCreate, setAgentsCreate] = useState(false);
   const [routinesShown, showRoutines] = useState(false);
+  const [automationsAttention, setAutomationsAttention] = useState(0);
   const [plannerShown, showPlanner] = useState(false);
   const [workflowsShown, showWorkflows] = useState(false);
-  const routinesOpen = routinesShown || params.get("view") === "routines";
+  const routinesOpen = routinesShown || params.get("view") === "routines" || params.get("view") === "automations";
   const plannerOpen = plannerShown || params.get("view") === "planner";
   const workflowsOpen = workflowsShown || params.get("view") === "workflows";
   const clearBriefTarget = () => {
@@ -314,7 +316,7 @@ export function ChatApp() {
     query.delete("view"); query.delete("routine"); query.delete("task");
     router.replace(`/chat?${query.toString()}`);
   };
-  const setRoutinesOpen = (open: boolean) => { showRoutines(open); if (!open && params.get("view") === "routines") clearBriefTarget(); };
+  const setRoutinesOpen = (open: boolean) => { showRoutines(open); if (!open && (params.get("view") === "routines" || params.get("view") === "automations")) clearBriefTarget(); };
   const setPlannerOpen = (open: boolean) => { showPlanner(open); if (!open && params.get("view") === "planner") clearBriefTarget(); };
   const setWorkflowsOpen = (open: boolean) => { showWorkflows(open); if (!open && params.get("view") === "workflows") clearBriefTarget(); };
   const [approvalsOpen, setApprovalsOpen] = useState(false);
@@ -478,6 +480,20 @@ export function ChatApp() {
     }).catch(() => {});
     return () => { live = false; };
   }, [threadId, transcript.runningTurnId, transcript.items]);
+
+  useEffect(() => {
+    if (!fullAccess) return;
+    let cancelled = false;
+    api
+      .listRoutines()
+      .then((list) => {
+        if (!cancelled) setAutomationsAttention(attentionCountForRoutines(list));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [fullAccess, routinesOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1678,6 +1694,7 @@ export function ChatApp() {
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
       collaboration={ready ? <RoomList selected={roomId} onTeam={() => setTeamOpen(true)} onNavigate={() => setDrawerOpen(false)} /> : undefined}
       onOpenRoutines={ready && fullAccess && agents !== null ? () => setRoutinesOpen(true) : undefined}
+      automationsAttentionCount={automationsAttention}
       onOpenPlanner={ready && fullAccess && agents !== null ? () => setPlannerOpen(true) : undefined}
       onOpenWorkflows={ready && fullAccess && agents !== null ? () => setWorkflowsOpen(true) : undefined}
       showApps={fullAccess}
@@ -1845,7 +1862,30 @@ export function ChatApp() {
       )}
       {teamOpen && agents !== null && <TeamPanel agents={agents} onClose={() => setTeamOpen(false)} onChanged={() => setAgentTick(value => value + 1)} />}
       {routinesOpen && agents !== null && (
-        <RoutinesPanel key={params.get("routine")} routineId={parseThreadId(params.get("routine"))} agents={agents} onClose={() => setRoutinesOpen(false)} />
+        <RoutinesPanel
+          key={params.get("routine")}
+          routineId={parseThreadId(params.get("routine"))}
+          agents={agents}
+          threads={threads ?? []}
+          onClose={() => setRoutinesOpen(false)}
+          onOpenThread={(targetThreadId) => {
+            setRoutinesOpen(false);
+            router.push(`/chat?thread=${targetThreadId}`);
+          }}
+          onOpenRoom={(targetRoomId) => {
+            setRoutinesOpen(false);
+            router.push(`/chat?room=${targetRoomId}`);
+          }}
+          onOpenChatWithAgent={(targetAgentId, draftPrompt) => {
+            setRoutinesOpen(false);
+            setNewAgentId(targetAgentId);
+            setNewModel(null);
+            setNewEffort(null);
+            setDraft(draftPrompt);
+            setFocusComposer(true);
+            router.push(`/chat?agent=${targetAgentId}`);
+          }}
+        />
       )}
       {plannerOpen && agents !== null && <PlannerPanel key={params.get("task")} taskId={parseThreadId(params.get("task"))} agents={agents} threads={threads ?? []} onClose={() => setPlannerOpen(false)} onOpenRoutines={() => { setPlannerOpen(false); setRoutinesOpen(true); }} />}
       {workflowsOpen && agents !== null && (

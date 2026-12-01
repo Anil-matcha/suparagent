@@ -258,6 +258,7 @@ export function Sidebar({
   leadAgentId = null,
   onNewAgent,
   onOpenRoutines,
+  automationsAttentionCount = 0,
   onOpenPlanner,
   onOpenWorkflows,
   showApps = true,
@@ -291,6 +292,7 @@ export function Sidebar({
   leadAgentId?: number | null;
   onNewAgent?: () => void;
   onOpenRoutines?: () => void;
+  automationsAttentionCount?: number;
   onOpenPlanner?: () => void;
   onOpenWorkflows?: () => void;
   showApps?: boolean;
@@ -1036,7 +1038,12 @@ export function Sidebar({
                     className={cn(ROW, "hover:bg-hover/60")}
                   >
                     <CalendarClock size={15} aria-hidden="true" className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">{t("sidebar.routines")}</span>
+                    <span className="min-w-0 flex-1 truncate">Automations</span>
+                    {automationsAttentionCount > 0 && (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger/15 px-1 text-[10px] font-semibold text-danger tabular-nums">
+                        {automationsAttentionCount > 99 ? "99+" : automationsAttentionCount}
+                      </span>
+                    )}
                   </button>
                 )}
                 {onOpenWorkflows && (

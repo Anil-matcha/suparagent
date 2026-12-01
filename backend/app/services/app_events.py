@@ -48,10 +48,12 @@ RUNS_RANGE = (1, 48)
 COUNTERS = ("received", "started", "merged", "duplicate", "outside_share", "rejected", "unrouted", "dropped_cap", "dropped_quiet")
 
 _ACCOUNT = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_TOOLKIT = re.compile(r"^[a-z0-9_-]{2,40}$")
+_SLUG_RE = re.compile(r"^[A-Z0-9_]{3,80}$")
 _ROUTE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
 _CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_KEYS = {"app", "account_id", "query", "debounce_minutes", "max_runs_per_day", "quiet"}
+_KEYS = {"app", "slug", "event_name", "account_id", "query", "debounce_minutes", "max_runs_per_day", "quiet", "delivery", "config", "filter"}
 
 _subscription_lock = asyncio.Lock()  # one webhook subscription is created at a time
 
@@ -384,16 +386,47 @@ async def last_trigger_removed_cleanup(db, owner_id: str, client) -> bool:
 def normalize(config: object) -> dict:
     """The routine's `app_event` setting, strictly checked and with its defaults filled in."""
     if not isinstance(config, dict) or set(config) - _KEYS:
-        raise AppEventError("invalid_app_event", "The new-mail setting has fields this app does not know.")
-    if config.get("app", APP) != APP:
-        raise AppEventError("invalid_app_event", "Only Gmail can wake a routine today.")
+        raise AppEventError("invalid_app_event", "The app-event setting has fields this app does not know.")
+    app = config.get("app", APP)
+    if not isinstance(app, str) or not _TOOLKIT.match(app.strip().lower()):
+        raise AppEventError("invalid_app_event", "Choose a valid connected app.")
+    app = app.strip().lower()
+    slug = config.get("slug") or (SLUG if app == APP else None)
+    if not isinstance(slug, str) or not _SLUG_RE.match(slug.strip().upper()):
+        raise AppEventError("invalid_app_event", "Choose a trigger event for that connected app.")
+    slug = slug.strip().upper()
     account = config.get("account_id")
     if not isinstance(account, str) or not _ACCOUNT.match(account):
-        raise AppEventError("invalid_app_event", "Choose which Gmail account the routine listens to.")
+        raise AppEventError("invalid_app_event", f"Choose which {app} account the routine listens to.")
     query = config.get("query") or ""
     if not isinstance(query, str) or len(query.strip()) > QUERY_MAX or _CONTROL.search(query):
-        raise AppEventError("invalid_app_event", f"The mail search must be plain text of at most {QUERY_MAX} characters.")
-    out = {"app": APP, "account_id": account, "query": query.strip()}
+        raise AppEventError("invalid_app_event", f"The event filter query must be plain text of at most {QUERY_MAX} characters.")
+    delivery = config.get("delivery")
+    if delivery is not None and delivery not in ("instant", "poll"):
+        raise AppEventError("invalid_app_event", "Delivery mode must be 'instant' or 'poll'.")
+    out: dict = {
+        "app": app,
+        "account_id": account,
+        "query": query.strip(),
+    }
+    if app != APP or ("slug" in config and config["slug"]):
+        out["slug"] = slug
+    if delivery is not None:
+        out["delivery"] = delivery
+    if isinstance(config.get("event_name"), str) and config["event_name"].strip():
+        out["event_name"] = config["event_name"].strip()[:120]
+    if isinstance(config.get("config"), dict):
+        out["config"] = {
+            str(k)[:64]: v
+            for k, v in list(config["config"].items())[:20]
+            if isinstance(v, (str, int, float, bool))
+        }
+    if isinstance(config.get("filter"), dict):
+        out["filter"] = {
+            str(k)[:40]: str(v).strip()[:200]
+            for k, v in list(config["filter"].items())[:10]
+            if isinstance(v, str) and v.strip()
+        }
     for key, (low, high), default in (("debounce_minutes", DEBOUNCE_RANGE, 5), ("max_runs_per_day", RUNS_RANGE, 12)):
         value = config.get(key, default)
         if type(value) is not int or not low <= value <= high:
@@ -414,27 +447,40 @@ async def check(db, owner_id: str, routine: Routine, config: dict) -> None:
     from app.schemas.routine import ConnectedAppGrant, validate_draft_grants
     from app.services.composio_bridge import accounts_for, apps_for
 
+    app_slug = config.get("app", APP)
     account = config["account_id"]
     agent = await db.get(Agent, routine.agent_id)
     if agent is None or agent.owner_id != owner_id or agent.archived_at is not None:
         raise AppEventError("agent_unavailable", "Choose an available agent for this routine first.")
-    if (apps_for(agent.connector_scopes).get(APP) not in composio_tools.LEVELS
-            or account not in accounts_for(agent.connector_account_scopes).get(APP, [])):
-        raise AppEventError("agent_cannot_read_mail", "The agent is not allowed to read that Gmail account yet. Allow it under the agent's "
-                                                      "connected apps, then turn the new-mail wake on.")
-    grants = routine.connected_app_grants or []
-    reads = [g for g in grants if isinstance(g, dict) and g.get("account_id") == account
-             and g.get("tool") in BY_NAME and BY_NAME[g["tool"]].app == APP and BY_NAME[g["tool"]].kind == "read"]
-    if not routine.uninterrupted_access and not reads:
-        raise AppEventError("routine_cannot_read_mail", "When the routine runs on its own it needs permission to read that Gmail account: add a "
-                                                        "Gmail read action for it, or turn on uninterrupted access.")
-    if any(isinstance(g, dict) and g.get("tool") == "gmail_prepare_checked_reply" for g in grants):
-        try:
-            validate_draft_grants([ConnectedAppGrant.model_validate(g) for g in grants])
-        except ValueError as exc:
-            raise AppEventError("invalid_app_grant", str(exc)) from None
-        if {g.get("account_id") for g in grants if isinstance(g, dict)} != {account}:
-            raise AppEventError("mailbox_mismatch", "This routine drafts replies for one mailbox, and the new-mail wake must listen to that same account.")
+    allowed_accounts = accounts_for(agent.connector_account_scopes).get(app_slug, [])
+    app_level = apps_for(agent.connector_scopes).get(app_slug)
+    if app_slug == APP:
+        if app_level not in composio_tools.LEVELS or account not in allowed_accounts:
+            raise AppEventError(
+                "agent_cannot_read_mail",
+                "The agent is not allowed to read that Gmail account yet. Allow it under the agent's "
+                "connected apps, then turn the new-mail wake on.",
+            )
+    else:
+        if not app_level and account not in allowed_accounts:
+            raise AppEventError(
+                "agent_app_not_allowed",
+                f"Allow {app_slug} access for this agent under Connected apps before adding an event trigger.",
+            )
+    if app_slug == APP:
+        grants = routine.connected_app_grants or []
+        reads = [g for g in grants if isinstance(g, dict) and g.get("account_id") == account
+                 and g.get("tool") in BY_NAME and BY_NAME[g["tool"]].app == APP and BY_NAME[g["tool"]].kind == "read"]
+        if not routine.uninterrupted_access and not reads:
+            raise AppEventError("routine_cannot_read_mail", "When the routine runs on its own it needs permission to read that Gmail account: add a "
+                                                            "Gmail read action for it, or turn on uninterrupted access.")
+        if any(isinstance(g, dict) and g.get("tool") == "gmail_prepare_checked_reply" for g in grants):
+            try:
+                validate_draft_grants([ConnectedAppGrant.model_validate(g) for g in grants])
+            except ValueError as exc:
+                raise AppEventError("invalid_app_grant", str(exc)) from None
+            if {g.get("account_id") for g in grants if isinstance(g, dict)} != {account}:
+                raise AppEventError("mailbox_mismatch", "This routine drafts replies for one mailbox, and the new-mail wake must listen to that same account.")
 
 
 # -- Status ------------------------------------------------------------------------------------------------------------
@@ -476,33 +522,50 @@ async def _client(db, owner_id: str, make_client):
 
 
 async def enable(db, owner_id: str, routine: Routine, make_client, config: object) -> AppEventTrigger:
-    """Turn the new-mail wake on for a routine, or change it. Safe to repeat: the same setting finds the same instance."""
+    """Turn an app-event wake on for a routine, or change it. Safe to repeat: the same setting finds the same instance."""
     cfg = normalize(config)
+    app_slug = cfg.get("app", APP)
+    trig_slug = cfg.get("slug", SLUG)
     await check(db, owner_id, routine, cfg)
     problem = endpoint_problem()
     if problem:
         raise AppEventError(problem[0], problem[1], 409)
     record, client = await _client(db, owner_id, make_client)
+    remote_cfg = dict(cfg.get("config") or {})
+    if cfg.get("query") and "query" not in remote_cfg:
+        remote_cfg["query"] = cfg["query"]
     try:
-        accounts = await client.accounts(record["user_id"], APP)
+        accounts = await client.accounts(record["user_id"], app_slug)
         if not any(a.id == cfg["account_id"] and a.status == "ACTIVE" for a in accounts):
-            raise AppEventError("account_not_connected", "That Gmail account is not connected right now. Connect it again on the Apps page.", 409)
+            raise AppEventError("account_not_connected", f"That {app_slug} account is not connected right now. Connect it again on the Apps page.", 409)
         await _ensure_subscription(db, owner_id, client)
-        instance = await client.upsert_trigger(SLUG, cfg["account_id"], {"query": cfg["query"]} if cfg["query"] else {})
+        instance = await client.upsert_trigger(trig_slug, cfg["account_id"], remote_cfg)
     except ComposioError as exc:
         raise _mapped(exc) from None
     other = (await db.execute(select(AppEventTrigger).where(AppEventTrigger.composio_trigger_id == instance.id,
                                                             AppEventTrigger.routine_id != routine.id))).scalar_one_or_none()
     if other is not None:  # an identical setting returns the same instance, so two routines cannot share one
-        raise AppEventError("trigger_in_use", "Another routine already listens for the same mail (same account and search). Change the search, or use that routine.", 409)
+        raise AppEventError("trigger_in_use", "Another routine already listens for this exact event trigger. Change the filter, or use that routine.", 409)
     row = await _trigger(db, routine.id)
     replaced = None
     if row is None:
-        row = AppEventTrigger(owner_id=owner_id, routine_id=routine.id, composio_trigger_id=instance.id, composio_account_id=cfg["account_id"], slug=SLUG)
+        row = AppEventTrigger(
+            owner_id=owner_id,
+            routine_id=routine.id,
+            composio_trigger_id=instance.id,
+            composio_account_id=cfg["account_id"],
+            slug=trig_slug,
+            app=app_slug,
+            delivery=cfg.get("delivery", "instant"),
+            config=remote_cfg,
+            filter_spec=dict(cfg.get("filter") or {}),
+        )
         db.add(row)
     elif row.composio_trigger_id != instance.id:
         replaced = row.composio_trigger_id
     row.composio_trigger_id, row.composio_account_id = instance.id, cfg["account_id"]
+    row.slug, row.app, row.delivery = trig_slug, app_slug, cfg.get("delivery", "instant")
+    row.config, row.filter_spec = remote_cfg, dict(cfg.get("filter") or {})
     row.query, row.polling_interval, row.last_error = cfg["query"], instance.polling_interval, None
     row.state = "paused" if routine.paused else "active"
     routine.app_event = cfg
@@ -512,6 +575,60 @@ async def enable(db, owner_id: str, routine: Routine, make_client, config: objec
     if replaced:
         await _delete_remote(db, owner_id, client, replaced)
     return row
+
+
+async def list_available_triggers(db, owner_id: str, agent_id: int, make_client) -> list[dict]:
+    """List available Composio event triggers for apps accessible to `agent_id`."""
+    from app.services.composio_bridge import accounts_for, apps_for
+
+    agent = await db.get(Agent, agent_id)
+    if agent is None or agent.owner_id != owner_id or agent.archived_at is not None:
+        raise AppEventError("agent_unavailable", "Choose an available agent first.", 404)
+    allowed_apps = sorted(set(apps_for(agent.connector_scopes).keys()) | set(accounts_for(agent.connector_account_scopes).keys()))
+    if not allowed_apps:
+        return []
+    record = await composio_service.load(db, owner_id)
+    if record is None:
+        return []
+    client = make_client(record["api_key"])
+    catalog: list[dict] = []
+    for toolkit in allowed_apps:
+        try:
+            accounts = await client.accounts(record["user_id"], toolkit)
+            active_accounts = [
+                {"id": a.id, "label": getattr(a, "alias", None) or a.id}
+                for a in accounts
+                if a.status == "ACTIVE"
+            ]
+            if not active_accounts:
+                continue
+            types = await client.list_trigger_types(toolkit)
+            for item in types:
+                raw_props = (getattr(item, "config_schema", None) or {}).get("properties") if hasattr(item, "config_schema") else None
+                fields = []
+                if isinstance(raw_props, dict):
+                    required = set((getattr(item, "config_schema", None) or {}).get("required") or [])
+                    for fname, fmeta in list(raw_props.items())[:12]:
+                        meta = fmeta if isinstance(fmeta, dict) else {}
+                        fields.append({
+                            "name": str(fname),
+                            "label": str(meta.get("title") or fname),
+                            "type": str(meta.get("type") or "string"),
+                            "required": fname in required,
+                            "description": str(meta.get("description") or "")[:200],
+                        })
+                catalog.append({
+                    "app": toolkit,
+                    "app_name": toolkit.replace("_", " ").title(),
+                    "slug": item.slug,
+                    "name": getattr(item, "name", None) or item.slug,
+                    "description": (getattr(item, "description", None) or "")[:240],
+                    "accounts": active_accounts,
+                    "config_fields": fields,
+                })
+        except ComposioError:
+            continue
+    return catalog
 
 
 async def _remote_enabled(client, trigger_id: str, enabled: bool) -> str | None:
