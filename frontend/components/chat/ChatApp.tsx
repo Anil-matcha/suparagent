@@ -40,10 +40,13 @@ import { clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
 import {
   isSidebarToggleShortcut,
   readInterfaceMode,
+  readRememberedRightPanel,
   readSidebarDensity,
+  saveRememberedRightPanel,
   saveSidebarDensity,
   subscribeSidebarPrefs,
   type InterfaceMode,
+  type RememberedRightPanel,
   type SidebarDensity,
 } from "@/lib/sidebar-preferences";
 import { Drawer } from "@/components/ui/Drawer";
@@ -212,10 +215,18 @@ export function ChatApp() {
     typeof window !== "undefined" ? window.innerWidth : undefined,
   );
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE);
-  const inspectorInline = useMediaQuery(SIDEBAR_AND_PANEL_FIT);
+  const widePanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT);
   const forkInline = useMediaQuery("(min-width: 960px)");
-  // The right-hand inspector page, kept in the address (?panel=usage) so a reload reopens it.
-  const panel = parsePanel(params.get("panel"));
+  // In collapsed Icon Rail mode (72px wide), side-by-side right panels comfortably fit from 960px up.
+  const inspectorInline = sidebarDensity === "icons" ? forkInline : widePanelFit;
+  const rememberedPanel = useSyncExternalStore<RememberedRightPanel | null>(
+    subscribeSidebarPrefs,
+    readRememberedRightPanel,
+    () => null,
+  );
+  // The right-hand inspector page: URL (?panel=...) wins; otherwise keep the last open desktop panel alive across thread switches/new chats.
+  const urlPanel = parsePanel(params.get("panel"));
+  const panel: Panel | null = urlPanel ?? (sidebarInline ? rememberedPanel : null);
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
@@ -230,7 +241,12 @@ export function ChatApp() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const setPanel = (next: Panel | null) => router.replace(chatHref(params.toString(), next));
+  const setPanel = (next: Panel | null) => {
+    saveRememberedRightPanel(
+      next === "agent" || next === "computer" || next === "usage" ? next : null,
+    );
+    router.replace(chatHref(params.toString(), next));
+  };
   const [draft, setDraft] = useState("");
   const [pendingFirstTask, setPendingFirstTask] = useState<string | null>(null);
   const [firstTaskSuggestion, setFirstTaskSuggestion] = useState<string | null>(null);
@@ -1027,7 +1043,7 @@ export function ChatApp() {
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
         }
         // Open it now: the stream replays from the start, so nothing is missed.
-        router.replace(`/chat?thread=${id}`);
+        router.replace(chatHref(`thread=${id}`, panel));
       }
       for (const file of attached) {
         ids.push((await api.uploadAttachment(id, file, audioConsent ? "openai" : undefined, processing.signal)).id);
@@ -1109,7 +1125,7 @@ export function ChatApp() {
           writeCachedPreference({ provider: selectedProvider, model: newModel, effort: newEffort });
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
         }
-        router.replace(`/chat?thread=${id}`);
+        router.replace(chatHref(`thread=${id}`, panel));
       }
       for (const file of pendingFiles) {
         ids.push((await api.uploadAttachment(id, file, undefined, processing.signal)).id);
@@ -1560,7 +1576,7 @@ export function ChatApp() {
     setNewFolderId(folderId ?? null);
     setModelDraft(null);
     setFocusComposer(true);
-    router.push("/chat");
+    router.push(chatHref("", panel));
   };
 
   const handleUpdateAgent = async (agentId: number, patch: Record<string, unknown>) => {

@@ -3,12 +3,15 @@ import { test } from "node:test";
 import {
   isSidebarToggleShortcut,
   parseInterfaceMode,
+  parseRememberedRightPanel,
   parseSidebarDensity,
   parseSidebarViewMode,
   readInterfaceMode,
+  readRememberedRightPanel,
   readSidebarDensity,
   readSidebarViewMode,
   saveInterfaceMode,
+  saveRememberedRightPanel,
   saveSidebarDensity,
   saveSidebarViewMode,
   toggleCollapsedSectionList,
@@ -57,4 +60,20 @@ test("interface mode defaults to simple and switches cleanly", () => {
   assert.equal(readInterfaceMode(mock), "simple");
   saveInterfaceMode("advanced", mock);
   assert.equal(readInterfaceMode(mock), "advanced");
+});
+
+test("remembered right panel persists and clears cleanly", () => {
+  const store = {};
+  const mock = {
+    getItem: (k) => store[k] ?? null,
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+  };
+  assert.equal(parseRememberedRightPanel("skills"), null);
+  assert.equal(parseRememberedRightPanel("agent"), "agent");
+  assert.equal(readRememberedRightPanel(mock), null);
+  saveRememberedRightPanel("agent", mock);
+  assert.equal(readRememberedRightPanel(mock), "agent");
+  saveRememberedRightPanel(null, mock);
+  assert.equal(readRememberedRightPanel(mock), null);
 });

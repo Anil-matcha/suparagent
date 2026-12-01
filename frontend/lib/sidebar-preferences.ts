@@ -3,10 +3,12 @@
 export type SidebarDensity = "comfortable" | "icons";
 export type SidebarViewMode = "expanded" | "compact";
 export type InterfaceMode = "simple" | "advanced";
+export type RememberedRightPanel = "agent" | "computer" | "usage";
 
 export const SIDEBAR_DENSITY_KEY = "od-sidebar-density";
 export const SIDEBAR_VIEW_MODE_KEY = "od-sidebar-view-mode";
 export const INTERFACE_MODE_KEY = "od-interface-mode";
+export const RIGHT_PANEL_OPEN_KEY = "od-right-panel-open";
 export const SIDEBAR_COLLAPSED_SECTIONS_KEY = "od-sidebar-collapsed-sections";
 export const SIDEBAR_SECTION_ORDER_KEY = "od-sidebar-section-order";
 export const SIDEBAR_EXPANDED_AGENTS_KEY = "od-sidebar-expanded-agents";
@@ -199,6 +201,34 @@ export function saveInterfaceMode(mode: InterfaceMode, storage?: Pick<Storage, "
   try {
     const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
     target?.setItem(INTERFACE_MODE_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+  notify();
+}
+
+export function parseRememberedRightPanel(raw: string | null | undefined): RememberedRightPanel | null {
+  return raw === "agent" || raw === "computer" || raw === "usage" ? raw : null;
+}
+
+export function readRememberedRightPanel(storage?: Pick<Storage, "getItem"> | null): RememberedRightPanel | null {
+  try {
+    const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
+    return parseRememberedRightPanel(target?.getItem(RIGHT_PANEL_OPEN_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function saveRememberedRightPanel(
+  panel: RememberedRightPanel | null,
+  storage?: Pick<Storage, "setItem" | "removeItem"> | null,
+): void {
+  try {
+    const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
+    if (!target) return;
+    if (panel) target.setItem(RIGHT_PANEL_OPEN_KEY, panel);
+    else target.removeItem(RIGHT_PANEL_OPEN_KEY);
   } catch {
     // storage unavailable
   }

@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "@/lib/cn";
+import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import {
   CHAT_MIN_WIDTH,
   PANEL_MAX_WIDTH,
@@ -36,6 +37,7 @@ export function RightPanelShell({
   header: ReactNode;
   children: ReactNode;
 }) {
+  const desktopFloating = useMediaQuery(SIDEBAR_INLINE);
   const [width, setWidth] = useState<number>(() => readPanelWidth());
   const [maxWidth, setMaxWidth] = useState<number>(PANEL_MAX_WIDTH);
   const [dragging, setDragging] = useState(false);
@@ -169,6 +171,24 @@ export function RightPanelShell({
             dragging ? "after:bg-accent" : "hover:after:bg-accent/50 focus-visible:after:bg-focus",
           )}
         />
+        {header}
+        {children}
+      </aside>
+    );
+  }
+
+  // Non-phone narrow viewports float over the right edge without a modal scrim, so interacting with
+  // tasks in the chat never accidentally closes the open right sidebar.
+  if (desktopFloating) {
+    return (
+      <aside
+        aria-label={ariaLabel}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose();
+        }}
+        style={{ width: effectiveWidth }}
+        className="fixed inset-y-0 right-0 z-30 flex max-w-[min(32rem,92vw)] animate-inspector-in flex-col border-l border-line bg-surface shadow-2xl"
+      >
         {header}
         {children}
       </aside>
