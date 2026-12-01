@@ -145,15 +145,12 @@ def downgrade() -> None:
         op.drop_table("calendar_call")
         op.drop_index("ix_routine_webhook_attempt_routine_created", table_name="routine_webhook_attempt")
         op.drop_table("routine_webhook_attempt")
-        with op.batch_alter_table("app_event_trigger") as batch_op:
-            for name, _ in reversed(_APP_EVENT_COLS):
-                batch_op.drop_column(name)
-        with op.batch_alter_table("routine_run") as batch_op:
-            for name, _ in reversed(_RUN_COLS):
-                batch_op.drop_column(name)
-        with op.batch_alter_table("routine") as batch_op:
-            for name, _ in reversed(_ROUTINE_COLS):
-                batch_op.drop_column(name)
+        for name, _ in reversed(_APP_EVENT_COLS):
+            op.drop_column("app_event_trigger", name)
+        for name, _ in reversed(_RUN_COLS):
+            op.drop_column("routine_run", name)
+        for name, _ in reversed(_ROUTINE_COLS):
+            op.drop_column("routine", name)
         return
 
     inspector = sa.inspect(op.get_bind())
@@ -171,8 +168,6 @@ def downgrade() -> None:
         ("routine", _ROUTINE_COLS),
     ):
         present = {c["name"] for c in inspector.get_columns(table)}
-        drops = [name for name, _ in reversed(cols) if name in present]
-        if drops:
-            with op.batch_alter_table(table) as batch_op:
-                for col_name in drops:
-                    batch_op.drop_column(col_name)
+        for name, _ in reversed(cols):
+            if name in present:
+                op.drop_column(table, name)

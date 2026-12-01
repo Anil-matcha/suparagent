@@ -28,10 +28,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     if context.is_offline_mode():
-        with op.batch_alter_table("agent") as batch_op:
-            batch_op.drop_column("works_on")
+        op.drop_column("agent", "works_on")
         return
     cols = {col["name"] for col in sa.inspect(op.get_bind()).get_columns("agent")}
     if "works_on" in cols:
-        with op.batch_alter_table("agent") as batch_op:
-            batch_op.drop_column("works_on")
+        op.drop_column("agent", "works_on")

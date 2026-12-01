@@ -60,16 +60,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     if context.is_offline_mode():
         op.drop_index("ix_thread_agent_listing", table_name="thread")
-        with op.batch_alter_table("thread") as batch_op:
-            batch_op.drop_column("snoozed_until")
-            batch_op.drop_column("closed_at")
-            batch_op.drop_column("folder_id")
-            batch_op.drop_column("pinned")
-        with op.batch_alter_table("agent") as batch_op:
-            batch_op.drop_column("folders")
-            batch_op.drop_column("main_thread_id")
-            batch_op.drop_column("sidebar_order")
-            batch_op.drop_column("section")
+        for col in ("snoozed_until", "closed_at", "folder_id", "pinned"):
+            op.drop_column("thread", col)
+        for col in ("folders", "main_thread_id", "sidebar_order", "section"):
+            op.drop_column("agent", col)
         return
 
     inspector = sa.inspect(op.get_bind())
@@ -78,15 +72,11 @@ def downgrade() -> None:
         op.drop_index("ix_thread_agent_listing", table_name="thread")
 
     thread_cols = {col["name"] for col in inspector.get_columns("thread")}
-    thread_drops = [c for c in ("snoozed_until", "closed_at", "folder_id", "pinned") if c in thread_cols]
-    if thread_drops:
-        with op.batch_alter_table("thread") as batch_op:
-            for col in thread_drops:
-                batch_op.drop_column(col)
+    for col in ("snoozed_until", "closed_at", "folder_id", "pinned"):
+        if col in thread_cols:
+            op.drop_column("thread", col)
 
     agent_cols = {col["name"] for col in inspector.get_columns("agent")}
-    agent_drops = [c for c in ("folders", "main_thread_id", "sidebar_order", "section") if c in agent_cols]
-    if agent_drops:
-        with op.batch_alter_table("agent") as batch_op:
-            for col in agent_drops:
-                batch_op.drop_column(col)
+    for col in ("folders", "main_thread_id", "sidebar_order", "section"):
+        if col in agent_cols:
+            op.drop_column("agent", col)
