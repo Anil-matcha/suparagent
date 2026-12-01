@@ -108,7 +108,7 @@ export function runRecordView(details: Record<string, unknown> | null | undefine
   const record = raw as Record<string, unknown>;
   const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const stages = Array.isArray(record.funnel)
-    ? record.funnel.filter((s): s is { stage: string; count: number } => !!s && typeof (s as any).stage === "string" && typeof (s as any).count === "number")
+    ? (record.funnel as Array<Record<string, unknown> | null>).filter((s): s is { stage: string; count: number } => !!s && typeof s.stage === "string" && typeof s.count === "number")
     : [];
   const check = record.spend_check && typeof record.spend_check === "object" ? (record.spend_check as Record<string, unknown>) : null;
   let spendWarning: string | null = null;
