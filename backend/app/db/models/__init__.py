@@ -32,6 +32,7 @@ from app.db.models.agent_service import (
     AgentServiceAssignment, AgentServiceAudit, AgentServiceProvider, AgentServiceResource,
 )
 from app.db.models.workflow import Workflow, WorkflowRun
+from app.db.models.check_back import CheckBack
 from app.db.models.saved_app import SavedApp
 
 __all__ = [
@@ -73,6 +74,7 @@ __all__ = [
     "RoutineAppAction",
     "ShadowPrediction",
     "ShadowFeedback",
+    "CheckBack",
     "SavedApp",
     "WorkerLabel",
     "WorkerLabelAction",

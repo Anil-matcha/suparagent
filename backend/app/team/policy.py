@@ -3,9 +3,9 @@ from dataclasses import dataclass
 
 
 # Origins that no person is watching: they may not create agents or rooms.
-UNATTENDED = ('outside', 'webhook', 'routine', 'harness', 'restricted')
+UNATTENDED = ('outside', 'webhook', 'routine', 'harness', 'restricted', 'check_back')
 # Least to most trusted-away; a room turn takes the strictest origin it read.
-_RANK = ('person', 'restricted', 'harness', 'routine', 'webhook', 'outside')
+_RANK = ('person', 'restricted', 'harness', 'check_back', 'routine', 'webhook', 'outside')
 
 
 def strictest(origins):
