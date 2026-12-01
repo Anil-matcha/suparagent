@@ -225,3 +225,40 @@ def test_the_contract_flags_of_the_built_in_engines():
     assert caps["openrouter"] == caps["openai_compat"] and adapters["openrouter"].replays_history
     assert caps["muapi"] == caps["openai_compat"] and adapters["muapi"].replays_history
     assert caps["acp"].approvals and caps["codex"].approvals
+
+
+NEW_ENGINES = {"copilot", "vibe", "devin", "kimi"}
+
+
+def test_experimental_engines_follow_the_desktop_setting(monkeypatch):
+    from app.core import app_settings
+    from app.desktop import profile
+
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    monkeypatch.setattr(profile, "active", lambda: True)
+    state = {"on": True}
+    monkeypatch.setattr(app_settings, "get", lambda key, live=False: state["on"])
+    adapters = {}
+    engine_registry.sync_experimental_engines(adapters)
+    assert set(adapters) == NEW_ENGINES
+    state["on"] = False
+    engine_registry.sync_experimental_engines(adapters, busy={"devin"})
+    assert set(adapters) == {"devin"}  # an engine with a turn running stays until it is over
+    engine_registry.sync_experimental_engines(adapters)
+    assert adapters == {}
+
+
+def test_experimental_engines_are_left_alone_off_the_desktop_and_when_the_environment_decides(monkeypatch):
+    from app.core import app_settings
+    from app.desktop import profile
+
+    monkeypatch.setattr(app_settings, "get", lambda key, live=False: True)
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    monkeypatch.setattr(profile, "active", lambda: False)
+    adapters = {}
+    engine_registry.sync_experimental_engines(adapters)
+    assert adapters == {}
+    monkeypatch.setattr(profile, "active", lambda: True)
+    monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "gemini")
+    engine_registry.sync_experimental_engines(adapters)
+    assert adapters == {}

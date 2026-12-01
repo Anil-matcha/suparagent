@@ -360,7 +360,7 @@ class CopilotAdapter(PresetAdapter):
         "docs_url": "https://github.com/github/copilot-cli",
         "credential": "either",
         "notes": [
-            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=copilot. Usage is billed to your Copilot plan; premium models count more than one request.",
+            "Experimental. Servers enable it with SUPARAGENT_PRESET_ENGINES=copilot; the desktop app uses Settings → Engines. Usage is billed to your Copilot plan; premium models count more than one request.",
             "Copilot's own allow-all option stays off, so every tool request reaches the approval card.",
         ],
     }
@@ -398,7 +398,7 @@ class MistralVibeAdapter(PresetAdapter):
         "docs_url": "https://github.com/mistralai/mistral-vibe",
         "credential": "either",
         "notes": [
-            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=vibe. Sign in once in a terminal with `vibe`, or save a Mistral API key here.",
+            "Experimental. Servers enable it with SUPARAGENT_PRESET_ENGINES=vibe; the desktop app uses Settings → Engines. Sign in once in a terminal with `vibe`, or save a Mistral API key here.",
             "This app never opens Vibe's browser sign-in from the server; a missing key or login ends the turn as signed out.",
         ],
     }
@@ -451,7 +451,7 @@ class DevinAdapter(PresetAdapter):
         "docs_url": "https://docs.devin.ai/cli/enterprise/devin-auth",
         "credential": "either",
         "notes": [
-            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=devin. Sign in once with `devin auth login`, or save a key here.",
+            "Experimental. Servers enable it with SUPARAGENT_PRESET_ENGINES=devin; the desktop app uses Settings → Engines. Sign in once with `devin auth login`, or save a key here.",
             "Devin's accept-edits mode lets it change files without asking first; shell commands still reach the approval card. Plan mode edits nothing.",
         ],
     }
@@ -532,7 +532,7 @@ class KimiAdapter(PresetAdapter):
         "docs_url": "https://code.kimi.com",
         "credential": "terminal",
         "notes": [
-            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=kimi. Install Kimi Code from its site, then run `kimi login` in a terminal.",
+            "Experimental. Servers enable it with SUPARAGENT_PRESET_ENGINES=kimi; the desktop app uses Settings → Engines. Install Kimi Code from its site, then run `kimi login` in a terminal.",
             "Kimi's auto and yolo modes run commands without asking, so they are never selected: ask and accept-edits use its default mode, plan uses plan.",
         ],
     }

@@ -131,6 +131,36 @@ def default_adapters() -> dict:
     return adapters
 
 
+def sync_experimental_engines(adapters: dict, busy=()) -> None:
+    """Add or remove the experimental engines to match the saved desktop setting (EXPERIMENTAL_ENGINES).
+
+    Only the desktop app uses it. A server decides with SUPARAGENT_PRESET_ENGINES, which wins when it is set, and a
+    hosted deployment has none of these engines. An engine with a turn running stays until that turn is over, and
+    its saved configuration is never touched, so turning the setting back on finds it as it was.
+    """
+    from app.core import app_settings
+    from app.core.config import settings
+    from app.desktop import profile
+
+    if settings.HOST_EXECUTION_DISABLED or not profile.active() or os.environ.get("SUPARAGENT_PRESET_ENGINES") is not None:
+        return
+    from app.services import acp_presets
+
+    wanted = bool(app_settings.get("EXPERIMENTAL_ENGINES", live=True))
+    for key, factory in (
+        ("copilot", acp_presets.CopilotAdapter), ("vibe", acp_presets.MistralVibeAdapter),
+        ("devin", acp_presets.DevinAdapter), ("kimi", acp_presets.KimiAdapter),
+    ):
+        if wanted and key not in adapters:
+            try:
+                adapters[key] = factory()
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("could not set up an engine", engine=key)
+                adapters[key] = UnavailableAdapter(key, factory.label, f"This engine could not be set up ({exc.__class__.__name__}).")
+        elif not wanted and key in adapters and key not in busy:
+            del adapters[key]
+
+
 def label_of(adapter, key: str) -> str:
     label = getattr(adapter, "label", None)
     return label if isinstance(label, str) and label else key
