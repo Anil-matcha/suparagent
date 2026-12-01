@@ -10,7 +10,7 @@
 // Everything that can be tested without Electron is in src/. This file only
 // connects those pieces to Electron.
 
-const { app, BrowserWindow, WebContentsView, Menu, Tray, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Tray, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen, desktopCapturer } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -307,7 +307,7 @@ async function main() {
   });
   registerNativeControl({ ipcMain, dialog, service: nativeControl, getWindow: () => window, getOrigin: () => backendOrigin });
   const nativeConnection = await nativeControl.listen();
-  registerDesktopPermissions({ ipcMain, systemPreferences, openExternal: url => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
+  registerDesktopPermissions({ ipcMain, systemPreferences, requestScreenAccess: () => desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }), openExternal: url => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
   registerPathPicker({ ipcMain, dialog, getWindow: () => window, getOrigin: () => backendOrigin });
   registerOpenExternal({ ipcMain, openExternal: (url) => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
   registerAppInstall({ ipcMain, installer: createAppInstaller(userData), getWindow: () => window, getOrigin: () => backendOrigin });
