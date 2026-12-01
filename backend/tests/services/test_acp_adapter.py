@@ -250,7 +250,7 @@ async def test_acp_auto_approves_own_reads_and_web_search_in_permissive_modes(ar
     assert [a["result"]["outcome"]["optionId"] for a in answers] == ["once", "once"]
     async with sessions() as db:
         approvals = await store.list_approvals(db, thread.id)
-    assert [(a.tool, a.status) for a in approvals] == [("acp:read", "allowed"), ("acp:search", "allowed")]
+    assert sorted((a.tool, a.status) for a in approvals) == [("acp:read", "allowed"), ("acp:search", "allowed")]  # two turns can share a timestamp
 
 
 async def test_file_system_requests_are_refused(art, sessions, owner, acp):

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.10 - 2026-12-01
+
+Desktop 0.8.10: social posts through MuAPI, Discord and Slack channels, MuAPI chat models as an engine, and a tray icon that keeps routines running. It also carries the database upgrade that 0.8.9 lacked, so an app whose data was already upgraded by a development build opens again instead of stopping with "could not open its database". Installed apps pick it up from Settings → App updates.
+
 ### Added
 
 - Scheduled social posts through MuAPI: four new tools you can grant to an agent under Settings → Integrations → MuAPI. Two list your connected social accounts and your queued or published posts; **Schedule a public post** queues one post for a time from 5 minutes to a year ahead (MuAPI publishes it then; nothing posts immediately) and **Cancel a queued post** deletes one. Both ask for approval each time on a card with the account, the time and the start of the text, and they never run on a routine's automatic approval. A new Social posts card under Settings → Integrations → MuAPI shows your connected accounts and your queued and published posts, can cancel a queued post, and has a form to schedule one yourself with a review step. Accounts are connected on MuAPI's side. Tested with a stubbed MuAPI, and against the real service with one Instagram account: list, schedule a year ahead, delete (nothing was published). Not checked: the card on screen, a post going out, the charge, other networks, text-only posts, the installed app.

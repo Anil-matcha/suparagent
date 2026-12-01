@@ -1,6 +1,6 @@
 """The owner's feedback on shadow-mode predictions (BL-175): a fixed reason list, one row per target, scoped by owner, agent and
 share, and never any mail text."""
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -171,7 +171,7 @@ async def test_the_lessons_view_carries_references_and_cleaned_notes_but_no_mail
     assert set(found) == {"thread_id", "account_id", "kind", "reason", "note", "created_at"}
     assert found["thread_id"] == thread and found["reason"] == "wrong_policy" and "a@b.co" not in found["note"]
     async with sessions() as db:
-        assert await fb.for_lessons(db, owner, agent.id, since=NOW + timedelta(days=1)) == []
+        assert await fb.for_lessons(db, owner, agent.id, since=datetime.now(UTC) + timedelta(days=1)) == []
 
 
 async def test_feedback_goes_with_the_agent(world, fake, sessions, owner):

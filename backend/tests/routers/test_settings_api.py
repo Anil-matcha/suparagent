@@ -3,6 +3,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
 
+from app.core.app_settings import REGISTRY
 from app.core.config import settings
 from app.db.models import SettingAudit
 from app.db.session import get_db
@@ -37,7 +38,7 @@ async def test_read_and_write_require_the_launch_token(client):
 
 async def test_api_versions_validation_and_audit(client, configured):
     before = await client.get("/api/v1/settings", headers=TOKEN)
-    assert len(before.json()["settings"]) == 15  # 13 plus SPEECH_VOICE and TEAM_PROFILE_AUTO
+    assert len(before.json()["settings"]) == len(REGISTRY)  # every registered setting is listed
     assert "encryption_key" in before.json()["storage"]
     path = "/api/v1/settings/LOCAL_TOOLS_ENABLED"
     change = {"value": False, "expected_version": 0}
