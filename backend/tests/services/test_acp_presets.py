@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.acp_adapter import InvalidConfig
-from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, OpenCodeAdapter, cursor_model_id
+from app.services.acp_presets import CopilotAdapter, CursorAdapter, GeminiAdapter, MistralVibeAdapter, OpenCodeAdapter, cursor_model_id
 from app.services.provider_adapter import TurnContext
 from tests.services.test_acp_adapter import FakeAcp
 
@@ -218,3 +218,76 @@ def test_copilot_is_off_by_default_and_on_when_listed(monkeypatch):
     assert "copilot" not in default_adapters()
     monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "copilot")
     assert "copilot" in default_adapters()
+
+
+VIBE_SESSION = {"configOptions": [
+    {"id": "mode", "currentValue": "auto-approve", "options": [{"value": "default"}, {"value": "plan"}, {"value": "auto-approve"}]},
+    {"id": "model", "currentValue": "mistral-medium-3.5", "options": [{"value": "mistral-medium-3.5"}, {"value": "codestral"}]},
+    {"id": "thinking", "type": "select", "currentValue": "off", "options": [{"value": "off"}, {"value": "high"}]},
+]}
+
+
+async def test_vibe_sets_the_ask_mode_even_when_the_session_opens_permissive(fake):
+    fake.plan(session=VIBE_SESSION)
+    result = await run(MistralVibeAdapter(), fake, config={"api_key": "MISTRAL_CANARY"})
+    assert result.status == "succeeded"
+    argv = next(e for e in fake.log() if e["event"] == "argv")
+    assert argv["argv"] == [] and "MISTRAL_API_KEY" in argv["env_names"]
+    modes = [c["params"]["value"] for c in fake.received("session/set_config_option") if c["params"]["configId"] == "mode"]
+    assert modes == ["default"]
+
+
+async def test_vibe_plan_level_uses_the_plan_mode(fake):
+    fake.plan(session=VIBE_SESSION)
+    result = await run(MistralVibeAdapter(), fake, approval_mode="plan")
+    assert result.status == "succeeded"
+    assert fake.received("session/set_config_option")[0]["params"]["value"] == "plan"
+
+
+async def test_vibe_unconfirmed_or_missing_mode_fails_before_prompt(fake):
+    fake.plan(session=VIBE_SESSION, mode_result="auto-approve")
+    result = await run(MistralVibeAdapter(), fake)
+    assert result.error_code == "engine_permission_mode_unavailable" and not fake.received("session/prompt")
+
+
+async def test_vibe_without_a_mode_option_fails_before_prompt(fake):
+    fake.plan(session={"configOptions": [VIBE_SESSION["configOptions"][1]]})
+    result = await run(MistralVibeAdapter(), fake)
+    assert result.error_code == "engine_permission_mode_unavailable" and not fake.received("session/prompt")
+
+
+async def test_vibe_model_and_thinking_level_ride_the_session(fake):
+    fake.plan(session=VIBE_SESSION)
+    result = await run(MistralVibeAdapter(), fake, model="codestral", effort="high")
+    assert result.status == "succeeded" and result.model == "codestral"
+    sent = {(c["params"]["configId"], c["params"]["value"]) for c in fake.received("session/set_config_option")}
+    assert ("model", "codestral") in sent and ("mode", "default") in sent
+
+
+def test_mode_choice_never_invents_an_unoffered_mode():
+    from app.services.acp_presets import pick_mode
+    assert pick_mode(["default", "plan"], "ask") == "default"
+    assert pick_mode(["default", "plan"], "full_access") == "default"
+    assert pick_mode(["default", "Accept-Edits"], "accept_edits") == "Accept-Edits"
+    assert pick_mode(["auto-approve"], "ask") is None
+    assert pick_mode(["default"], "plan") is None
+
+
+async def test_vibe_sign_in_markers_and_missing_key_error(tmp_path):
+    adapter = MistralVibeAdapter()
+    env = {"HOME": str(tmp_path)}
+    assert await adapter.signed_in(env, {}) is None
+    assert await adapter.signed_in({"MISTRAL_API_KEY": "k"}, {}) is True
+    (tmp_path / ".vibe").mkdir()
+    (tmp_path / ".vibe" / "whoami_cache.json").write_text('{"customer_id": "c"}')
+    assert await adapter.signed_in(env, {}) is True
+    assert adapter.is_auth_error(RuntimeError("Missing API key for mistral provider."))
+    assert not adapter.is_auth_error(RuntimeError("rate limited"))
+
+
+def test_vibe_is_off_by_default_and_on_when_listed(monkeypatch):
+    from app.services.engine_registry import default_adapters
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    assert "vibe" not in default_adapters()
+    monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "vibe")
+    assert "vibe" in default_adapters()

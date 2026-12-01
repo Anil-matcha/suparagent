@@ -267,6 +267,34 @@ async def select_model_option(call, session_id, session, model, effort=None, *, 
     return confirmed
 
 
+# Names an agent may give each approval level. A level whose names the session does not offer is refused, never
+# guessed: an unoffered or unconfirmed mode must not leave the agent on a more permissive native default.
+MODE_CANDIDATES = {
+    "ask": ("default", "ask", "normal"),
+    "accept_edits": ("accept_edits", "acceptedits", "accept-edits", "auto_edit", "auto-edit", "auto-accept"),
+    "plan": ("plan",),
+}
+
+
+def pick_mode(offered, approval_mode):
+    """The offered mode id for this approval level, or None. approve_for_me and full_access run as ask."""
+    level = approval_mode if approval_mode in MODE_CANDIDATES else "ask"
+    by_name = {str(m).lower(): m for m in offered}
+    return next((by_name[c] for c in MODE_CANDIDATES[level] if c in by_name), None)
+
+
+async def set_mode_option(call, session_id, session, approval_mode):
+    """Set the session's `mode` config option for this approval level and require the agent to confirm it."""
+    option = config_option(session, "mode")
+    target = pick_mode(option_values(option), approval_mode) if option else None
+    if not target:
+        raise InvalidConfig("The CLI did not offer a mode for this approval level.")
+    result = await call("session/set_config_option", {"sessionId": session_id, "configId": "mode", "value": target}, handle_incoming=True)
+    confirmed = next((o.get("currentValue") for o in (result or {}).get("configOptions", []) if isinstance(o, dict) and o.get("id") == "mode"), None)
+    if confirmed != target:
+        raise InvalidConfig("The CLI did not confirm the approval mode.")
+
+
 class OpenCodeAdapter(PresetAdapter):
     key = "opencode"
     label = "OpenCode (experimental)"
@@ -348,3 +376,53 @@ class CopilotAdapter(PresetAdapter):
         return await select_model_option(
             call, session_id, session, model, effort, keep=("auto",), effort_ids=(*EFFORT_OPTION_IDS, "reasoning_effort"),
         )
+
+
+class MistralVibeAdapter(PresetAdapter):
+    """Mistral Vibe over ACP (`vibe-acp`), billed to the Mistral account or key it uses."""
+
+    key = "vibe"
+    label = "Mistral Vibe (experimental)"
+    default_program = "vibe-acp"
+    credential_names = ("MISTRAL_API_KEY",)
+    state_dirs = ("~/.vibe",)
+    models = [
+        ModelOption("mistral-medium-3.5", "Mistral Medium 3.5", True),
+        ModelOption("mistral-medium", "Mistral Medium"),
+        ModelOption("mistral-large", "Mistral Large"),
+        ModelOption("codestral", "Codestral"),
+    ]
+    setup = {
+        "install": "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
+        "sign_in": "vibe",
+        "docs_url": "https://github.com/mistralai/mistral-vibe",
+        "credential": "either",
+        "notes": [
+            "Experimental: enable with SUPARAGENT_PRESET_ENGINES=vibe. Sign in once in a terminal with `vibe`, or save a Mistral API key here.",
+            "This app never opens Vibe's browser sign-in from the server; a missing key or login ends the turn as signed out.",
+        ],
+    }
+
+    def mode_args(self, ctx, config):
+        return []
+
+    def vibe_home(self, env):
+        return Path(env.get("VIBE_HOME") or Path(env.get("HOME") or Path.home()) / ".vibe")
+
+    async def signed_in(self, env, config):
+        if await super().signed_in(env, config):
+            return True
+        try:
+            text = (self.vibe_home(env) / "whoami_cache.json").read_text(encoding="utf-8")
+        except OSError:
+            return None  # a macOS keychain sign-in leaves no file this app can read
+        return True if ("customer_id" in text or "api_base" in text) else None
+
+    def is_auth_error(self, exc):
+        return super().is_auth_error(exc) or "missing api key" in str(exc).lower()
+
+    async def configure_session(self, call, session_id, session, ctx):
+        await set_mode_option(call, session_id, session, getattr(ctx, "approval_mode", None))
+
+    async def select_model(self, call, session_id, session, model, effort=None):
+        return await select_model_option(call, session_id, session, model, effort, effort_ids=(*EFFORT_OPTION_IDS, "thinking"))
