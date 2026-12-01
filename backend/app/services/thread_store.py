@@ -34,7 +34,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Approval, Event, Notification, Thread, Turn
+from app.db.models import Agent, Approval, Event, Notification, Thread, Turn
 from app.db.models.thread import SESSION_STATES
 from app.db.transactions import begin_write
 
@@ -167,21 +167,64 @@ async def set_archived(db: AsyncSession, thread_id: int, archived: bool) -> Thre
     """Hide a thread from the default list (or bring it back). Nothing is
     deleted. Raises ThreadNotFound, or ThreadBusy when archiving a thread whose
     turn is running."""
-    await _locked_thread(db, thread_id)
+    thread = await _locked_thread(db, thread_id)
     if archived and await _has_running_turn(db, thread_id):
         await db.rollback()
         raise ThreadBusy(thread_id)
+    if archived and thread.agent_id is not None:
+        await db.execute(
+            update(Agent)
+            .where(Agent.id == thread.agent_id, Agent.main_thread_id == thread_id)
+            .values(main_thread_id=None)
+            .execution_options(synchronize_session=False)
+        )
     return await _change_quietly(db, thread_id, archived_at=utcnow() if archived else None)
+
+
+async def set_thread_flags(
+    db: AsyncSession,
+    thread_id: int,
+    *,
+    pinned: bool | None = None,
+    folder_id_set: bool = False,
+    folder_id: str | None = None,
+    closed: bool | None = None,
+    snoozed_set: bool = False,
+    snoozed_until: datetime | None = None,
+) -> Thread:
+    """Update organization flags without moving the thread's activity timestamp."""
+    await _locked_thread(db, thread_id)
+    values: dict = {}
+    if pinned is not None:
+        values["pinned"] = pinned
+    if folder_id_set:
+        values["folder_id"] = folder_id
+    if closed is not None:
+        values["closed_at"] = utcnow() if closed else None
+    if snoozed_set:
+        values["snoozed_until"] = snoozed_until
+    if not values:
+        thread = await db.get(Thread, thread_id, populate_existing=True)
+        await db.rollback()
+        return thread
+    return await _change_quietly(db, thread_id, **values)
 
 
 async def delete_thread(db: AsyncSession, thread_id: int) -> None:
     """Remove a thread with its turns, events and approvals, in one transaction.
     Raises ThreadNotFound, or ThreadBusy while a turn is running (stop it
     first): the run is still writing to it."""
-    await _locked_thread(db, thread_id)
+    thread = await _locked_thread(db, thread_id)
     if await _has_running_turn(db, thread_id):
         await db.rollback()
         raise ThreadBusy(thread_id)
+    if thread.agent_id is not None:
+        await db.execute(
+            update(Agent)
+            .where(Agent.id == thread.agent_id, Agent.main_thread_id == thread_id)
+            .values(main_thread_id=None)
+            .execution_options(synchronize_session=False)
+        )
     # Children first: events and approvals point at turns, all of them at the thread.
     # Notifications remain in the feed, but no longer have a conversation to open.
     await db.execute(
@@ -362,6 +405,8 @@ async def create_thread(
     job_id: int | None = None,
     room_id: int | None = None,
     effort: str | None = None,
+    pinned: bool = False,
+    folder_id: str | None = None,
     commit: bool = True,
 ) -> Thread:
     if not provider.strip():
@@ -387,6 +432,7 @@ async def create_thread(
         provider_state=provider_state,
         workspace_path=workspace_path,
         agent_id=agent_id, kind=kind, job_id=job_id, room_id=room_id,
+        pinned=pinned, folder_id=folder_id,
     )
     db.add(thread)
     await db.flush()
@@ -557,6 +603,10 @@ async def start_turn(
         raise ThreadBusy(thread_id) from exc
     if thread.title is None:
         thread.title = make_title(prompt_text) or None
+    if thread.snoozed_until is not None:
+        thread.snoozed_until = None
+    if thread.closed_at is not None:
+        thread.closed_at = None
     started = {"prompt_text": prompt_text}
     if attachments:
         started["attachments"] = attachments

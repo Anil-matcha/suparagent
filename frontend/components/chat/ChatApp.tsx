@@ -5,7 +5,7 @@ import { RefreshCw, X } from "lucide-react";
 import { useVersionUpdate } from "@/lib/use-version-update";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, ApiError, isLaunchTokenMissing, type Agent, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
+import { api, ApiError, isLaunchTokenMissing, type Agent, type AgentFolder, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
 import { notifyApprovalNeeded, notifyTurnCompletion } from "@/lib/desktop-notifications";
 import { activeAgents, approvalModeLabel, modelLabel } from "@/lib/agents";
 import { pendingApprovals, type NeedsYouItem } from "@/lib/transcript";
@@ -35,8 +35,15 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { ChatHeader } from "./ChatHeader";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { Sidebar } from "@/components/shell/Sidebar";
-import { SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
+import { ICON_RAIL_WIDTH, SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
 import { clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
+import {
+  isSidebarToggleShortcut,
+  readSidebarDensity,
+  saveSidebarDensity,
+  subscribeSidebarPrefs,
+  type SidebarDensity,
+} from "@/lib/sidebar-preferences";
 import { Drawer } from "@/components/ui/Drawer";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { useT } from "@/lib/use-i18n";
@@ -79,6 +86,7 @@ import { BASE_PATH } from "@/lib/paths";
 import { useThreadStream } from "./useThreadStream";
 import type { NeedsYouSnapshot } from "@/lib/needs-you";
 import { WorkspacePanel } from "./WorkspacePanel";
+import { AgentSettingsSidePanel } from "./AgentSettingsSidePanel";
 import { useWorkspaceTab } from "@/lib/use-workspace-tab";
 
 const LIST_REFRESH_MS = 15_000;
@@ -166,6 +174,7 @@ export function ChatApp() {
   }, [roomId]);
   const [teamState, setTeamState] = useState<TeamState | null>(null);
   const [editAgent, setEditAgent] = useState<Agent | null>(null);
+  const [inspectedAgentId, setInspectedAgentId] = useState<number | null>(null);
   const { session } = useSession();
   // Notifications, "needs you", setup progress and audio settings belong to the workspace's admins: a member's
   // session is refused them, so the page does not ask. An unknown session (null) behaves as before.
@@ -184,6 +193,13 @@ export function ChatApp() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readSidebarWidth());
+  const sidebarDensity = useSyncExternalStore<SidebarDensity>(
+    subscribeSidebarPrefs,
+    () => readSidebarDensity(),
+    () => "comfortable",
+  );
+  const [customSections, setCustomSections] = useState<string[]>([]);
+  const [newFolderId, setNewFolderId] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number | undefined>(
     typeof window !== "undefined" ? window.innerWidth : undefined,
   );
@@ -196,6 +212,15 @@ export function ChatApp() {
     const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSidebarToggleShortcut(event)) return;
+      event.preventDefault();
+      saveSidebarDensity(readSidebarDensity() === "icons" ? "comfortable" : "icons");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
   const setPanel = (next: Panel | null) => router.replace(chatHref(params.toString(), next));
   const [draft, setDraft] = useState("");
@@ -576,6 +601,10 @@ export function ChatApp() {
         // 404: an older backend without agents. Anything else: keep what is shown.
         if (!cancelled && err instanceof ApiError && err.status === 404) setAgents(null);
       });
+    api
+      .getSidebarSections()
+      .then((res) => !cancelled && setCustomSections(res.sections))
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -608,7 +637,10 @@ export function ChatApp() {
         setPendingFirstTask(null);
         setFirstTaskSuggestion(null);
         const target = agents?.find(agent => agent.id === detail.id);
-        if (target) { setEditAgent(target); setAgentsCreate(false); setAgentsOpen(true); }
+        if (target) {
+          setInspectedAgentId(target.id);
+          router.replace(chatHref(params.toString(), "agent"));
+        }
       } else {
         const firstTask = typeof detail.firstTask === "string" && detail.firstTask.length <= 1000 ? detail.firstTask : null;
         const savedNewDraft = loadDraft("new");
@@ -973,7 +1005,15 @@ export function ChatApp() {
     let uploadedCount = 0;
     try {
       if (id === null) {
-        id = (await api.createThread(startingAgentId, { provider: selectedProvider, model: newModel, effort: newEffort })).id;
+        id = (
+          await api.createThread(startingAgentId, {
+            provider: selectedProvider,
+            model: newModel,
+            effort: newEffort,
+            ...(newFolderId ? { folder_id: newFolderId } : {}),
+          })
+        ).id;
+        setNewFolderId(null);
         if (startingAgentId === null) {
           writeCachedPreference({ provider: selectedProvider, model: newModel, effort: newEffort });
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
@@ -1048,7 +1088,15 @@ export function ChatApp() {
     let uploadedCount = 0;
     try {
       if (id === null) {
-        id = (await api.createThread(startingAgentId, { provider: selectedProvider, model: newModel, effort: newEffort })).id;
+        id = (
+          await api.createThread(startingAgentId, {
+            provider: selectedProvider,
+            model: newModel,
+            effort: newEffort,
+            ...(newFolderId ? { folder_id: newFolderId } : {}),
+          })
+        ).id;
+        setNewFolderId(null);
         if (startingAgentId === null) {
           writeCachedPreference({ provider: selectedProvider, model: newModel, effort: newEffort });
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
@@ -1244,6 +1292,27 @@ export function ChatApp() {
     onRename: (id: number, title: string) => manage(() => api.updateThread(id, { title }).then(() => {})),
     onArchive: (id: number, archived: boolean) =>
       manage(() => api.updateThread(id, { archived }).then(() => {})),
+    onPin: (id: number, pinned: boolean) =>
+      manage(() => api.updateThread(id, { pinned }).then(() => {})),
+    onMoveToFolder: (id: number, folderId: string | null) =>
+      manage(() => api.updateThread(id, { folder_id: folderId }).then(() => {})),
+    onSetMain: (agentId: number, mainId: number | null) =>
+      manage(async () => {
+        await api.updateAgent(agentId, { main_thread_id: mainId });
+        setAgentTick((v) => v + 1);
+      }),
+    onClose: (id: number, closed: boolean) =>
+      manage(() => api.updateThread(id, { closed }).then(() => {})),
+    onSnooze: (id: number, untilIso: string | null) =>
+      manage(() => api.updateThread(id, { snoozed_until: untilIso }).then(() => {})),
+    onCopyLink: (id: number) => {
+      const isDesktop = typeof window !== "undefined" && "suparagent" in window;
+      const target: ChatTarget = { kind: "thread", id };
+      const link = isDesktop ? chatAppLink(target) : chatWebLink(window.location.origin, target, BASE_PATH);
+      void copyToClipboard(link).then((ok) => {
+        if (ok) toast(t("header.linkCopied"));
+      });
+    },
     onDelete: (id: number) =>
       manage(async () => {
         await api.deleteThread(id);
@@ -1420,6 +1489,21 @@ export function ChatApp() {
             }
           : undefined
       }
+      agentInspector={
+        roomId === null && threadAgent
+          ? {
+              open: panel === "agent",
+              onClick: () => {
+                if (panel === "agent") {
+                  setPanel(null);
+                } else {
+                  setInspectedAgentId(threadAgent.id);
+                  setPanel("agent");
+                }
+              },
+            }
+          : undefined
+      }
       approvalMode={
         ready && gate.phase === "ready" && (gate.status.tools_enabled || threadComputer) && threadId !== null
           ? {
@@ -1463,11 +1547,78 @@ export function ChatApp() {
   const header = buildHeader(false);
 
   // Start a conversation: with the given agent, or (no argument) with whatever is chosen now.
-  const startChat = (agentId?: number) => {
+  const startChat = (agentId?: number, folderId?: string | null) => {
     if (agentId !== undefined) { setNewAgentId(agentId); setNewModel(null); setNewEffort(null); }
+    setNewFolderId(folderId ?? null);
     setModelDraft(null);
     setFocusComposer(true);
     router.push("/chat");
+  };
+
+  const handleUpdateAgent = async (agentId: number, patch: Record<string, unknown>) => {
+    try {
+      await api.updateAgent(agentId, patch);
+      setAgentTick((v) => v + 1);
+      setListTick((v) => v + 1);
+    } catch (err) {
+      setManageError(err instanceof ApiError ? err.message : "Could not update the agent.");
+    }
+  };
+
+  const handleDuplicateAgent = async (agent: Agent) => {
+    try {
+      const created = await api.duplicateAgent(agent.id);
+      setAgentTick((v) => v + 1);
+      toast(`Duplicated ${agent.name} as ${created.name}`);
+    } catch (err) {
+      setManageError(err instanceof ApiError ? err.message : "Could not duplicate agent.");
+    }
+  };
+
+  const handleSaveFolders = async (agent: Agent, folders: AgentFolder[]) => {
+    await api.updateAgent(agent.id, { folders });
+    setAgentTick((v) => v + 1);
+    setListTick((v) => v + 1);
+  };
+
+  const handleBulkDeleteThreads = async (threadIds: number[], scope: "all" | "closed") => {
+    if (!threadIds.length) return;
+    try {
+      const res = await api.bulkDeleteThreads(threadIds, scope);
+      if (threadId !== null && res.deleted_ids.includes(threadId)) {
+        router.replace("/chat");
+      }
+      setListTick((v) => v + 1);
+      setAgentTick((v) => v + 1);
+      toast(
+        `Deleted ${res.deleted_ids.length} conversation${res.deleted_ids.length === 1 ? "" : "s"}${
+          res.busy_ids.length ? ` (${res.busy_ids.length} running skipped)` : ""
+        }`,
+      );
+    } catch (err) {
+      setManageError(err instanceof ApiError ? err.message : "Could not delete conversations.");
+    }
+  };
+
+  const handleSaveSectionOrder = async (sections: string[]) => {
+    try {
+      const res = await api.saveSidebarSections(sections);
+      setCustomSections(res.sections);
+    } catch {
+      // localStorage order still applies cleanly
+    }
+  };
+
+  const handleRenameSection = async (oldName: string, newName: string) => {
+    const res = await api.renameSidebarSection(oldName, newName);
+    setCustomSections(res.sections);
+    setAgentTick((v) => v + 1);
+  };
+
+  const handleRemoveSection = async (name: string) => {
+    const res = await api.removeSidebarSection(name);
+    setCustomSections(res.sections);
+    setAgentTick((v) => v + 1);
   };
 
   const sidebar = (
@@ -1488,7 +1639,16 @@ export function ChatApp() {
         try { setTeamState(await (remove ? collaboration.clearLead(agent.id) : collaboration.lead(agent.id))); setAgentTick(value => value + 1); }
         catch (err) { setManageError(err instanceof ApiError ? err.message : "Could not change the lead."); }
       } : undefined}
-      onEditAgent={session?.scopes.includes("admin") ? agent => { setEditAgent(agent); setAgentsCreate(false); setAgentsOpen(true); } : undefined}
+      onUpdateAgent={mayManageAgents ? handleUpdateAgent : undefined}
+      onDuplicateAgent={mayManageAgents ? handleDuplicateAgent : undefined}
+      onSaveFolders={mayManageAgents ? handleSaveFolders : undefined}
+      onBulkDeleteThreads={handleBulkDeleteThreads}
+      customSections={customSections}
+      onSaveSectionOrder={handleSaveSectionOrder}
+      onRenameSection={handleRenameSection}
+      onRemoveSection={handleRemoveSection}
+      onRefreshData={() => { setAgentTick((v) => v + 1); setListTick((v) => v + 1); }}
+      onEditAgent={session?.scopes.includes("admin") ? agent => { setInspectedAgentId(agent.id); setPanel("agent"); } : undefined}
       onDeleteAgent={agents !== null && fullAccess ? (agent) => { setAgentsCreate(false); setDeleteAgentTarget(agent); setAgentsOpen(true); } : undefined}
       onNewAgent={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
@@ -1565,14 +1725,16 @@ export function ChatApp() {
         <aside
           ref={sidebarRef}
           suppressHydrationWarning
-          style={{ width: clampedSidebarWidth }}
-          className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface"
+          style={{ width: sidebarDensity === "icons" ? ICON_RAIL_WIDTH : clampedSidebarWidth }}
+          className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-150"
         >
           {sidebar}
           <SidebarResizeHandle
             sidebarRef={sidebarRef}
             width={clampedSidebarWidth}
             rightPanelOpen={rightSidebarVisible}
+            iconRail={sidebarDensity === "icons"}
+            onIconRailChange={(icons) => saveSidebarDensity(icons ? "icons" : "comfortable")}
             onWidthChange={setSidebarWidth}
           />
         </aside>
@@ -1911,6 +2073,35 @@ export function ChatApp() {
           </div>
         </Inspector>
       )}
+      {panel === "agent" && (activeAgent || inspectedAgentId !== null) && (
+        (() => {
+          const targetAgent =
+            (inspectedAgentId !== null ? choosable.find((a) => a.id === inspectedAgentId) : null) ??
+            activeAgent ??
+            choosable[0] ??
+            null;
+          if (!targetAgent) return null;
+          return (
+            <AgentSettingsSidePanel
+              key={targetAgent.id}
+              agent={targetAgent}
+              agents={choosable}
+              engines={engines ?? []}
+              inline={inspectorInline}
+              onSelectAgent={(id) => setInspectedAgentId(id)}
+              onOpenWorkspace={() => setPanel("computer")}
+              onOpenModalEditor={(agent) => {
+                setEditAgent(agent);
+                setAgentsCreate(false);
+                setAgentsOpen(true);
+              }}
+              onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
+              onChanged={() => setAgentTick((n) => n + 1)}
+              onClose={() => setPanel(null)}
+            />
+          );
+        })()
+      )}
       {panel === "computer" && (
         <WorkspacePanel
           agent={activeAgent}
@@ -1924,6 +2115,7 @@ export function ChatApp() {
           inline={inspectorInline}
           activeTab={workspaceTab}
           onSelectTab={setWorkspaceTab}
+          onOpenAgentSettings={activeAgent ? () => { setInspectedAgentId(activeAgent.id); setPanel("agent"); } : undefined}
           onClose={() => setPanel(null)}
           onAskAgent={(prompt) => {
             setDraft(prompt);

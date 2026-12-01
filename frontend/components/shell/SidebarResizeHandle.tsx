@@ -10,6 +10,9 @@ import {
   saveSidebarWidth,
 } from "@/lib/sidebar-resize";
 
+export const ICON_RAIL_SNAP_THRESHOLD = 160;
+export const ICON_RAIL_WIDTH = 72;
+
 function holdPageCursor(held: boolean) {
   if (typeof document === "undefined") return;
   document.body.style.cursor = held ? "col-resize" : "";
@@ -20,20 +23,29 @@ export function SidebarResizeHandle({
   sidebarRef,
   width,
   rightPanelOpen,
+  iconRail = false,
+  onIconRailChange,
   onWidthChange,
 }: {
   sidebarRef: RefObject<HTMLElement | null>;
   width: number;
   rightPanelOpen: boolean;
+  iconRail?: boolean;
+  onIconRailChange?: (icons: boolean) => void;
   onWidthChange: (next: number) => void;
 }) {
   const draggingRef = useRef(false);
   const latestWidthRef = useRef(width);
+  const railRef = useRef(iconRail);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     latestWidthRef.current = width;
   }, [width]);
+
+  useEffect(() => {
+    railRef.current = iconRail;
+  }, [iconRail]);
 
   useEffect(() => () => holdPageCursor(false), []);
 
@@ -46,7 +58,9 @@ export function SidebarResizeHandle({
     draggingRef.current = false;
     setDragging(false);
     holdPageCursor(false);
-    saveSidebarWidth(latestWidthRef.current);
+    if (!railRef.current) {
+      saveSidebarWidth(latestWidthRef.current);
+    }
   };
 
   return (
@@ -54,9 +68,9 @@ export function SidebarResizeHandle({
       role="separator"
       aria-label="Resize sidebar"
       aria-orientation="vertical"
-      aria-valuemin={SIDEBAR_MIN_WIDTH}
+      aria-valuemin={onIconRailChange ? ICON_RAIL_WIDTH : SIDEBAR_MIN_WIDTH}
       aria-valuemax={currentMax}
-      aria-valuenow={width}
+      aria-valuenow={iconRail ? ICON_RAIL_WIDTH : width}
       tabIndex={0}
       data-sidebar-resize={dragging ? "dragging" : ""}
       className={cn(
@@ -77,8 +91,22 @@ export function SidebarResizeHandle({
       onPointerMove={(event) => {
         if (!draggingRef.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
         const left = sidebarRef.current?.getBoundingClientRect().left ?? 0;
+        const wanted = event.clientX - left;
+        if (onIconRailChange) {
+          if (wanted < ICON_RAIL_SNAP_THRESHOLD) {
+            if (!railRef.current) {
+              railRef.current = true;
+              onIconRailChange(true);
+            }
+            return;
+          }
+          if (railRef.current) {
+            railRef.current = false;
+            onIconRailChange(false);
+          }
+        }
         const next = clampSidebarWidth(
-          event.clientX - left,
+          wanted,
           typeof window !== "undefined" ? window.innerWidth : undefined,
           rightPanelOpen,
         );
@@ -88,6 +116,10 @@ export function SidebarResizeHandle({
       onPointerUp={commit}
       onPointerCancel={commit}
       onDoubleClick={() => {
+        if (onIconRailChange && railRef.current) {
+          railRef.current = false;
+          onIconRailChange(false);
+        }
         const next = clampSidebarWidth(
           SIDEBAR_DEFAULT_WIDTH,
           typeof window !== "undefined" ? window.innerWidth : undefined,
@@ -100,6 +132,16 @@ export function SidebarResizeHandle({
       onKeyDown={(event) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
+        if (iconRail) {
+          if (event.key === "ArrowRight" && onIconRailChange) {
+            onIconRailChange(false);
+          }
+          return;
+        }
+        if (event.key === "ArrowLeft" && latestWidthRef.current <= SIDEBAR_MIN_WIDTH && onIconRailChange) {
+          onIconRailChange(true);
+          return;
+        }
         const delta = event.key === "ArrowRight" ? 16 : -16;
         const next = clampSidebarWidth(
           latestWidthRef.current + delta,

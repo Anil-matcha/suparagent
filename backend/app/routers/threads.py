@@ -22,6 +22,8 @@ from app.schemas.thread import (
     EventsPageResponse,
     StopResponse,
     ThreadBranchRequest,
+    ThreadBulkDeleteRequest,
+    ThreadBulkDeleteResponse,
     ThreadCreateRequest,
     ThreadDetailResponse,
     ThreadResponse,
@@ -103,8 +105,28 @@ async def _thread_or_404(rt: ThreadRuntime, thread_id: int) -> store.Thread:
 # --- threads -----------------------------------------------------------------------------
 
 
+async def _validate_folder_id(rt: ThreadRuntime, agent_id: int | None, folder_id: str | None) -> str | None:
+    if folder_id is None:
+        return None
+    fid = folder_id.strip()
+    if not fid:
+        return None
+    if agent_id is None:
+        raise _error(422, "unknown_folder", "Only an agent's conversations can be placed in an agent folder.")
+    from app.services import agent_store
+    async with rt.session() as db:
+        agent = await agent_store.get_agent(db, agent_id)
+    folder_ids = {
+        f.get("id") for f in (getattr(agent, "folders", None) or []) if isinstance(f, dict)
+    }
+    if agent is None or agent.owner_id != rt.owner_id or fid not in folder_ids:
+        raise _error(422, "unknown_folder", "That folder does not exist on this agent.")
+    return fid
+
+
 @router.post("", response_model=ThreadResponse, status_code=201)
 async def create_thread(payload: ThreadCreateRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    folder_id = await _validate_folder_id(rt, payload.agent_id, payload.folder_id)
     try:
         thread = await rt.create_thread(
             # Omitted means the agent's provider, or Claude without an agent.
@@ -113,6 +135,8 @@ async def create_thread(payload: ThreadCreateRequest, rt: ThreadRuntime = Depend
             effort=payload.effort,
             title=payload.title,
             agent_id=payload.agent_id,
+            pinned=payload.pinned,
+            folder_id=folder_id,
         )
     except UnknownProvider:
         raise _error(422, "unknown_provider", f"Unknown engine: {payload.provider}") from None
@@ -160,11 +184,13 @@ async def get_thread(thread_id: int, rt: ThreadRuntime = Depends(get_runtime)):
 async def update_thread(
     thread_id: int, payload: ThreadUpdateRequest, rt: ThreadRuntime = Depends(get_runtime)
 ):
-    """Rename, archive and/or change the model. Archiving hides a conversation
+    """Rename, archive, pin, organize, snooze and/or change the model. Archiving hides a conversation
     from the default list and deletes nothing; it is refused while a turn is
     running. A new model is checked against the conversation's engine (422
     `unknown_model`) and applies from the next message."""
     current = await _thread_or_404(rt, thread_id)
+    folder_set = "folder_id" in payload.model_fields_set
+    folder_id = await _validate_folder_id(rt, current.agent_id, payload.folder_id) if folder_set else None
     if "model" in payload.model_fields_set:
         try:
             rt.check_engine_model(current.provider, payload.model)
@@ -181,6 +207,19 @@ async def update_thread(
         if payload.title is not None:
             async with rt.session() as db:
                 thread = await store.rename_thread(db, thread_id, payload.title)
+        snoozed_set = "snoozed_until" in payload.model_fields_set
+        if payload.pinned is not None or folder_set or payload.closed is not None or snoozed_set:
+            async with rt.session() as db:
+                thread = await store.set_thread_flags(
+                    db,
+                    thread_id,
+                    pinned=payload.pinned,
+                    folder_id_set=folder_set,
+                    folder_id=folder_id,
+                    closed=payload.closed,
+                    snoozed_set=snoozed_set,
+                    snoozed_until=payload.snoozed_until,
+                )
         if "model" in payload.model_fields_set or "effort" in payload.model_fields_set:
             effort = payload.effort if "effort" in payload.model_fields_set else (current.provider_state or {}).get("effort")
             model = payload.model if "model" in payload.model_fields_set else current.model
@@ -191,7 +230,46 @@ async def update_thread(
     except store.ThreadBusy:
         raise _error(409, "turn_running", "Stop the running answer before archiving this conversation.")
     rt.hub.notify(thread_id)
-    return thread
+    return (await _with_computers(rt, [thread]))[0]
+
+
+@router.post("/bulk-delete", response_model=ThreadBulkDeleteResponse)
+async def bulk_delete_threads(payload: ThreadBulkDeleteRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    """Delete multiple owned threads, skipping running turns (and non-closed or pinned threads under scope='closed')."""
+    deleted_ids: list[int] = []
+    busy_ids: list[int] = []
+    missing_ids: list[int] = []
+    not_closed_ids: list[int] = []
+    seen: set[int] = set()
+    for tid in payload.thread_ids:
+        if tid in seen:
+            continue
+        seen.add(tid)
+        async with rt.session() as db:
+            thread = await store.get_thread(db, tid)
+            if thread is None or thread.owner_id != rt.owner_id:
+                missing_ids.append(tid)
+                continue
+            if payload.scope == "closed" and (thread.closed_at is None or thread.pinned):
+                not_closed_ids.append(tid)
+                continue
+            try:
+                await store.delete_thread(db, tid)
+                deleted_ids.append(tid)
+            except store.ThreadNotFound:
+                missing_ids.append(tid)
+                continue
+            except store.ThreadBusy:
+                busy_ids.append(tid)
+                continue
+        rt.hub.close(tid)
+        attachments.remove_thread(tid)
+    return ThreadBulkDeleteResponse(
+        deleted_ids=deleted_ids,
+        busy_ids=busy_ids,
+        missing_ids=missing_ids,
+        not_closed_ids=not_closed_ids,
+    )
 
 
 @router.delete("/{thread_id}", status_code=204)

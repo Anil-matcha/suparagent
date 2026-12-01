@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, CalendarDays, Folder, Link2, Menu as MenuIcon, Monitor, MoreHorizontal, Pin, Search, ShieldCheck, Undo2 } from "lucide-react";
+import { BarChart3, CalendarDays, Folder, Link2, Menu as MenuIcon, Monitor, MoreHorizontal, Pencil, Pin, Search, ShieldCheck, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -23,6 +23,7 @@ export function ChatHeader({
   engine,
   computer,
   workspace,
+  agentInspector,
   approvalMode,
   onApprovals,
   onFiles,
@@ -46,6 +47,7 @@ export function ChatHeader({
   engine?: { label: string; onClick: () => void; disabled: boolean };
   computer?: { text: string; hint: string; onClick: () => void };
   workspace?: { open: boolean; live?: boolean; onClick: () => void };
+  agentInspector?: { open: boolean; onClick: () => void };
   approvalMode?: { label: string; hint: string };
   onApprovals?: () => void;
   onFiles?: () => void;
@@ -101,6 +103,23 @@ export function ChatHeader({
               ))}
             </Select>
           </>
+        ) : agent && agentInspector ? (
+          <button
+            type="button"
+            onClick={agentInspector.onClick}
+            title={agentInspector.open ? `Close ${agent.name} settings` : `Inspect & configure ${agent.name}`}
+            className={cn(
+              "flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full px-2 py-1 transition-colors hover:bg-hover/70",
+              agentInspector.open && "bg-raised ring-1 ring-inset ring-accent/40",
+            )}
+          >
+            <Avatar agentId={agent.id} name={agent.name} size="md" />
+            <h1 className="min-w-0 truncate text-[15px] font-semibold">
+              {title}
+              <span className="ml-2 hidden text-sm font-normal text-muted sm:inline">{agent.name}</span>
+            </h1>
+            <Pencil size={12} aria-hidden="true" className="shrink-0 text-muted" />
+          </button>
         ) : (
           <>
             <Avatar agentId={agent?.id ?? null} name={agent?.name} size="md" />

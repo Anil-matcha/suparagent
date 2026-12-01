@@ -650,6 +650,8 @@ class ThreadRuntime:
         job_id: int | None = None,
         room_id: int | None = None,
         effort: str | None = None,
+        pinned: bool = False,
+        folder_id: str | None = None,
         isolate_workspace: bool | None = None,
         db=None,
     ) -> store.Thread:
@@ -705,6 +707,8 @@ class ThreadRuntime:
             agent_id=agent.id if agent is not None else None,
             kind=kind, job_id=job_id, room_id=room_id,
             effort=effort,
+            pinned=pinned,
+            folder_id=folder_id,
         )
         if destination_db is not None:
             # The caller owns the transaction, including rollback on failure.

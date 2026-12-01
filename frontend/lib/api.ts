@@ -549,6 +549,12 @@ export type AgentPromptPreview = {
   note: string;
 };
 
+export type AgentFolder = {
+  id: string;
+  name: string;
+  emoji?: string | null;
+};
+
 export type Agent = {
   id: number;
   name: string;
@@ -562,6 +568,10 @@ export type Agent = {
   workspace_path: string | null;
   approval_mode: ApprovalMode;
   pinned?: boolean;
+  section?: string | null;
+  sidebar_order?: number;
+  main_thread_id?: number | null;
+  folders?: AgentFolder[];
   // Off: the agent's notes (MEMORY.md) are not loaded into its conversations.
   memory_enabled?: boolean;
   // Off: no notes or earlier conversations are recalled before a turn.
@@ -639,6 +649,10 @@ export type AgentInput = {
   workspace_path?: string | null;
   approval_mode?: ApprovalMode;
   pinned?: boolean;
+  section?: string | null;
+  sidebar_order?: number;
+  main_thread_id?: number | null;
+  folders?: AgentFolder[];
   memory_enabled?: boolean;
   recall_enabled?: boolean;
   memory_upkeep?: boolean;
@@ -924,6 +938,10 @@ export type Thread = {
   // and must be reset before the thread takes another message.
   session_state: string;
   last_seq: number;
+  pinned?: boolean;
+  folder_id?: string | null;
+  closed_at?: string | null;
+  snoozed_until?: string | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
@@ -1581,7 +1599,16 @@ export const api = {
       }),
     }),
 
-  createThread: (agentId?: number | null, selection?: { provider?: string; model?: string | null; effort?: string | null }) =>
+  createThread: (
+    agentId?: number | null,
+    selection?: {
+      provider?: string;
+      model?: string | null;
+      effort?: string | null;
+      pinned?: boolean;
+      folder_id?: string | null;
+    },
+  ) =>
     request<Thread>("/threads", {
       method: "POST",
       body: JSON.stringify({ ...(agentId != null ? { agent_id: agentId } : {}), ...selection }),
@@ -1599,6 +1626,27 @@ export const api = {
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
     request<Agent>(`/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(change) }),
+
+  getSidebarSections: () =>
+    request<{ sections: string[] }>("/agents/sidebar-sections"),
+
+  saveSidebarSections: (sections: string[]) =>
+    request<{ sections: string[] }>("/agents/sidebar-sections", {
+      method: "PUT",
+      body: JSON.stringify({ sections }),
+    }),
+
+  renameSidebarSection: (oldName: string, newName: string) =>
+    request<{ sections: string[] }>("/agents/sidebar-sections/rename", {
+      method: "POST",
+      body: JSON.stringify({ old_name: oldName, new_name: newName }),
+    }),
+
+  removeSidebarSection: (name: string) =>
+    request<{ sections: string[] }>("/agents/sidebar-sections/remove", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
 
   getAgentOverview: (agentId: number) =>
     request<AgentOverview>(`/agents/${agentId}/overview`),
@@ -1871,9 +1919,32 @@ export const api = {
   stopThread: (threadId: number) =>
     request<{ status: string; turn_id: number }>(`/threads/${threadId}/stop`, { method: "POST" }),
 
-  // Rename and/or archive. 409 turn_running: stop the answer first (archive only).
-  updateThread: (threadId: number, change: { title?: string; archived?: boolean; model?: string | null; effort?: string | null }) =>
+  // Rename, archive, pin, move to folder, close, snooze or change model.
+  updateThread: (
+    threadId: number,
+    change: {
+      title?: string;
+      archived?: boolean;
+      pinned?: boolean;
+      folder_id?: string | null;
+      closed?: boolean;
+      snoozed_until?: string | null;
+      model?: string | null;
+      effort?: string | null;
+    },
+  ) =>
     request<Thread>(`/threads/${threadId}`, { method: "PATCH", body: JSON.stringify(change) }),
+
+  bulkDeleteThreads: (threadIds: number[], scope: "all" | "closed" = "all") =>
+    request<{
+      deleted_ids: number[];
+      busy_ids: number[];
+      missing_ids: number[];
+      not_closed_ids: number[];
+    }>("/threads/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ thread_ids: threadIds, scope }),
+    }),
 
   // Permanent: the conversation's messages, tool calls and approvals in this app's
   // database. 409 turn_running: stop the answer first.

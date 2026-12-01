@@ -5,6 +5,8 @@ import { chatHref, parsePanel } from "./panel.ts";
 test("only known panels are accepted", () => {
   assert.equal(parsePanel("usage"), "usage");
   assert.equal(parsePanel("computer"), "computer");
+  assert.equal(parsePanel("skills"), "skills");
+  assert.equal(parsePanel("agent"), "agent");
   for (const raw of [null, "", "files", "Usage", "usage ", "<script>"]) assert.equal(parsePanel(raw), null);
 });
 
