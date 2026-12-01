@@ -39,9 +39,11 @@ import { ICON_RAIL_WIDTH, SidebarResizeHandle } from "@/components/shell/Sidebar
 import { clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
 import {
   isSidebarToggleShortcut,
+  readInterfaceMode,
   readSidebarDensity,
   saveSidebarDensity,
   subscribeSidebarPrefs,
+  type InterfaceMode,
   type SidebarDensity,
 } from "@/lib/sidebar-preferences";
 import { Drawer } from "@/components/ui/Drawer";
@@ -86,6 +88,7 @@ import { BASE_PATH } from "@/lib/paths";
 import { useThreadStream } from "./useThreadStream";
 import type { NeedsYouSnapshot } from "@/lib/needs-you";
 import { WorkspacePanel } from "./WorkspacePanel";
+import { AgentDrawerPanel } from "./AgentDrawerPanel";
 import { AgentSettingsSidePanel } from "./AgentSettingsSidePanel";
 import { useWorkspaceTab } from "@/lib/use-workspace-tab";
 
@@ -197,6 +200,11 @@ export function ChatApp() {
     subscribeSidebarPrefs,
     () => readSidebarDensity(),
     () => "comfortable",
+  );
+  const interfaceMode = useSyncExternalStore<InterfaceMode>(
+    subscribeSidebarPrefs,
+    () => readInterfaceMode(),
+    () => "simple",
   );
   const [customSections, setCustomSections] = useState<string[]>([]);
   const [newFolderId, setNewFolderId] = useState<string | null>(null);
@@ -2081,6 +2089,43 @@ export function ChatApp() {
             choosable[0] ??
             null;
           if (!targetAgent) return null;
+          const screenEl = (
+            <ComputerView
+              agent={targetAgent}
+              onChanged={() => setAgentTick((n) => n + 1)}
+              engineSupportsComputers={engines?.find((engine) => engine.id === targetAgent.provider)?.capabilities.computers}
+              engineLabel={engines?.find((engine) => engine.id === targetAgent.provider)?.label ?? targetAgent.provider}
+              hideInlineBrowser
+              onOpenRoutines={() => setWorkspaceTab("routines")}
+              onOpenBrowser={() => setWorkspaceTab("browser")}
+            />
+          );
+          if (interfaceMode === "simple") {
+            return (
+              <AgentDrawerPanel
+                key={targetAgent.id}
+                agent={targetAgent}
+                agents={choosable}
+                engines={engines ?? []}
+                threads={threads ?? []}
+                selectedThreadId={threadId}
+                inline={inspectorInline}
+                screenContent={screenEl}
+                onNewChat={(id) => startChat(id)}
+                onStartFresh={() => startChat(targetAgent.id)}
+                onFind={ready && roomId === null ? () => { setFindOpen(true); setFocusFindNonce((n) => n + 1); } : undefined}
+                onOpenUsage={ready && fullAccess ? () => setPanel("usage") : undefined}
+                onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
+                onCopyLink={copyLink}
+                onAskAgent={(prompt) => {
+                  setDraft(prompt);
+                  setFocusComposer(true);
+                }}
+                onChanged={() => setAgentTick((n) => n + 1)}
+                onClose={() => setPanel(null)}
+              />
+            );
+          }
           return (
             <AgentSettingsSidePanel
               key={targetAgent.id}

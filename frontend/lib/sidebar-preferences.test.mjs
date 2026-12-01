@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   isSidebarToggleShortcut,
+  parseInterfaceMode,
   parseSidebarDensity,
   parseSidebarViewMode,
+  readInterfaceMode,
   readSidebarDensity,
   readSidebarViewMode,
+  saveInterfaceMode,
   saveSidebarDensity,
   saveSidebarViewMode,
   toggleCollapsedSectionList,
@@ -41,4 +44,17 @@ test("Ctrl+B / Cmd+B triggers sidebar toggle shortcut", () => {
   assert.equal(isSidebarToggleShortcut({ key: "b", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }), true);
   assert.equal(isSidebarToggleShortcut({ key: "B", ctrlKey: false, metaKey: true, altKey: false, shiftKey: false }), true);
   assert.equal(isSidebarToggleShortcut({ key: "b", ctrlKey: true, metaKey: false, altKey: false, shiftKey: true }), false);
+});
+
+test("interface mode defaults to simple and switches cleanly", () => {
+  const store = {};
+  const mock = {
+    getItem: (k) => store[k] ?? null,
+    setItem: (k, v) => { store[k] = String(v); },
+  };
+  assert.equal(parseInterfaceMode(null), "simple");
+  assert.equal(parseInterfaceMode("advanced"), "advanced");
+  assert.equal(readInterfaceMode(mock), "simple");
+  saveInterfaceMode("advanced", mock);
+  assert.equal(readInterfaceMode(mock), "advanced");
 });

@@ -2,9 +2,11 @@
 
 export type SidebarDensity = "comfortable" | "icons";
 export type SidebarViewMode = "expanded" | "compact";
+export type InterfaceMode = "simple" | "advanced";
 
 export const SIDEBAR_DENSITY_KEY = "od-sidebar-density";
 export const SIDEBAR_VIEW_MODE_KEY = "od-sidebar-view-mode";
+export const INTERFACE_MODE_KEY = "od-interface-mode";
 export const SIDEBAR_COLLAPSED_SECTIONS_KEY = "od-sidebar-collapsed-sections";
 export const SIDEBAR_SECTION_ORDER_KEY = "od-sidebar-section-order";
 export const SIDEBAR_EXPANDED_AGENTS_KEY = "od-sidebar-expanded-agents";
@@ -174,6 +176,29 @@ export function savePinnedTilesPref(enabled: boolean, storage?: Pick<Storage, "s
   try {
     const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
     target?.setItem(SIDEBAR_PINNED_TILES_KEY, enabled ? "1" : "0");
+  } catch {
+    // storage unavailable
+  }
+  notify();
+}
+
+export function parseInterfaceMode(raw: string | null | undefined): InterfaceMode {
+  return raw === "advanced" ? "advanced" : "simple";
+}
+
+export function readInterfaceMode(storage?: Pick<Storage, "getItem"> | null): InterfaceMode {
+  try {
+    const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
+    return parseInterfaceMode(target?.getItem(INTERFACE_MODE_KEY));
+  } catch {
+    return "simple";
+  }
+}
+
+export function saveInterfaceMode(mode: InterfaceMode, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
+    target?.setItem(INTERFACE_MODE_KEY, mode);
   } catch {
     // storage unavailable
   }

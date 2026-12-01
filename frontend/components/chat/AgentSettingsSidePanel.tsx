@@ -151,30 +151,22 @@ function makeDraft(agent: Agent) {
 
 type Draft = ReturnType<typeof makeDraft>;
 
-export function AgentSettingsSidePanel({
+/** Reusable searchable 13-section accordion + unsaved-changes bar shared by Advanced Mode and Simple Mode's Settings subview. */
+export function AgentSettingsAccordion({
   agent,
   agents,
   engines,
-  inline,
-  onSelectAgent,
-  onOpenWorkspace,
-  onOpenModalEditor,
   onOpenFiles,
   onChanged,
-  onClose,
+  topSlot,
 }: {
   agent: Agent;
   agents: Agent[];
   engines: Engine[];
-  inline: boolean;
-  onSelectAgent?: (agentId: number) => void;
-  onOpenWorkspace?: () => void;
-  onOpenModalEditor?: (agent: Agent) => void;
   onOpenFiles?: () => void;
   onChanged: () => void;
-  onClose: () => void;
+  topSlot?: React.ReactNode;
 }) {
-  const t = useT();
   const toast = useToast();
   const { session } = useSession();
   const admin = session === null || session.scopes.includes("admin");
@@ -360,97 +352,6 @@ export function AgentSettingsSidePanel({
   const canEditApps = admin && supportsConnectedApps(draft.provider);
   const isLead = team?.team?.lead_agent_id === agent.id;
   const approvalModes = approvalModesForProvider(draft.provider);
-
-  const header = (
-    <header className="flex shrink-0 flex-col gap-2.5 border-b border-line/70 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Avatar agentId={agent.id} name={agent.name} size="sm" />
-          {agents.length > 1 && onSelectAgent ? (
-            <Select
-              aria-label="Select agent to inspect"
-              value={String(agent.id)}
-              onChange={(e) => onSelectAgent(Number(e.target.value))}
-              className="h-7 min-w-0 max-w-44 truncate border-0 bg-transparent px-1 text-[15px] font-semibold text-ink focus:ring-0"
-            >
-              {agents.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-          ) : inline ? (
-            <h2 className="truncate text-[15px] font-semibold text-ink">{agent.name}</h2>
-          ) : (
-            <RadixDialog.Title className="truncate text-[15px] font-semibold text-ink">
-              {agent.name}
-            </RadixDialog.Title>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {onOpenWorkspace && (
-            <button
-              type="button"
-              onClick={onOpenWorkspace}
-              title="Open Workspace (Screen, Routines, Browser, Data)"
-              aria-label="Open Workspace"
-              className={ICON_BTN}
-            >
-              <Monitor size={15} aria-hidden="true" />
-            </button>
-          )}
-          {onOpenModalEditor && (
-            <button
-              type="button"
-              onClick={() => onOpenModalEditor(agent)}
-              title="Open full settings dialog"
-              aria-label="Open full settings dialog"
-              className={ICON_BTN}
-            >
-              <SlidersHorizontal size={15} aria-hidden="true" />
-            </button>
-          )}
-          {inline ? (
-            <button
-              type="button"
-              aria-label={t("common.close")}
-              title={t("common.close")}
-              onClick={onClose}
-              className={ICON_BTN}
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          ) : (
-            <RadixDialog.Close
-              aria-label={t("common.close")}
-              title={t("common.close")}
-              className={ICON_BTN}
-            >
-              <X size={16} aria-hidden="true" />
-            </RadixDialog.Close>
-          )}
-        </div>
-      </div>
-
-      {/* Rounded Search box */}
-      <label className="relative block">
-        <Search
-          size={14}
-          aria-hidden="true"
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-        />
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search"
-          aria-label="Search agent settings"
-          className="h-8 w-full rounded-full border border-line/80 bg-inset/70 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none"
-        />
-      </label>
-    </header>
-  );
 
   const renderSectionBody = (id: AgentInspectorSectionId) => {
     switch (id) {
@@ -896,13 +797,25 @@ export function AgentSettingsSidePanel({
   };
 
   return (
-    <RightPanelShell
-      inline={inline}
-      ariaLabel={`Agent settings · ${agent.name}`}
-      resizeLabel="Resize agent settings panel"
-      onClose={onClose}
-      header={header}
-    >
+    <div className="flex min-h-0 flex-1 flex-col">
+      {topSlot}
+      <div className="shrink-0 border-b border-line/60 px-4 py-2.5">
+        <label className="relative block">
+          <Search
+            size={14}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search"
+            aria-label="Search agent settings"
+            className="h-8 w-full rounded-full border border-line/80 bg-inset/70 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none"
+          />
+        </label>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {visibleSections.length === 0 ? (
           <p className="px-4 py-8 text-center text-xs text-muted">
@@ -973,6 +886,123 @@ export function AgentSettingsSidePanel({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+export function AgentSettingsSidePanel({
+  agent,
+  agents,
+  engines,
+  inline,
+  onSelectAgent,
+  onOpenWorkspace,
+  onOpenModalEditor,
+  onOpenFiles,
+  onChanged,
+  onClose,
+}: {
+  agent: Agent;
+  agents: Agent[];
+  engines: Engine[];
+  inline: boolean;
+  onSelectAgent?: (agentId: number) => void;
+  onOpenWorkspace?: () => void;
+  onOpenModalEditor?: (agent: Agent) => void;
+  onOpenFiles?: () => void;
+  onChanged: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+
+  const header = (
+    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line/70 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <div className="flex min-w-0 items-center gap-2">
+        <Avatar agentId={agent.id} name={agent.name} size="sm" />
+        {agents.length > 1 && onSelectAgent ? (
+          <Select
+            aria-label="Select agent to inspect"
+            value={String(agent.id)}
+            onChange={(e) => onSelectAgent(Number(e.target.value))}
+            className="h-7 min-w-0 max-w-44 truncate border-0 bg-transparent px-1 text-[15px] font-semibold text-ink focus:ring-0"
+          >
+            {agents.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </Select>
+        ) : inline ? (
+          <h2 className="truncate text-[15px] font-semibold text-ink">{agent.name}</h2>
+        ) : (
+          <RadixDialog.Title className="truncate text-[15px] font-semibold text-ink">
+            {agent.name}
+          </RadixDialog.Title>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        {onOpenWorkspace && (
+          <button
+            type="button"
+            onClick={onOpenWorkspace}
+            title="Open Workspace (Screen, Routines, Browser, Data)"
+            aria-label="Open Workspace"
+            className={ICON_BTN}
+          >
+            <Monitor size={15} aria-hidden="true" />
+          </button>
+        )}
+        {onOpenModalEditor && (
+          <button
+            type="button"
+            onClick={() => onOpenModalEditor(agent)}
+            title="Open full settings dialog"
+            aria-label="Open full settings dialog"
+            className={ICON_BTN}
+          >
+            <SlidersHorizontal size={15} aria-hidden="true" />
+          </button>
+        )}
+        {inline ? (
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            onClick={onClose}
+            className={ICON_BTN}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        ) : (
+          <RadixDialog.Close
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            className={ICON_BTN}
+          >
+            <X size={16} aria-hidden="true" />
+          </RadixDialog.Close>
+        )}
+      </div>
+    </header>
+  );
+
+  return (
+    <RightPanelShell
+      inline={inline}
+      ariaLabel={`Agent settings · ${agent.name}`}
+      resizeLabel="Resize agent settings panel"
+      onClose={onClose}
+      header={header}
+    >
+      <AgentSettingsAccordion
+        key={agent.id}
+        agent={agent}
+        agents={agents}
+        engines={engines}
+        onOpenFiles={onOpenFiles}
+        onChanged={onChanged}
+      />
     </RightPanelShell>
   );
 }

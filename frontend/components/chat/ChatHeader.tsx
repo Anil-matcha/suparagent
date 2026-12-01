@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, CalendarDays, Folder, Link2, Menu as MenuIcon, Monitor, MoreHorizontal, Pencil, Pin, Search, ShieldCheck, Undo2 } from "lucide-react";
+import { BarChart3, CalendarDays, ChevronRight, Folder, Link2, Menu as MenuIcon, Monitor, MoreHorizontal, Pin, Search, ShieldCheck, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -107,18 +107,18 @@ export function ChatHeader({
           <button
             type="button"
             onClick={agentInspector.onClick}
-            title={agentInspector.open ? `Close ${agent.name} settings` : `Inspect & configure ${agent.name}`}
+            title={agentInspector.open ? `Close ${agent.name} panel` : `Open ${agent.name} panel`}
             className={cn(
-              "flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full px-2 py-1 transition-colors hover:bg-hover/70",
-              agentInspector.open && "bg-raised ring-1 ring-inset ring-accent/40",
+              "flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border border-line/80 bg-raised/90 py-1 pl-1.5 pr-3 transition-colors hover:bg-hover/80",
+              agentInspector.open && "border-accent/50 ring-1 ring-inset ring-accent/30",
             )}
           >
-            <Avatar agentId={agent.id} name={agent.name} size="md" />
-            <h1 className="min-w-0 truncate text-[15px] font-semibold">
+            <Avatar agentId={agent.id} name={agent.name} size="sm" />
+            <span className="shrink-0 truncate text-[13px] font-semibold text-ink">{agent.name}</span>
+            <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-muted" />
+            <h1 className="min-w-0 truncate text-[13px] font-medium text-muted">
               {title}
-              <span className="ml-2 hidden text-sm font-normal text-muted sm:inline">{agent.name}</span>
             </h1>
-            <Pencil size={12} aria-hidden="true" className="shrink-0 text-muted" />
           </button>
         ) : (
           <>

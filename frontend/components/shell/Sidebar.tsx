@@ -41,18 +41,21 @@ import {
   SIDEBAR_EXPANDED_AGENTS_KEY,
   readAgentMapPref,
   readCollapsedSections,
+  readInterfaceMode,
   readPinnedTilesPref,
   readSectionOrder,
   readSidebarDensity,
   readSidebarViewMode,
   saveAgentMapPref,
   saveCollapsedSections,
+  saveInterfaceMode,
   savePinnedTilesPref,
   saveSectionOrder,
   saveSidebarDensity,
   saveSidebarViewMode,
   subscribeSidebarPrefs,
   toggleCollapsedSectionList,
+  type InterfaceMode,
   type SidebarDensity,
   type SidebarViewMode,
 } from "@/lib/sidebar-preferences";
@@ -316,6 +319,11 @@ export function Sidebar({
     () => readSidebarViewMode(),
     () => "expanded",
   );
+  const interfaceMode = useSyncExternalStore<InterfaceMode>(
+    subscribeSidebarPrefs,
+    () => readInterfaceMode(),
+    () => "simple",
+  );
   const collapsedSections = useSyncExternalStore<string[]>(
     subscribeSidebarPrefs,
     readCollapsedSections,
@@ -492,6 +500,29 @@ export function Sidebar({
           >
             <Search size={16} />
           </IconButton>
+          {(() => {
+            const inboxCount = (threads ?? []).filter(
+              (th) => !th.archived_at && (unread.has(th.id) || (th.id === live.threadId && live.waiting) || th.session_state === "broken"),
+            ).length;
+            const inboxTarget = (threads ?? []).find(
+              (th) => !th.archived_at && (unread.has(th.id) || (th.id === live.threadId && live.waiting) || th.session_state === "broken"),
+            ) ?? recentCrossAgent[0];
+            if (!inboxTarget && inboxCount === 0) return null;
+            return (
+              <Link
+                href={inboxTarget ? `/chat?thread=${inboxTarget.id}` : "/chat"}
+                onClick={onNavigate}
+                aria-label="Inbox"
+                title={inboxCount > 0 ? `Inbox (${inboxCount})` : "Inbox"}
+                className="relative flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover/60 hover:text-ink"
+              >
+                <Inbox size={16} />
+                {inboxCount > 0 && (
+                  <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-accent ring-2 ring-surface" />
+                )}
+              </Link>
+            );
+          })()}
         </div>
 
         <div className="my-2 h-px w-8 bg-line/60" />
@@ -501,6 +532,17 @@ export function Sidebar({
         </ul>
 
         <div className="mt-auto flex flex-col items-center gap-1 border-t border-line/60 pt-2">
+          <IconButton
+            label={interfaceMode === "simple" ? "Switch to Advanced interface" : "Switch to Simple interface"}
+            onClick={() => {
+              const next = interfaceMode === "simple" ? "advanced" : "simple";
+              saveInterfaceMode(next);
+              if (next === "advanced") saveSidebarDensity("comfortable");
+            }}
+            className="size-10 rounded-xl"
+          >
+            <SlidersHorizontal size={16} />
+          </IconButton>
           {showApps && (
             <Link
               href="/apps/"
@@ -562,6 +604,25 @@ export function Sidebar({
             </button>
           }
         >
+          <MenuItem
+            onSelect={() => {
+              saveInterfaceMode("simple");
+              saveSidebarDensity("icons");
+            }}
+            icon={interfaceMode === "simple" ? <Pin size={13} className="text-accent" /> : <span className="size-3.5" />}
+          >
+            Simple interface
+          </MenuItem>
+          <MenuItem
+            onSelect={() => {
+              saveInterfaceMode("advanced");
+              saveSidebarDensity("comfortable");
+            }}
+            icon={interfaceMode === "advanced" ? <Pin size={13} className="text-accent" /> : <span className="size-3.5" />}
+          >
+            Advanced interface
+          </MenuItem>
+          <MenuSeparator />
           <MenuItem
             onSelect={() => saveSidebarViewMode("expanded")}
             icon={viewMode === "expanded" ? <Pin size={13} className="text-accent" /> : <span className="size-3.5" />}
