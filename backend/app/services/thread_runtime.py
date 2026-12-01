@@ -220,6 +220,7 @@ class ActiveRun:
     memory_before: dict | None = None
     tool_scope: dict | None = None
     tools_off: list[str] = field(default_factory=list)
+    works_on: str = "auto"
     outbound_policy: str = "ask"
     check_work: dict | None = None
     internal: bool = False
@@ -989,6 +990,7 @@ class ThreadRuntime:
             ),
             tool_scope=getattr(agent, "tool_scope", None) if agent is not None else None,
             tools_off=agent_tools_off,
+            works_on=getattr(agent, "works_on", "auto") if agent is not None else "auto",
             outbound_policy=getattr(agent, "outbound_policy", "ask") if agent is not None else "ask",
             check_work=getattr(agent, "check_work", None) if agent is not None else None,
             internal=internal,
@@ -1344,14 +1346,21 @@ class ThreadRuntime:
                 # a computer that cannot be used fails the turn, never falls
                 # back to the host. An engine that cannot use a computer never
                 # runs for an agent that has one.
+                agent_works_on = getattr(run, "works_on", "auto")
                 if not computers and run.agent_id is not None:
                     from app.computers import native
-                    if await native.selected(run.agent_id) or await self.computers.for_agent(run.agent_id):
+                    if await native.selected(run.agent_id) or (
+                        agent_works_on in ("auto", "cloud", "private") and await self.computers.for_agent(run.agent_id)
+                    ):
                         raise _EngineWithoutComputers()
                 if not getattr(run.ctx, "draft_only", False) and run.ctx.workspace is not None:
                     await self._snapshot_before_turn(run)
-                binding = None if getattr(run.ctx, "draft_only", False) else await self.computers.attach_for_turn(
-                    run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None
+                binding = (
+                    None
+                    if getattr(run.ctx, "draft_only", False) or agent_works_on in ("local", "browser", "off")
+                    else await self.computers.attach_for_turn(
+                        run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None
+                    )
                 )
                 run.ctx.computer = binding
                 from app.services import routine_uninterrupted
@@ -1359,11 +1368,24 @@ class ThreadRuntime:
                 if binding is not None and run.ctx.approval_mode != "plan":
                     authorized = await routine_uninterrupted.automatic(self, run, "mcp__computer__read_file", {})
                     binding.routine_uninterrupted = authorized == ("allowed", "routine_uninterrupted_grant")
-                if not getattr(run.ctx, "draft_only", False) and binding is None and run.agent_id is not None and capabilities_of(adapter).computers and "computers" not in run.tools_off:
+                if (
+                    not getattr(run.ctx, "draft_only", False)
+                    and agent_works_on != "off"
+                    and binding is None
+                    and run.agent_id is not None
+                    and capabilities_of(adapter).computers
+                    and (agent_works_on == "browser" or "computers" not in run.tools_off)
+                ):
                     binding = run.ctx.browser = await self.computers.attach_browser(run.agent_id, run.turn_id)
-                if (not getattr(run.ctx, "draft_only", False) and run.ctx.computer is None and run.agent_id is not None
-                        and capabilities_of(adapter).computers and "computers" not in run.tools_off
-                        and host_motion_enabled()):
+                if (
+                    not getattr(run.ctx, "draft_only", False)
+                    and agent_works_on not in ("off", "browser")
+                    and run.ctx.computer is None
+                    and run.agent_id is not None
+                    and capabilities_of(adapter).computers
+                    and "computers" not in run.tools_off
+                    and host_motion_enabled()
+                ):
                     # Beside the browser, never instead of it; None when the packaged app or a missing workspace rules it out.
                     run.ctx.host_motion = await self.computers.attach_host_motion(
                         run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None)

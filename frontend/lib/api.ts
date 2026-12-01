@@ -515,6 +515,7 @@ export type ClaudeAccount = { id: string; label: string; created_at: string | nu
 export type OutboundPolicy = "ask" | "allow";
 export type ReplyStyle = "default" | "conversational";
 export type ToolScope = { allow?: string[]; deny?: string[] } | null;
+export type AgentWorksOn = "auto" | "cloud" | "private" | "local" | "browser" | "off";
 export type CheckWorkConfig = { enabled: boolean; checker_agent_id: number | null } | null;
 
 export type AgentOverview = {
@@ -583,6 +584,7 @@ export type Agent = {
   claude_account?: string | null;
   tool_scope?: ToolScope;
   tools_off?: string[];
+  works_on?: AgentWorksOn;
   outbound_policy?: OutboundPolicy;
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
@@ -648,6 +650,7 @@ export type AgentInput = {
   claude_account?: string | null;
   tool_scope?: ToolScope;
   tools_off?: string[];
+  works_on?: AgentWorksOn;
   outbound_policy?: OutboundPolicy;
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;

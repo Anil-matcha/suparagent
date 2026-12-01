@@ -10,7 +10,7 @@
 // Everything that can be tested without Electron is in src/. This file only
 // connects those pieces to Electron.
 
-const { app, BrowserWindow, WebContentsView, Menu, Tray, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Tray, desktopCapturer, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -315,6 +315,22 @@ async function main() {
   registerGoogleSignIn({ ipcMain, openExternal: (url) => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
   registerHostedWorkspace({ ipcMain, getController: () => workspaceController, getWindow: () => window, getOrigin: () => backendOrigin });
   registerComposioLink({ ipcMain, openExternal: (url) => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
+  ipcMain.handle("suparagent:screen-frame", async (event) => {
+    const senderUrl = event?.senderFrame?.url;
+    if (!window || !backendOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || typeof senderUrl !== "string" || !sameOrigin(senderUrl, backendOrigin)) {
+      throw new Error("Screen preview is only available in the Suparagent window.");
+    }
+    if (process.platform !== "darwin" && process.platform !== "win32") return null;
+    if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+      throw new Error("Allow Screen Recording for Suparagent in System Settings.");
+    }
+    const sources = await desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: { width: 1280, height: 800 },
+    });
+    const shot = sources[0]?.thumbnail;
+    return shot && !shot.isEmpty() ? shot.toDataURL() : null;
+  });
   ipcMain.handle("suparagent:copy-text", (_event, text) => {
     if (typeof text === "string") {
       clipboard.writeText(text);

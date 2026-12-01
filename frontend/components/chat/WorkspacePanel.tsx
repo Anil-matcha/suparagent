@@ -1,7 +1,8 @@
 "use client";
 
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { CalendarClock, Database, Globe, Monitor, X } from "lucide-react";
+import { CalendarClock, Database, Globe, Monitor, Settings, X } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -125,7 +126,15 @@ export function WorkspacePanel({
           {agent ? `Workspace · ${agent.name}` : "Workspace"}
         </RadixDialog.Title>
       ) : null}
-      <div className="flex min-w-0 justify-center">
+      <Link
+        href="/settings/engines"
+        title="Computer & engine settings"
+        aria-label="Computer & engine settings"
+        className={cn(CLOSE_BTN, "absolute left-2 top-1/2 -translate-y-1/2")}
+      >
+        <Settings size={16} aria-hidden="true" />
+      </Link>
+      <div className="mx-9 flex min-w-0 justify-center">
         <div
           role="tablist"
           aria-label="Workspace views"

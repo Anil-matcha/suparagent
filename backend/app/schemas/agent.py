@@ -10,6 +10,7 @@ from app.services import tool_scope as tool_scope_svc
 ApprovalMode = Literal["ask", "accept_edits", "approve_for_me", "plan", "full_access"]
 OutboundPolicy = Literal["ask", "allow"]
 ReplyStyle = Literal["default", "conversational"]
+WorksOn = Literal["auto", "cloud", "private", "local", "browser", "off"]
 
 
 class CheckWorkConfig(BaseModel):
@@ -129,6 +130,7 @@ class AgentCreateRequest(BaseModel):
     starter_notes: str | None = Field(default=None, max_length=256 * 1024)
     tool_scope: dict | None = None
     tools_off: list[str] = Field(default_factory=list)
+    works_on: WorksOn = "auto"
     outbound_policy: OutboundPolicy = "ask"
     reply_style: ReplyStyle = "default"
     check_work: CheckWorkConfig | None = None
@@ -196,6 +198,7 @@ class AgentUpdateRequest(BaseModel):
     claude_account: str | None = Field(default=None, max_length=64)
     tool_scope: dict | None = None
     tools_off: list[str] | None = None
+    works_on: WorksOn | None = None
     outbound_policy: OutboundPolicy | None = None
     reply_style: ReplyStyle | None = None
     check_work: CheckWorkConfig | None = None
@@ -231,7 +234,7 @@ class AgentUpdateRequest(BaseModel):
     def _something_to_change(self):
         if not self.model_fields_set:
             raise ValueError("send at least one field to change")
-        for field in ("name", "instructions", "provider", "approval_mode", "pinned", "memory_enabled", "recall_enabled", "memory_upkeep", "compaction_summary", "use_helper", "tools_off", "outbound_policy", "reply_style", "archived"):
+        for field in ("name", "instructions", "provider", "approval_mode", "pinned", "memory_enabled", "recall_enabled", "memory_upkeep", "compaction_summary", "use_helper", "tools_off", "works_on", "outbound_policy", "reply_style", "archived"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -263,6 +266,7 @@ class AgentResponse(BaseModel):
     claude_account: str | None = None
     tool_scope: dict | None = None
     tools_off: list[str] = Field(default_factory=list)
+    works_on: WorksOn = "auto"
     outbound_policy: OutboundPolicy = "ask"
     reply_style: ReplyStyle = "default"
     check_work: dict | None = None

@@ -63,6 +63,10 @@ class Agent(Base):
     approval_mode: Mapped[str] = mapped_column(
         String, nullable=False, default="ask", server_default="ask"
     )
+    # Screen/compute destination preference ("auto" | "cloud" | "private" | "local" | "browser" | "off").
+    works_on: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="auto", server_default="auto"
+    )
     # Off: the agent's notes (MEMORY.md in its own folder) are neither loaded
     # into its conversations nor mentioned to it. The file itself stays.
     memory_enabled: Mapped[bool] = mapped_column(

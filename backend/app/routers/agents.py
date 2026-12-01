@@ -139,6 +139,8 @@ def _guard_update(request: Request, payload: AgentUpdateRequest, agent) -> None:
         raise _admin_only("approval_mode accept_edits")
     if payload.outbound_policy == "allow" and getattr(agent, "outbound_policy", "ask") != "allow":
         raise _admin_only("outbound_policy allow")
+    if payload.works_on == "local" and getattr(agent, "works_on", "auto") != "local":
+        raise _admin_only("works_on local")
 
 
 async def _check_work_target(rt: ThreadRuntime, agent_id: int | None, raw: dict | None) -> dict | None:
@@ -461,6 +463,7 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
                 claude_account=payload.claude_account,
                 tool_scope=payload.tool_scope,
                 tools_off=payload.tools_off,
+                works_on=payload.works_on,
                 outbound_policy=payload.outbound_policy,
                 reply_style=payload.reply_style,
                 check_work=check_work,
@@ -548,6 +551,7 @@ async def _apply_update(
             "connector_shares",
             "tool_scope",
             "tools_off",
+            "works_on",
             "outbound_policy",
             "reply_style",
             "check_work",

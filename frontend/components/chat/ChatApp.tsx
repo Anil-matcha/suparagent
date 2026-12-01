@@ -1863,6 +1863,8 @@ export function ChatApp() {
                 engineSupportsComputers={engines?.find((engine) => engine.id === activeAgent.provider)?.capabilities.computers}
                 engineLabel={engines?.find((engine) => engine.id === activeAgent.provider)?.label ?? activeAgent.provider}
                 hideInlineBrowser
+                onOpenRoutines={() => setWorkspaceTab("routines")}
+                onOpenBrowser={() => setWorkspaceTab("browser")}
               />
             ) : (
               <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted">
