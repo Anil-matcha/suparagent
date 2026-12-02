@@ -21,6 +21,7 @@ from app.db.models.shadow_feedback import ShadowFeedback
 from app.db.models.worker_label import WorkerLabel, WorkerLabelAction
 from app.db.models.app_event import AppEventTrigger, AppEventReceipt, AppEventDay
 from app.db.models.notification import Notification
+from app.db.models.inbox import InboxSeenAsk
 from app.db.models.needs_you import NeedsYouState
 from app.db.models.auth import AuthSession, OwnerAccount, PairingCode
 from app.db.models.people import PeopleAudit, Person, PersonInvite
@@ -86,6 +87,7 @@ __all__ = [
     "NeedsYouState",
     "TeamNotice",
     "Notification",
+    "InboxSeenAsk",
     "Workflow",
     "WorkflowRun",
 ]

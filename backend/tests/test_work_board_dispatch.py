@@ -1,0 +1,159 @@
+"""Tests for WorkBoard DAG validation, cycle detection, promotion, and auto-dispatch."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from app.db.models import Agent, Thread, Turn, WorkColumn, WorkItem
+from app.services import work_board_rules, work_board_tools, work_dispatcher, work_planner
+
+
+def test_cycle_detection_and_labels():
+    # 1 -> 2 -> 3, adding 1 to needs of 3 closes cycle
+    graph = {1: [], 2: [1], 3: [2]}
+    assert work_board_rules.closes_cycle(graph, 1, [3]) is True
+    assert work_board_rules.closes_cycle(graph, 4, [3]) is False
+
+    labels = work_board_rules.validate_labels({"env": "prod", "team_1": "alpha"})
+    assert labels == {"env": "prod", "team_1": "alpha"}
+
+    with pytest.raises(work_board_rules.BoardRuleError):
+        work_board_rules.validate_labels({"Bad Key!": "x"})
+
+
+@pytest.mark.asyncio
+async def test_dag_promotion_and_auto_dispatch(db_session):
+    owner = "owner-board-test"
+    agent = Agent(owner_id=owner, name="Builder", provider="claude")
+    db_session.add(agent)
+    await db_session.flush()
+
+    board = await work_planner.default_board(db_session, owner)
+    cols = {
+        c.key: c
+        for c in (await db_session.scalars(select(WorkColumn).where(WorkColumn.board_id == board.id))).all()
+    }
+
+    t1 = await work_planner.create_item(
+        db_session,
+        owner,
+        {
+            "board_id": board.id,
+            "column_id": cols["ready"].id,
+            "title": "Step 1",
+            "execution_mode": "auto_dispatch",
+            "agent_id": agent.id,
+        },
+    )
+    # T2 depends on T1, so creating in ready automatically places it in waiting!
+    t2 = await work_planner.create_item(
+        db_session,
+        owner,
+        {
+            "board_id": board.id,
+            "column_id": cols["ready"].id,
+            "title": "Step 2",
+            "needs_ids": [t1.id],
+            "execution_mode": "auto_dispatch",
+            "agent_id": agent.id,
+        },
+    )
+    assert t2.column_id == cols["waiting"].id
+
+    # Trying to make T1 depend on T2 raises 409 cycle error
+    with pytest.raises(Exception) as exc:
+        await work_planner.update_item(db_session, owner, t1.id, t1.revision, {"needs_ids": [t2.id]})
+    assert getattr(exc.value, "status_code", None) == 409
+
+    # Move T1 to done -> T2 auto-promotes to ready
+    await work_planner.move_item(db_session, None, owner, t1.id, t1.revision, "done", result="Artifact X ready")
+    await db_session.refresh(t2)
+    assert t2.column_id == cols["ready"].id
+
+    # Verify dispatcher claims T2 & creates a thread + turn
+    created_threads = []
+    started_turns = []
+
+    class FakeRuntime:
+        owner_id = owner
+
+        def session(self):
+            class _Ctx:
+                async def __aenter__(self_inner):
+                    return db_session
+
+                async def __aexit__(self_inner, *args):
+                    return False
+
+            return _Ctx()
+
+        async def create_thread(self, *, provider, model, title, agent_id):
+            th = Thread(owner_id=owner, provider=provider, model=model, title=title, agent_id=agent_id)
+            db_session.add(th)
+            await db_session.flush()
+            created_threads.append(th)
+            return th
+
+        async def send_turn(self, thread_id, prompt_text):
+            started_turns.append((thread_id, prompt_text))
+
+    rt = FakeRuntime()
+    count = await work_dispatcher.tick(rt)
+    assert count == 1
+    assert len(started_turns) == 1
+    assert "Artifact X ready" in started_turns[0][1]
+    await db_session.refresh(t2)
+    assert t2.column_id == cols["doing"].id
+    assert t2.holder_agent_id == agent.id
+    assert t2.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_board_tools_add_ask_and_later(db_session):
+    owner = "owner-tools-test"
+    agent = Agent(owner_id=owner, name="Planner", provider="claude")
+    db_session.add(agent)
+    await db_session.flush()
+
+    class _Rt:
+        owner_id = owner
+
+        def session(self):
+            class _Ctx:
+                async def __aenter__(self_inner):
+                    return db_session
+
+                async def __aexit__(self_inner, *args):
+                    return False
+
+            return _Ctx()
+
+    rt = _Rt()
+    run = SimpleNamespace(agent_id=agent.id, thread_id=1)
+
+    res = await work_board_tools.call(
+        rt,
+        run,
+        "board_add",
+        {
+            "items": [
+                {"key": "a", "title": "Draft outline", "labels": {"area": "docs"}},
+                {"key": "b", "title": "Review outline", "needs": ["a"]},
+            ]
+        },
+    )
+    assert len(res["created"]) == 2
+    assert res["created"][0]["state"] == "ready"
+    assert res["created"][1]["state"] == "waiting"
+
+    first_id = res["created"][0]["id"]
+    await work_board_tools.call(rt, run, "board_update", {"item_id": first_id, "move": "later", "minutes": 10, "text": "Wait for CI"})
+    row = await db_session.get(WorkItem, first_id)
+    assert row.later_count == 1
+    assert row.later_note == "Wait for CI"
+
+    await work_board_tools.call(rt, run, "board_update", {"item_id": first_id, "move": "ask", "text": "Which target audience?"})
+    await db_session.refresh(row)
+    assert row.question_text == "Which target audience?"

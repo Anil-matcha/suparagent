@@ -26,6 +26,7 @@ import { useState } from "react";
 import type { Agent, AgentFolder, Thread } from "@/lib/api";
 import { clickThreadSelection, closedThreadIds, selectAllThreadIds } from "@/lib/bulk-select";
 import { cn } from "@/lib/cn";
+import { chatRouteHref, type Panel } from "@/lib/panel";
 import { relativeTime } from "@/lib/relative-time";
 import { useT } from "@/lib/use-i18n";
 import { UNGROUPED_THREADS_LIMIT, partitionAgentThreads, type RowStatus } from "@/lib/sidebar";
@@ -70,6 +71,8 @@ function engineInitial(provider: string | null | undefined): string {
 export function AgentRow({
   agent,
   href,
+  targetThreadId = null,
+  activePanel = null,
   threads,
   selected,
   selectedThreadId,
@@ -89,10 +92,13 @@ export function AgentRow({
   threadActions,
   agentActions,
   onOpenChat,
+  onOpenThread,
   onNavigate,
 }: {
   agent: Agent;
   href: string | null;
+  targetThreadId?: number | null;
+  activePanel?: Panel | null;
   threads: Thread[];
   selected: boolean;
   selectedThreadId: number | null;
@@ -112,6 +118,7 @@ export function AgentRow({
   threadActions: RowActions;
   agentActions: AgentActions;
   onOpenChat: () => void;
+  onOpenThread?: (threadId: number) => void;
   onNavigate?: () => void;
 }) {
   const t = useT();
@@ -170,7 +177,18 @@ export function AgentRow({
     return (
       <li title={`${agent.name}${agent.title ? ` · ${agent.title}` : ""}`} className="list-none">
         {href !== null ? (
-          <Link href={href} onClick={onNavigate} aria-current={selected ? "page" : undefined} className={railCls}>
+          <Link
+            href={href}
+            onClick={(event) => {
+              if (onOpenThread && targetThreadId !== null && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
+                onOpenThread(targetThreadId);
+              }
+              onNavigate?.();
+            }}
+            aria-current={selected ? "page" : undefined}
+            className={railCls}
+          >
             {tileBody}
           </Link>
         ) : (
@@ -229,6 +247,8 @@ export function AgentRow({
           setBulkAnchor(tid);
         }}
         actions={threadActions}
+        activePanel={activePanel}
+        onOpenThread={onOpenThread}
         onNavigate={onNavigate}
       />
     );
@@ -384,7 +404,18 @@ export function AgentRow({
             />
           </div>
         ) : href !== null ? (
-          <Link href={href} onClick={onNavigate} aria-current={selected ? "page" : undefined} className={rowCls}>
+          <Link
+            href={href}
+            onClick={(event) => {
+              if (onOpenThread && targetThreadId !== null && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
+                onOpenThread(targetThreadId);
+              }
+              onNavigate?.();
+            }}
+            aria-current={selected ? "page" : undefined}
+            className={rowCls}
+          >
             {rowBody}
           </Link>
         ) : (
@@ -597,8 +628,14 @@ export function AgentRow({
             return (
               <li key={item.id}>
                 <Link
-                  href={`/chat?thread=${item.id}`}
-                  onClick={onNavigate}
+                  href={chatRouteHref(`thread=${item.id}`, activePanel)}
+                  onClick={(event) => {
+                    if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                      event.preventDefault();
+                      onOpenThread(item.id);
+                    }
+                    onNavigate?.();
+                  }}
                   className={cn(
                     "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
                     active ? "bg-raised font-medium text-ink" : "text-muted hover:bg-hover/60 hover:text-ink",

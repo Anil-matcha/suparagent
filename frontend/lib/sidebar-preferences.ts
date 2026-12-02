@@ -3,7 +3,7 @@
 export type SidebarDensity = "comfortable" | "icons";
 export type SidebarViewMode = "expanded" | "compact";
 export type InterfaceMode = "simple" | "advanced";
-export type RememberedRightPanel = "agent" | "computer" | "usage";
+export type RememberedRightPanel = "inbox" | "agent" | "computer" | "usage";
 
 export const SIDEBAR_DENSITY_KEY = "od-sidebar-density";
 export const SIDEBAR_VIEW_MODE_KEY = "od-sidebar-view-mode";
@@ -208,7 +208,7 @@ export function saveInterfaceMode(mode: InterfaceMode, storage?: Pick<Storage, "
 }
 
 export function parseRememberedRightPanel(raw: string | null | undefined): RememberedRightPanel | null {
-  return raw === "agent" || raw === "computer" || raw === "usage" ? raw : null;
+  return raw === "inbox" || raw === "agent" || raw === "computer" || raw === "usage" ? raw : null;
 }
 
 export function readRememberedRightPanel(storage?: Pick<Storage, "getItem"> | null): RememberedRightPanel | null {

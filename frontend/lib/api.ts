@@ -938,6 +938,7 @@ export type Thread = {
   // and must be reset before the thread takes another message.
   session_state: string;
   last_seq: number;
+  last_read_seq?: number;
   pinned?: boolean;
   folder_id?: string | null;
   closed_at?: string | null;
@@ -945,6 +946,14 @@ export type Thread = {
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+  is_working?: boolean;
+  is_waiting?: boolean;
+  waiting_kind?: string | null;
+  pending_approvals_count?: number;
+  waiting_for_teammates?: boolean;
+  open_asks_count?: number;
+  has_unread?: boolean;
+  active_turn_started_at?: string | null;
 };
 
 export type ThreadTurn = {
@@ -1731,6 +1740,9 @@ export const api = {
     request<Thread[]>(`/threads${includeArchived ? "?include_archived=true" : ""}`),
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
+
+  markThreadSeen: (threadId: number) =>
+    request<void>(`/threads/${threadId}/seen`, { method: "POST" }),
 
   // Edit a past message and resend it in a new conversation that keeps the
   // history before it. The original is not changed.

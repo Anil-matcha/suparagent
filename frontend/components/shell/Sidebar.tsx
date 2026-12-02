@@ -12,6 +12,7 @@ import {
   GitBranch,
   Inbox,
   LayoutGrid,
+  Loader2,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,10 +24,12 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
+import { useInboxCounts } from "@/lib/inbox-store";
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import type { Agent, AgentFolder, Thread } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { chatRouteHref, type Panel } from "@/lib/panel";
 import { useT } from "@/lib/use-i18n";
 import {
   agentTarget,
@@ -257,6 +260,9 @@ export function Sidebar({
   onRefreshData,
   leadAgentId = null,
   onNewAgent,
+  onOpenInbox,
+  activePanel = null,
+  onOpenThread,
   onOpenRoutines,
   automationsAttentionCount = 0,
   onOpenPlanner,
@@ -291,6 +297,9 @@ export function Sidebar({
   onRefreshData?: () => void;
   leadAgentId?: number | null;
   onNewAgent?: () => void;
+  onOpenInbox?: () => void;
+  activePanel?: Panel | null;
+  onOpenThread?: (threadId: number) => void;
   onOpenRoutines?: () => void;
   automationsAttentionCount?: number;
   onOpenPlanner?: () => void;
@@ -310,6 +319,7 @@ export function Sidebar({
     oldName?: string;
   } | null>(null);
   const unread = useUnread(threads, selectedThreadId);
+  const inboxCounts = useInboxCounts();
 
   const density = useSyncExternalStore<SidebarDensity>(
     subscribeSidebarPrefs,
@@ -443,20 +453,25 @@ export function Sidebar({
   const renderAgentRow = (agent: Agent) => {
     const agentThreads = threadsByAgent.get(agent.id) ?? [];
     const target = agentTarget(threads, agent.id, agent.main_thread_id);
+    const anyWaiting =
+      (live.agentId === agent.id && live.waiting) ||
+      agentThreads.some((th) => Boolean(th.is_waiting));
+    const anyWorking =
+      (live.agentId === agent.id && live.working) ||
+      agentThreads.some((th) => Boolean(th.is_working));
+    const anyUnread = agentThreads.some((th) => unread.has(th.id) || Boolean(th.has_unread));
     return (
       <AgentRow
         key={agent.id}
         agent={agent}
-        href={target.kind === "thread" ? `/chat?thread=${target.id}` : null}
+        href={target.kind === "thread" ? chatRouteHref(`thread=${target.id}`, activePanel) : null}
+        targetThreadId={target.kind === "thread" ? target.id : null}
+        activePanel={activePanel}
         threads={agentThreads}
         selected={selectedAgentId === agent.id}
         selectedThreadId={selectedThreadId}
         liveThreadId={live.threadId}
-        status={
-          live.agentId === agent.id
-            ? rowStatus({ working: live.working, waiting: live.waiting })
-            : null
-        }
+        status={rowStatus({ working: anyWorking, waiting: anyWaiting, unread: anyUnread })}
         unreadIds={unread}
         workingThreadId={live.working ? live.threadId : null}
         waitingThreadId={live.waiting ? live.threadId : null}
@@ -471,6 +486,7 @@ export function Sidebar({
         threadActions={actions}
         agentActions={agentActions}
         onOpenChat={() => newChat(agent.id)}
+        onOpenThread={onOpenThread}
         onNavigate={onNavigate}
       />
     );
@@ -503,26 +519,27 @@ export function Sidebar({
             <Search size={16} />
           </IconButton>
           {(() => {
-            const inboxCount = (threads ?? []).filter(
-              (th) => !th.archived_at && (unread.has(th.id) || (th.id === live.threadId && live.waiting) || th.session_state === "broken"),
+            const fallbackAttention = (threads ?? []).filter(
+              (th) => !th.archived_at && (unread.has(th.id) || Boolean(th.is_waiting) || Boolean(th.has_unread) || (th.id === live.threadId && live.waiting) || th.session_state === "broken"),
             ).length;
-            const inboxTarget = (threads ?? []).find(
-              (th) => !th.archived_at && (unread.has(th.id) || (th.id === live.threadId && live.waiting) || th.session_state === "broken"),
-            ) ?? recentCrossAgent[0];
-            if (!inboxTarget && inboxCount === 0) return null;
+            const badge = Math.max(inboxCounts.for_you, fallbackAttention);
+            if (!onOpenInbox) return null;
             return (
-              <Link
-                href={inboxTarget ? `/chat?thread=${inboxTarget.id}` : "/chat"}
-                onClick={onNavigate}
-                aria-label="Inbox"
-                title={inboxCount > 0 ? `Inbox (${inboxCount})` : "Inbox"}
-                className="relative flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover/60 hover:text-ink"
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenInbox();
+                  onNavigate?.();
+                }}
+                aria-label={badge > 0 ? `Inbox (${badge})` : "Inbox"}
+                title={badge > 0 ? `Inbox (${badge})` : "Inbox"}
+                className="relative flex size-10 cursor-pointer items-center justify-center rounded-xl text-muted hover:bg-hover/60 hover:text-ink"
               >
                 <Inbox size={16} />
-                {inboxCount > 0 && (
-                  <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-accent ring-2 ring-surface" />
+                {badge > 0 && (
+                  <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-warning ring-2 ring-surface" />
                 )}
-              </Link>
+              </button>
             );
           })()}
           {onOpenRoutines && (
@@ -703,7 +720,18 @@ export function Sidebar({
               active ? "bg-raised ring-1 ring-inset ring-ink/[0.08]" : "hover:bg-hover/60",
             );
             return target.kind === "thread" ? (
-              <Link key={agent.id} href={`/chat?thread=${target.id}`} onClick={onNavigate} className={tileCls}>
+              <Link
+                key={agent.id}
+                href={chatRouteHref(`thread=${target.id}`, activePanel)}
+                onClick={(event) => {
+                  if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    onOpenThread(target.id);
+                  }
+                  onNavigate?.();
+                }}
+                className={tileCls}
+              >
                 {tileContent}
               </Link>
             ) : (
@@ -715,31 +743,46 @@ export function Sidebar({
         </div>
       )}
 
-      <ConversationSearch agentNames={names} onNavigate={onNavigate}>
-        {/* Inbox quick row: unread / waiting / broken threads */}
+      <ConversationSearch agentNames={names} activePanel={activePanel} onOpenThread={onOpenThread} onNavigate={onNavigate}>
+        {/* Inbox quick trigger: unified For you + Activity + Active threads */}
         {(() => {
-          const attentionThreads = (threads ?? []).filter(
+          const fallbackAttention = (threads ?? []).filter(
             (th) =>
               !th.archived_at &&
-              (unread.has(th.id) || (th.id === live.threadId && live.waiting) || th.session_state === "broken"),
+              (unread.has(th.id) ||
+                Boolean(th.is_waiting) ||
+                Boolean(th.has_unread) ||
+                (th.id === live.threadId && live.waiting) ||
+                th.session_state === "broken"),
           );
-          const firstTarget = attentionThreads[0] ?? recentCrossAgent[0] ?? null;
-          if (!firstTarget && attentionThreads.length === 0) return null;
+          const badge = Math.max(inboxCounts.for_you, fallbackAttention.length);
+          const running = inboxCounts.active_running;
+          if (!onOpenInbox) return null;
           return (
             <div className="mb-1">
-              <Link
-                href={firstTarget ? `/chat?thread=${firstTarget.id}` : "/chat"}
-                onClick={onNavigate}
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenInbox();
+                  onNavigate?.();
+                }}
                 className={cn(ROW, "hover:bg-hover/60 font-medium")}
               >
                 <Inbox size={15} aria-hidden="true" className="shrink-0 text-muted" />
-                <span className="min-w-0 flex-1 truncate">Inbox</span>
-                {attentionThreads.length > 0 && (
-                  <span className="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-accent">
-                    {attentionThreads.length}
-                  </span>
+                <span className={cn("min-w-0 flex-1 truncate", inboxCounts.activity_unread > 0 && badge === 0 && "font-semibold")}>
+                  Inbox
+                </span>
+                {running > 0 && (
+                  <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin text-success" />
                 )}
-              </Link>
+                {badge > 0 ? (
+                  <span className="shrink-0 rounded-full bg-warning px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-surface">
+                    {badge > 9 ? "9+" : badge}
+                  </span>
+                ) : inboxCounts.activity_unread > 0 ? (
+                  <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                ) : null}
+              </button>
             </div>
           );
         })()}
@@ -767,15 +810,23 @@ export function Sidebar({
                 {recentCrossAgent.map((thread) => {
                   const active = thread.id === selectedThreadId;
                   const agentName = thread.agent_id != null ? names.get(thread.agent_id) : undefined;
-                  const st =
-                    thread.id === live.threadId
-                      ? rowStatus({ working: live.working, waiting: live.waiting, unread: unread.has(thread.id) })
-                      : rowStatus({ unread: unread.has(thread.id), brokenSession: thread.session_state === "broken" });
+                  const st = rowStatus({
+                    working: thread.id === live.threadId ? live.working : Boolean(thread.is_working),
+                    waiting: thread.id === live.threadId ? live.waiting : Boolean(thread.is_waiting),
+                    unread: unread.has(thread.id) || Boolean(thread.has_unread),
+                    brokenSession: thread.session_state === "broken",
+                  });
                   return (
                     <li key={`rec-${thread.id}`}>
                       <Link
-                        href={`/chat?thread=${thread.id}`}
-                        onClick={onNavigate}
+                        href={chatRouteHref(`thread=${thread.id}`, activePanel)}
+                        onClick={(event) => {
+                          if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                            event.preventDefault();
+                            onOpenThread(thread.id);
+                          }
+                          onNavigate?.();
+                        }}
                         className={cn(
                           "flex min-h-7 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] leading-[18px] transition-colors",
                           active ? "bg-raised ring-1 ring-inset ring-ink/[0.06] font-medium text-ink" : "text-ink/90 hover:bg-hover/60",
@@ -988,6 +1039,8 @@ export function Sidebar({
                       status={open ? { working: live.working, waiting: live.waiting } : {}}
                       unread={unread.has(thread.id)}
                       actions={actions}
+                      activePanel={activePanel}
+                      onOpenThread={onOpenThread}
                       onNavigate={onNavigate}
                     />
                   );

@@ -243,6 +243,130 @@ async def get_turn(db: AsyncSession, turn_id: int) -> Turn | None:
     return await db.get(Turn, turn_id)
 
 
+async def thread_live_status_map(db: AsyncSession, owner_id: str, thread_ids: list[int]) -> dict[int, dict]:
+    """Batch compute working/waiting/approval/teammate/unread flags for threads."""
+    if not thread_ids:
+        return {}
+    from app.db.models import AgentJob, WorkItem
+
+    out: dict[int, dict] = {tid: {} for tid in thread_ids}
+
+    running_rows = (
+        await db.execute(
+            select(Turn.thread_id, Turn.started_at)
+            .where(Turn.thread_id.in_(thread_ids), Turn.status == "running")
+            .order_by(Turn.id.desc())
+        )
+    ).all()
+    for tid, started_at in running_rows:
+        entry = out[tid]
+        if not entry.get("is_working"):
+            entry["is_working"] = True
+            entry["active_turn_started_at"] = started_at
+
+    pending_rows = (
+        await db.execute(
+            select(Approval.thread_id, func.count(Approval.id))
+            .join(Turn, Turn.id == Approval.turn_id)
+            .where(
+                Approval.thread_id.in_(thread_ids),
+                Approval.status == "pending",
+                Turn.status == "running",
+            )
+            .group_by(Approval.thread_id)
+        )
+    ).all()
+    for tid, count in pending_rows:
+        out[tid]["pending_approvals_count"] = int(count)
+        out[tid]["open_asks_count"] = int(count)
+        out[tid]["is_waiting"] = True
+        out[tid]["waiting_kind"] = "approval"
+
+    teammate_rows = (
+        await db.execute(
+            select(AgentJob.requester_thread_id)
+            .where(
+                AgentJob.owner_id == owner_id,
+                AgentJob.requester_thread_id.in_(thread_ids),
+                AgentJob.status.in_(("queued", "running", "waiting", "resume")),
+            )
+            .distinct()
+        )
+    ).scalars().all()
+    for tid in teammate_rows:
+        out[tid]["waiting_for_teammates"] = True
+
+    job_asks = (
+        await db.execute(
+            select(AgentJob.requester_thread_id, AgentJob.assignee_thread_id, AgentJob.reply)
+            .where(
+                AgentJob.owner_id == owner_id,
+                AgentJob.status == "needs_input",
+                AgentJob.question.is_not(None),
+                or_(
+                    AgentJob.requester_thread_id.in_(thread_ids),
+                    AgentJob.assignee_thread_id.in_(thread_ids),
+                ),
+            )
+        )
+    ).all()
+    for req_tid, ass_tid, reply in job_asks:
+        target = req_tid if reply == "wait" else (ass_tid or req_tid)
+        if target in out:
+            out[target]["is_waiting"] = True
+            out[target]["waiting_kind"] = out[target].get("waiting_kind") or "question"
+            out[target]["open_asks_count"] = out[target].get("open_asks_count", 0) + 1
+
+    work_asks = (
+        await db.execute(
+            select(WorkItem.thread_id)
+            .where(
+                WorkItem.owner_id == owner_id,
+                WorkItem.thread_id.in_(thread_ids),
+                WorkItem.archived.is_(False),
+                WorkItem.question_text.is_not(None),
+            )
+        )
+    ).scalars().all()
+    for tid in work_asks:
+        if tid in out:
+            out[tid]["is_waiting"] = True
+            out[tid]["waiting_kind"] = out[tid].get("waiting_kind") or "question"
+            out[tid]["open_asks_count"] = out[tid].get("open_asks_count", 0) + 1
+
+    return out
+
+
+async def mark_thread_seen(db: AsyncSession, owner_id: str, thread_id: int) -> bool:
+    """Record that the person opened this thread: advances last_read_seq to
+    last_seq and marks non-ask thread notifications as read."""
+    await begin_write(db)
+    thread = await db.get(Thread, thread_id)
+    if thread is None or thread.owner_id != owner_id:
+        await db.rollback()
+        return False
+    now = utcnow()
+    if thread.last_read_seq < thread.last_seq:
+        await db.execute(
+            update(Thread)
+            .where(Thread.id == thread_id)
+            .values(last_read_seq=Thread.last_seq, updated_at=Thread.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+    await db.execute(
+        update(Notification)
+        .where(
+            Notification.owner_id == owner_id,
+            Notification.thread_id == thread_id,
+            Notification.read_at.is_(None),
+        )
+        .values(read_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return True
+
+
 async def list_turns(db: AsyncSession, thread_id: int) -> list[Turn]:
     query = select(Turn).where(Turn.thread_id == thread_id).order_by(Turn.seq)
     return list((await db.execute(query)).scalars())

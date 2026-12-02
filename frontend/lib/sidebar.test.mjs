@@ -122,4 +122,15 @@ test("partitionAgentThreads places main, folders, ungrouped, helpers and handles
   assert.deepEqual(res.folderThreads.get("bugs")?.map((t) => t.id), [2]);
   assert.deepEqual(res.ungroupedThreads.map((t) => t.id), [3]);
   assert.deepEqual(res.helperThreads.map((t) => t.id), [4]);
+
+  const liveRes = partitionAgentThreads(
+    [
+      ...list.slice(0, 3),
+      { id: 4, agent_id: 1, title: "Nightly", kind: "job", archived_at: null, updated_at: "2026-12-01T11:00:00Z", is_waiting: true },
+    ],
+    folders,
+    { mainThreadId: 1 },
+  );
+  assert.equal(liveRes.helperThreads.length, 0);
+  assert.equal(liveRes.visibleOwnThreads.some((t) => t.id === 4), true);
 });

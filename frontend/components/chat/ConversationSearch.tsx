@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, type SearchHit } from "@/lib/api";
 import { snippetSegments } from "@/lib/everyday";
+import { chatRouteHref, type Panel } from "@/lib/panel";
 import { useT } from "@/lib/use-i18n";
 
 const MIN_CHARS = 2;
@@ -21,11 +22,15 @@ function when(iso: string): string {
 // typed, its hits replace the conversation list in the scrollable body.
 export function ConversationSearch({
   agentNames,
+  activePanel = null,
+  onOpenThread,
   onActive,
   onNavigate,
   children,
 }: {
   agentNames?: Map<number, string>;
+  activePanel?: Panel | null;
+  onOpenThread?: (threadId: number) => void;
   onActive?: (active: boolean) => void;
   onNavigate?: () => void;
   children?: ReactNode;
@@ -130,8 +135,14 @@ export function ConversationSearch({
               {hits?.map((hit, index) => (
                 <li key={`${hit.thread_id}-${hit.seq ?? "t"}-${index}`}>
                   <Link
-                    href={`/chat?thread=${hit.thread_id}`}
-                    onClick={onNavigate}
+                    href={chatRouteHref(`thread=${hit.thread_id}`, activePanel)}
+                    onClick={(event) => {
+                      if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                        event.preventDefault();
+                        onOpenThread(hit.thread_id);
+                      }
+                      onNavigate?.();
+                    }}
                     className="block rounded-field px-2.5 py-1.5 transition-colors duration-(--dur-fast) hover:bg-hover/60"
                   >
                     <span className="flex items-baseline gap-2 text-xs text-muted">

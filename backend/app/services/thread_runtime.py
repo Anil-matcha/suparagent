@@ -427,6 +427,9 @@ class ThreadApprovalGate:
                 )
         else:
             self._log("shown", approval.id, rule=f"safety_floor:{held}" if held else None)
+            from app.services import inbox_events
+
+            inbox_events.publish(runtime.owner_id, "inbox.changed", {"approval_id": approval.id, "thread_id": run.thread_id})
         runtime.hub.notify(run.thread_id)
         return ApprovalHandle(approval_id=approval.id, request_id=request_id, tool=tool)
 
@@ -1842,6 +1845,10 @@ class ThreadRuntime:
         if not recorded:
             run.recorder.lose()
             logger.warning("turn ended after losing its owner; nothing recorded", turn_id=run.turn_id)
+        else:
+            from app.services import inbox_events
+
+            inbox_events.publish(self.owner_id, "inbox.changed", {"thread_id": run.thread_id, "status": outcome.status})
 
     # -- approvals ----------------------------------------------------------------------
 
@@ -1883,6 +1890,9 @@ class ThreadRuntime:
                 await self._remember(approval)
         if approval is not None:
             self.hub.notify(approval.thread_id)
+        from app.services import inbox_events
+
+        inbox_events.publish(self.owner_id, "inbox.changed", {"approval_id": approval_id, "won": won})
         return won
 
     def _mode_of(self, turn_id: int) -> str | None:

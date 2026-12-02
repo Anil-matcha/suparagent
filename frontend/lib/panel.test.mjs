@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatHref, parsePanel } from "./panel.ts";
+import { chatHref, chatRouteHref, parsePanel } from "./panel.ts";
 
 test("only known panels are accepted", () => {
   assert.equal(parsePanel("usage"), "usage");
@@ -20,4 +20,10 @@ test("switching replaces the panel and closing removes it", () => {
   assert.equal(chatHref("thread=3&panel=usage", "computer"), "/chat?thread=3&panel=computer");
   assert.equal(chatHref("thread=3&panel=usage", null), "/chat?thread=3");
   assert.equal(chatHref("panel=usage", null), "/chat");
+});
+
+test("chatRouteHref keeps trailing slash when on static export /chat/", () => {
+  assert.equal(chatRouteHref("thread=4", "inbox", "/chat/"), "/chat/?thread=4&panel=inbox");
+  assert.equal(chatRouteHref("", null, "/chat/"), "/chat/");
+  assert.equal(chatRouteHref("thread=4", "inbox", "/chat"), "/chat?thread=4&panel=inbox");
 });

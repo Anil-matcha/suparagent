@@ -56,7 +56,7 @@ import { useT } from "@/lib/use-i18n";
 import { reportPresence } from "@/lib/presence";
 import { readCachedPreference, resolveEngineModel, writeCachedPreference } from "@/lib/engine-selection";
 import { EMPTY_QUEUED_FOLLOW_UPS, loadQueuedFollowUps, MAX_FOLLOW_UP_TEXT_CHARS, MAX_QUEUED_FOLLOW_UPS, newQueuedFollowUp, saveQueuedFollowUps, subscribeQueuedFollowUps, type QueuedFollowUp } from "@/lib/queued-follow-ups";
-import { chatHref, parsePanel, type Panel } from "@/lib/panel";
+import { chatRouteHref, parsePanel, type Panel } from "@/lib/panel";
 import { parseSkillCommand, skillErrorText, toggleSkill, learnableTurn, type SkillSummary, type SkillLearnSource } from "@/lib/skills";
 import { RoomList } from "./RoomList";
 import { RoomView } from "./RoomView";
@@ -92,6 +92,7 @@ import { BASE_PATH } from "@/lib/paths";
 import { useThreadStream } from "./useThreadStream";
 import type { NeedsYouSnapshot } from "@/lib/needs-you";
 import { WorkspacePanel } from "./WorkspacePanel";
+import { InboxPanel } from "@/components/inbox/InboxPanel";
 import { AgentDrawerPanel } from "./AgentDrawerPanel";
 import { AgentSettingsSidePanel } from "./AgentSettingsSidePanel";
 import { useWorkspaceTab } from "@/lib/use-workspace-tab";
@@ -244,9 +245,15 @@ export function ChatApp() {
   }, []);
   const setPanel = (next: Panel | null) => {
     saveRememberedRightPanel(
-      next === "agent" || next === "computer" || next === "usage" ? next : null,
+      next === "inbox" || next === "agent" || next === "computer" || next === "usage" ? next : null,
     );
-    router.replace(chatHref(params.toString(), next));
+    router.replace(chatRouteHref(params.toString(), next));
+  };
+  const persistentPanel: Panel | null = inspectorInline ? panel : null;
+  const openThreadInPlace = (nextThreadId: number) => {
+    setDrawerOpen(false);
+    setModelDraft(null);
+    router.push(chatRouteHref(`thread=${nextThreadId}`, persistentPanel));
   };
   const [draft, setDraft] = useState(() => params.get("draft") ?? "");
   const [pendingFirstTask, setPendingFirstTask] = useState<string | null>(null);
@@ -614,7 +621,11 @@ export function ChatApp() {
   useEffect(() => {
     if (!ready || threadId === null) return;
     let cancelled = false;
-    api.getThread(threadId).then((value) => { if (!cancelled) setOpenedThread(value); }).catch((error: unknown) => {
+    api.getThread(threadId).then((value) => {
+      if (cancelled) return;
+      setOpenedThread(value);
+      void api.markThreadSeen(threadId).catch(() => {});
+    }).catch((error: unknown) => {
       // A deleted conversation can remain in local state until the next list
       // poll. Clear its cached agent/computer metadata on a definite 404.
       if (!cancelled && error instanceof ApiError && error.status === 404) {
@@ -679,19 +690,19 @@ export function ChatApp() {
         const target = agents?.find(agent => agent.id === detail.id);
         if (target) {
           setInspectedAgentId(target.id);
-          router.replace(chatHref(params.toString(), "agent"));
+          router.replace(chatRouteHref(params.toString(), "agent"));
         }
       } else {
         const firstTask = typeof detail.firstTask === "string" && detail.firstTask.length <= 1000 ? detail.firstTask : null;
         const savedNewDraft = loadDraft("new");
         setPendingFirstTask(firstTask && !savedNewDraft.trim() && !(threadId === null && draft.trim()) ? firstTask : null);
         setFirstTaskSuggestion(firstTask && (savedNewDraft.trim() || (threadId === null && draft.trim())) ? firstTask : null);
-        setNewAgentId(detail.id); setNewModel(null); setNewEffort(null); router.push(`/chat?agent=${detail.id}`); setFocusComposer(true);
+        setNewAgentId(detail.id); setNewModel(null); setNewEffort(null); router.push(chatRouteHref(`agent=${detail.id}`, persistentPanel)); setFocusComposer(true);
       }
     };
     window.addEventListener("suparagent:open-agent", openAgent);
     return () => window.removeEventListener("suparagent:open-agent", openAgent);
-  }, [agents, draft, router, setAgentsOpen, threadId]);
+  }, [agents, draft, router, setAgentsOpen, threadId, persistentPanel]);
 
   useEffect(() => {
     if (!ready) return;
@@ -793,11 +804,11 @@ export function ChatApp() {
           error,
           threadId,
           prefs: notificationPrefs,
-          onOpenThread: (tid) => router.push(`/chat?thread=${tid}`),
+          onOpenThread: (tid) => router.push(chatRouteHref(`thread=${tid}`, persistentPanel)),
         });
       }
     }
-  }, [transcript.runningTurnId, transcript.items, notificationPrefs, threadAgent, threadId, router]);
+  }, [transcript.runningTurnId, transcript.items, notificationPrefs, threadAgent, threadId, router, persistentPanel]);
 
   useEffect(() => {
     if (!liveTurnStarted.current || !notificationPrefs || !notificationPrefs.desktop_enabled) return;
@@ -814,12 +825,12 @@ export function ChatApp() {
             threadId,
             approvalId: item.approvalId,
             prefs: notificationPrefs,
-            onOpenThread: (tid) => router.push(`/chat?thread=${tid}`),
+            onOpenThread: (tid) => router.push(chatRouteHref(`thread=${tid}`, persistentPanel)),
           });
         }
       }
     }
-  }, [transcript.items, notificationPrefs, threadAgent, threadId, router]);
+  }, [transcript.items, notificationPrefs, threadAgent, threadId, router, persistentPanel]);
 
   const { updateAvailable, latestVersion, dismissed: updateDismissed, dismiss: dismissUpdateNotice } = useVersionUpdate();
 
@@ -1059,7 +1070,7 @@ export function ChatApp() {
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
         }
         // Open it now: the stream replays from the start, so nothing is missed.
-        router.replace(chatHref(`thread=${id}`, panel));
+        router.replace(chatRouteHref(`thread=${id}`, persistentPanel));
       }
       for (const file of attached) {
         ids.push((await api.uploadAttachment(id, file, audioConsent ? "openai" : undefined, processing.signal)).id);
@@ -1141,7 +1152,7 @@ export function ChatApp() {
           writeCachedPreference({ provider: selectedProvider, model: newModel, effort: newEffort });
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
         }
-        router.replace(chatHref(`thread=${id}`, panel));
+        router.replace(chatRouteHref(`thread=${id}`, persistentPanel));
       }
       for (const file of pendingFiles) {
         ids.push((await api.uploadAttachment(id, file, undefined, processing.signal)).id);
@@ -1592,7 +1603,7 @@ export function ChatApp() {
     setNewFolderId(folderId ?? null);
     setModelDraft(null);
     setFocusComposer(true);
-    router.push(chatHref("", panel));
+    router.push(chatRouteHref("", persistentPanel));
   };
 
   const handleUpdateAgent = async (agentId: number, patch: Record<string, unknown>) => {
@@ -1693,6 +1704,9 @@ export function ChatApp() {
       onNewAgent={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
       collaboration={ready ? <RoomList selected={roomId} onTeam={() => setTeamOpen(true)} onNavigate={() => setDrawerOpen(false)} /> : undefined}
+      onOpenInbox={ready ? () => setPanel(panel === "inbox" ? null : "inbox") : undefined}
+      activePanel={persistentPanel}
+      onOpenThread={openThreadInPlace}
       onOpenRoutines={ready && fullAccess && agents !== null ? () => setRoutinesOpen(true) : undefined}
       automationsAttentionCount={automationsAttention}
       onOpenPlanner={ready && fullAccess && agents !== null ? () => setPlannerOpen(true) : undefined}
@@ -1870,11 +1884,11 @@ export function ChatApp() {
           onClose={() => setRoutinesOpen(false)}
           onOpenThread={(targetThreadId) => {
             setRoutinesOpen(false);
-            router.push(`/chat?thread=${targetThreadId}`);
+            router.push(chatRouteHref(`thread=${targetThreadId}`, persistentPanel));
           }}
           onOpenRoom={(targetRoomId) => {
             setRoutinesOpen(false);
-            router.push(`/chat?room=${targetRoomId}`);
+            router.push(chatRouteHref(`room=${targetRoomId}`, persistentPanel));
           }}
           onOpenChatWithAgent={(targetAgentId, draftPrompt) => {
             setRoutinesOpen(false);
@@ -1883,7 +1897,7 @@ export function ChatApp() {
             setNewEffort(null);
             setDraft(draftPrompt);
             setFocusComposer(true);
-            router.push(`/chat?agent=${targetAgentId}`);
+            router.push(chatRouteHref(`agent=${targetAgentId}`, persistentPanel));
           }}
         />
       )}
@@ -1901,7 +1915,7 @@ export function ChatApp() {
             setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null);
             const target = threads?.find(item => item.agent_id === id && !item.archived_at && item.session_state !== "broken");
             setNewAgentId(id); setNewModel(null); setNewEffort(null); setDraft(t("agentTeam.setupStarter")); setFocusComposer(true);
-            router.push(target ? `/chat?thread=${target.id}` : `/chat?agent=${id}`);
+            router.push(chatRouteHref(target ? `thread=${target.id}` : `agent=${id}`, persistentPanel));
           }}
           initialDeleteAgent={deleteAgentTarget}
           onClose={() => { setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null); }}
@@ -1925,8 +1939,8 @@ export function ChatApp() {
           {thread?.branched_from_thread_id != null && (
             <p className="px-4 pt-2 text-xs text-muted">
               <a
-                href={`/chat?thread=${thread.branched_from_thread_id}`}
-                onClick={(event) => { event.preventDefault(); router.push(`/chat?thread=${thread.branched_from_thread_id}`); }}
+                href={chatRouteHref(`thread=${thread.branched_from_thread_id}`, persistentPanel)}
+                onClick={(event) => { event.preventDefault(); router.push(chatRouteHref(`thread=${thread.branched_from_thread_id}`, persistentPanel)); }}
                 className="underline underline-offset-2 hover:text-ink"
               >
                 {t("branch.from")}
@@ -2120,9 +2134,17 @@ export function ChatApp() {
           onClose={() => setForkThreadId(null)}
           onOpenFullThread={(id) => {
             setForkThreadId(null);
-            router.push(`/chat?thread=${id}`);
+            router.push(chatRouteHref(`thread=${id}`, persistentPanel));
           }}
           onListChanged={() => setListTick((n) => n + 1)}
+        />
+      )}
+      {panel === "inbox" && (
+        <InboxPanel
+          inline={inspectorInline}
+          currentThreadId={threadId}
+          onNavigateThread={(id) => openThreadInPlace(id)}
+          onClose={() => setPanel(null)}
         />
       )}
       {panel === "usage" && (

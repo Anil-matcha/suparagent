@@ -76,16 +76,32 @@ def get_runtime() -> ThreadRuntime:
 
 
 async def _with_computers(rt: ThreadRuntime, threads: list) -> list[ThreadResponse]:
-    """Threads as responses, each with the computer its agent has (if any)."""
+    """Threads as responses, each with its agent computer (if any) and live run/wait state."""
     from app.routers.computers import summary
 
     computers = await rt.computers.for_agents(sorted({t.agent_id for t in threads if t.agent_id is not None}))
+    thread_ids = [t.id for t in threads]
+    async with rt.session() as db:
+        live_map = await store.thread_live_status_map(db, rt.owner_id, thread_ids)
     out = []
     for thread in threads:
         response = ThreadResponse.model_validate(thread)
+        live = live_map.get(thread.id, {})
+        last_read_seq = getattr(thread, "last_read_seq", 0) or 0
+        patch: dict = {
+            "is_working": bool(live.get("is_working", False)),
+            "is_waiting": bool(live.get("is_waiting", False)),
+            "waiting_kind": live.get("waiting_kind"),
+            "pending_approvals_count": int(live.get("pending_approvals_count", 0)),
+            "waiting_for_teammates": bool(live.get("waiting_for_teammates", False)),
+            "open_asks_count": int(live.get("open_asks_count", 0)),
+            "has_unread": (thread.last_seq or 0) > last_read_seq and not bool(live.get("is_working", False)),
+            "active_turn_started_at": live.get("active_turn_started_at"),
+        }
         computer = computers.get(thread.agent_id) if thread.agent_id is not None else None
         if computer is not None:
-            response = response.model_copy(update={"computer": summary(rt.computers, computer)})
+            patch["computer"] = summary(rt.computers, computer)
+        response = response.model_copy(update=patch)
         out.append(response)
     return out
 
@@ -178,6 +194,18 @@ async def get_thread(thread_id: int, rt: ThreadRuntime = Depends(get_runtime)):
         turns=[TurnResponse.model_validate(turn) for turn in turns],
         active_turn_id=running,
     )
+
+
+@router.post("/{thread_id}/seen", status_code=204)
+async def mark_thread_seen(thread_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    """Mark this thread and its non-ask inbox notifications as read."""
+    from app.services import inbox_events
+
+    async with rt.session() as db:
+        found = await store.mark_thread_seen(db, rt.owner_id, thread_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    inbox_events.publish(rt.owner_id, "inbox.changed", {"thread_id": thread_id})
 
 
 @router.patch("/{thread_id}", response_model=ThreadResponse)

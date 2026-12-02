@@ -108,6 +108,9 @@ class TeamBridge:
 
     async def execute(self, name, args):
         rt, run = self.runtime, self.run
+        if name in ('board_add', 'board_list', 'board_update'):
+            from app.services import work_board_tools
+            return await work_board_tools.call(rt, run, name, args)
         if self.routines_only or run.ctx.team is None:
             if name in ('routine_report_outcome', 'routine_record_run', 'list_management_capabilities',
                         'list_routines', 'preview_schedule', 'create_routine', 'manage_routine'):

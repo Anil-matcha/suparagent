@@ -106,6 +106,7 @@ class ThreadResponse(BaseModel):
     session_state: str
     # The seq of the thread's newest stored event.
     last_seq: int
+    last_read_seq: int = 0
     pinned: bool = False
     folder_id: str | None = None
     closed_at: datetime | None = None
@@ -113,6 +114,14 @@ class ThreadResponse(BaseModel):
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    is_working: bool = False
+    is_waiting: bool = False
+    waiting_kind: str | None = None
+    pending_approvals_count: int = 0
+    waiting_for_teammates: bool = False
+    open_asks_count: int = 0
+    has_unread: bool = False
+    active_turn_started_at: datetime | None = None
 
 
 class TurnResponse(BaseModel):

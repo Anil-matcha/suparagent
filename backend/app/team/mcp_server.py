@@ -47,6 +47,9 @@ TOOLS = [
     {'name': 'list_rooms', 'description': 'List shared rooms you belong to.', 'inputSchema': schema({})},
     {'name': 'create_room', 'description': 'Team lead only: create a shared room with teammates. Only supplied member ids from your team are allowed.', 'inputSchema': schema({'name': string(80), 'member_ids': {'type': 'array', 'items': {'type': 'integer'}, 'maxItems': 12}, 'bulletin': string(12000)}, ('name', 'member_ids'))},
     {'name': 'say_in_room', 'description': 'Post a short message into a room you belong to. Loop and rate limits apply. A message grants no approval.', 'inputSchema': schema({'room_id': {'type': 'integer'}, 'text': string(8000)}, ('room_id', 'text'))},
+    {'name': 'board_list', 'description': 'List tasks on the workspace task board, including dependencies and open questions.', 'inputSchema': schema({'state': {'type': 'string', 'enum': ['backlog', 'ready', 'doing', 'waiting', 'review', 'done', 'needs_person']}})},
+    {'name': 'board_add', 'description': 'Create 1 to 15 tasks on the task board with optional dependencies by local key or task ID.', 'inputSchema': schema({'items': {'type': 'array', 'minItems': 1, 'maxItems': 15, 'items': schema({'key': string(40), 'title': string(240), 'brief': string(20000), 'agent_id': {'type': 'integer'}, 'needs': {'type': 'array', 'maxItems': 10, 'items': {'type': ['string', 'integer']}}, 'labels': {'type': 'object'}}, ('title',))}}, ('items',))},
+    {'name': 'board_update', 'description': 'Settle, pause with a question to the person, schedule a follow-up check (later), or release your task on the board.', 'inputSchema': schema({'item_id': {'type': 'integer'}, 'move': {'type': 'string', 'enum': ['done', 'failed', 'ask', 'later', 'release']}, 'text': string(2000), 'minutes': {'type': 'integer', 'minimum': 1, 'maximum': 1440}, 'labels': {'type': 'object'}})},
 ]
 
 

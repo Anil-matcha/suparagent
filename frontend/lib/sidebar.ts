@@ -13,6 +13,9 @@ export type ThreadLike = {
   updated_at: string;
   job_id?: number | null;
   session_state?: string;
+  is_working?: boolean;
+  is_waiting?: boolean;
+  has_unread?: boolean;
 };
 
 export type FolderLike = {
@@ -239,6 +242,9 @@ export function partitionAgentThreads<T extends ThreadLike>(
     t.id === options.selectedId ||
     t.id === options.liveWorkingId ||
     t.id === options.liveWaitingId ||
+    Boolean(t.is_working) ||
+    Boolean(t.is_waiting) ||
+    Boolean(t.has_unread) ||
     Boolean(options.unreadIds?.has(t.id)) ||
     t.session_state === "broken";
 

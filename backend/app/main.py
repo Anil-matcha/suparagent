@@ -146,6 +146,8 @@ async def _serving(app: FastAPI):
         asyncio.create_task(run_every(60, per_tenant(_desktop_account_job(_keep_warm_tick)))),
         # Local routines: due occurrences, starts, approvals, run limits, endings.
         asyncio.create_task(run_every(settings.ROUTINE_POLL_SECONDS, per_tenant(routines.tick))),
+        # Task board auto-dispatch, snoozed follow-up wakes, and lease recovery.
+        asyncio.create_task(run_every(settings.ROUTINE_POLL_SECONDS, per_tenant(_desktop_account_job(_work_dispatcher_tick)))),
     ]
     # The Slack channel, when one is connected (app/channels/slack/service.py).
     # Starting it only schedules its own check; it never stops the app starting.
@@ -198,6 +200,13 @@ async def _needs_you_tick() -> None:
     from app.services.thread_runtime import runtime
 
     await service_for(runtime).tick()
+
+
+async def _work_dispatcher_tick() -> None:
+    from app.services import work_dispatcher
+    from app.services.thread_runtime import runtime
+
+    await work_dispatcher.tick(runtime)
 
 
 class _GuardedRoutines:

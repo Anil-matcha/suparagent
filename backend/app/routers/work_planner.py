@@ -7,7 +7,14 @@ from sqlalchemy import func, select
 
 from app.db.models import Routine, RoutineRun, WorkColumn, WorkItem, WorkItemRun
 from app.routers.threads import get_runtime
-from app.schemas.work_item import BoardResponse, ColumnResponse, WorkCreate, WorkResponse, WorkUpdate
+from app.schemas.work_item import (
+    BoardResponse,
+    ColumnResponse,
+    WorkCreate,
+    WorkMoveRequest,
+    WorkResponse,
+    WorkUpdate,
+)
 from app.services import routine_schedule, work_planner as service
 from app.services.local_access_policy import require_local_access
 from app.schemas.work_item import WorkRunCreate, WorkRunResponse, WorkEventResponse
@@ -69,7 +76,24 @@ async def items(board_id: int, archived: bool = False, rt=Depends(get_runtime)):
 @router.post("/items", response_model=WorkResponse, status_code=201)
 async def create_item(payload: WorkCreate, rt=Depends(get_runtime)):
     async with rt.session() as db:
-        return await service.create_item(db, rt.owner_id, payload.model_dump())
+        saved = await service.create_item(db, rt.owner_id, payload.model_dump())
+        return (await work_execution.with_status(db, rt.owner_id, [saved]))[0]
+
+
+@router.post("/items/{item_id}/move", response_model=WorkResponse)
+async def move_item(item_id: int, payload: WorkMoveRequest, rt=Depends(get_runtime)):
+    async with rt.session() as db:
+        saved = await service.move_item(
+            db,
+            rt,
+            rt.owner_id,
+            item_id,
+            payload.revision,
+            payload.move,
+            result=payload.result,
+            answer=payload.answer,
+        )
+        return (await work_execution.with_status(db, rt.owner_id, [saved]))[0]
 
 
 @router.get("/items/{item_id}", response_model=WorkResponse)

@@ -70,8 +70,11 @@ test("remembered right panel persists and clears cleanly", () => {
     removeItem: (k) => { delete store[k]; },
   };
   assert.equal(parseRememberedRightPanel("skills"), null);
+  assert.equal(parseRememberedRightPanel("inbox"), "inbox");
   assert.equal(parseRememberedRightPanel("agent"), "agent");
   assert.equal(readRememberedRightPanel(mock), null);
+  saveRememberedRightPanel("inbox", mock);
+  assert.equal(readRememberedRightPanel(mock), "inbox");
   saveRememberedRightPanel("agent", mock);
   assert.equal(readRememberedRightPanel(mock), "agent");
   saveRememberedRightPanel(null, mock);

@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import type { AgentFolder, Thread } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { chatRouteHref, type Panel } from "@/lib/panel";
 import { useT } from "@/lib/use-i18n";
 import { relativeTime } from "@/lib/relative-time";
 import { isSnoozedThread, nextSixPmIso, rowStatus, tomorrowNineAmIso, type RowStatus } from "@/lib/sidebar";
@@ -61,6 +62,8 @@ export function ThreadRow({
   checked = false,
   onToggleSelect,
   actions,
+  activePanel = null,
+  onOpenThread,
   onNavigate,
 }: {
   thread: Thread;
@@ -75,6 +78,8 @@ export function ThreadRow({
   checked?: boolean;
   onToggleSelect?: (threadId: number, shiftKey: boolean) => void;
   actions: RowActions;
+  activePanel?: Panel | null;
+  onOpenThread?: (threadId: number) => void;
   onNavigate?: () => void;
 }) {
   const t = useT();
@@ -86,8 +91,14 @@ export function ThreadRow({
   const archived = thread.archived_at !== null;
   const closed = Boolean(thread.closed_at);
   const snoozed = isSnoozedThread(thread);
-  const running = Boolean(status.working);
-  const shown: RowStatus = rowStatus({ ...status, unread, brokenSession: thread.session_state === "broken" });
+  const running = Boolean(status.working || thread.is_working);
+  const waiting = Boolean(status.waiting || thread.is_waiting);
+  const shown: RowStatus = rowStatus({
+    working: running,
+    waiting,
+    unread: unread || Boolean(thread.has_unread),
+    brokenSession: thread.session_state === "broken",
+  });
 
   const startRename = () => {
     setDraft(thread.title ?? "");
@@ -210,8 +221,14 @@ export function ThreadRow({
         </button>
       ) : (
         <Link
-          href={`/chat?thread=${thread.id}`}
-          onClick={onNavigate}
+          href={chatRouteHref(`thread=${thread.id}`, activePanel)}
+          onClick={(event) => {
+            if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              onOpenThread(thread.id);
+            }
+            onNavigate?.();
+          }}
           aria-current={selected ? "page" : undefined}
           className={cn(
             "flex items-center gap-2 rounded-lg text-[13px] leading-[18px] transition-colors duration-(--dur-fast) touch:py-2",
