@@ -153,6 +153,10 @@ def automatic(tool, mode, run, arguments):
     if tool.startswith('mcp__pages__'):
         # Only renders a sandboxed page in the chat (pages_bridge.py); never in a draft-only run (refused above).
         return ('allowed', 'pages_show') if tool in ('mcp__pages__show_page', 'mcp__pages__update_page') else ('denied', 'unknown_pages_tool')
+    if tool.startswith('mcp__checkback__'):
+        # Saves, lists or cancels this conversation's own check-backs (checkback_bridge.py); never in a draft-only run.
+        return (('allowed', 'checkback') if tool in ('mcp__checkback__check_back', 'mcp__checkback__list_check_backs', 'mcp__checkback__cancel_check_back')
+                else ('denied', 'unknown_checkback_tool'))
     if tool.startswith('mcp__memory__'):
         # Read-only search of the agent's own history (memory_bridge.py).
         return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read') else ('denied', 'unknown_memory_tool')

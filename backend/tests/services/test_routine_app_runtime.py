@@ -259,3 +259,19 @@ async def test_runtime_mounts_only_granted_routine_writes_at_the_agent_scope(
             assert run.routine_grants == {}
     finally:
         await _remove_runtime_routine(sessions, routine.id)
+
+
+async def test_a_check_back_turn_gets_no_connected_app_tools(composio_world, sessions, owner):
+    """A check-back is unattended like a routine but has no saved grants, so it mounts nothing."""
+    runtime, engine, _ = composio_world
+    context = await _runtime_mount_context(composio_world, sessions, owner)
+    runtime, engine, agent, routine, rr, turn, run = context
+    try:
+        async with sessions() as db:
+            row = await db.get(Turn, turn.id)
+            row.origin = "check_back"
+            await db.commit()
+        run.routine_run_id = None
+        assert await runtime._composio_apps(run, engine) == {}
+    finally:
+        await _remove_runtime_routine(sessions, routine.id)

@@ -22,7 +22,6 @@ from app.core.logging import get_logger
 from app.db.models import Agent, Thread, Turn
 from app.db.models.check_back import CheckBack
 from app.db.transactions import begin_write
-from app.services import thread_runtime as runtime_module
 from app.services import thread_store as store
 
 logger = get_logger(__name__)
@@ -82,6 +81,13 @@ async def chain_length(db, thread_id: int) -> int:
     return count
 
 
+def _wake(rt, thread_id: int) -> None:
+    """Tell open conversation streams that a new event was stored."""
+    hub = getattr(rt, "hub", None)
+    if hub is not None:
+        hub.notify(thread_id)
+
+
 async def create(rt, *, thread_id: int, when, note, turn_id: int | None = None, now=None) -> CheckBack:
     """Save a check-back for this conversation and show its card. Raises Refused."""
     now = now or store.utcnow()
@@ -111,7 +117,8 @@ async def create(rt, *, thread_id: int, when, note, turn_id: int | None = None, 
         await db.flush()
         await store.add_event_in_transaction(db, thread_id, CARD_EVENT, card_data(check_back), turn_id=turn_id)
         await db.commit()
-        return check_back
+    _wake(rt, thread_id)
+    return check_back
 
 
 async def pending_for(rt, thread_id: int) -> list[CheckBack]:
@@ -137,7 +144,9 @@ async def _finish(rt, check_back_id: str, status: str, detail: str | None = None
         if card and await db.get(Thread, check_back.thread_id) is not None:
             await store.add_event_in_transaction(db, check_back.thread_id, CARD_EVENT, card_data(check_back))
         await db.commit()
-        return check_back
+    if card:
+        _wake(rt, check_back.thread_id)
+    return check_back
 
 
 async def cancel(rt, check_back_id: str, detail: str = "Cancelled.") -> CheckBack | None:
@@ -160,6 +169,8 @@ async def tick(rt) -> None:
 
 
 async def _fire(rt, check_back: CheckBack, now) -> None:
+    from app.services import thread_runtime as runtime_module  # not at import: the runtime imports this package's bridge
+
     async with rt.session() as db:
         thread = await db.get(Thread, check_back.thread_id)
         agent = await db.get(Agent, check_back.agent_id)

@@ -235,7 +235,7 @@ async def test_an_agent_without_a_computer_runs_as_before(rt, sessions, cli, doc
     assert docker.calls() == []
     assert args[args.index("--tools") + 1] == ""
     config = json.loads(args[args.index("--mcp-config") + 1])
-    assert list(config["mcpServers"]) == ["memory", "pages", "composio"]
+    assert list(config["mcpServers"]) == ["memory", "pages", "checkback", "composio"]
 
 
 def test_build_args_with_a_computer(tmp_path):

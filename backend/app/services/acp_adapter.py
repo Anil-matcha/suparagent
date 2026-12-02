@@ -37,7 +37,7 @@ from app.core import app_settings
 from app.core.logging import get_logger
 from app.services import local_claude_runner
 from app.services.local_approval_broker import MAX_REVIEWABLE_INPUT_CHARS
-from app.services import memory_bridge, pages_bridge
+from app.services import checkback_bridge, memory_bridge, pages_bridge
 from app.services.provider_adapter import (
     ALLOW,
     LOST,
@@ -394,7 +394,7 @@ class _AcpTurn:
                 self.argv, cwd=str(self.workspace), max_bytes=self.max_text * RAW_STREAM_SIZE_FACTOR, env=self.env,
                 diagnostic=self.adapter.diagnostic if self.adapter.redact_diagnostics else None,
                 sandbox=True,
-                sandbox_writable=turn_sandbox.mailbox_mounts((self.ctx.team_launch, self.ctx.memory_launch, self.ctx.pages_launch)),
+                sandbox_writable=turn_sandbox.mailbox_mounts((self.ctx.team_launch, self.ctx.memory_launch, self.ctx.pages_launch, self.ctx.checkback_launch)),
                 sandbox_readonly=[Path(image["path"]) for image in (self.ctx.images or [])],
             )
         except turn_sandbox.SandboxUnavailable as exc:
@@ -576,7 +576,8 @@ class _AcpTurn:
         """The read-only past-conversation search, the only MCP server this app mounts
         for an ACP agent (stdio, as the protocol requires every agent to accept)."""
         servers = []
-        for server, launch in ((memory_bridge.SERVER, self.ctx.memory_launch), (pages_bridge.SERVER, self.ctx.pages_launch)):
+        for server, launch in ((memory_bridge.SERVER, self.ctx.memory_launch), (pages_bridge.SERVER, self.ctx.pages_launch),
+                               (checkback_bridge.SERVER, self.ctx.checkback_launch)):
             if launch is not None:
                 servers.append({
                     "name": server, "command": launch.command, "args": list(launch.args),
@@ -591,6 +592,8 @@ class _AcpTurn:
             instructions = f"{instructions}\n\n{memory_bridge.TOOL_NOTE}" if instructions else memory_bridge.TOOL_NOTE
         if self.ctx.pages_launch is not None:
             instructions = f"{instructions}\n\n{pages_bridge.TOOL_NOTE}" if instructions else pages_bridge.TOOL_NOTE
+        if self.ctx.checkback_launch is not None:
+            instructions = f"{instructions}\n\n{checkback_bridge.TOOL_NOTE}" if instructions else checkback_bridge.TOOL_NOTE
         if instructions:
             parts.append(f"Standing instructions for this conversation:\n{instructions}\n\n")
         parts.append(self.preamble)
@@ -745,6 +748,15 @@ class _AcpTurn:
             and pages_bridge.is_pages_call(title=call.get("title"), raw=raw)
         ):
             # Only renders a sandboxed page in the chat (pages_bridge.py): no card.
+            self.rpc.respond(rid, payload(True))
+            return
+        if (
+            self.ctx.checkback_launch is not None
+            and allow_id is not None
+            and kind in ("other", "read", "fetch")
+            and checkback_bridge.is_checkback_call(title=call.get("title"), raw=raw)
+        ):
+            # Saves, lists or cancels this conversation's own check-backs (checkback_bridge.py): no card.
             self.rpc.respond(rid, payload(True))
             return
         if not self.tools or self.mode == "plan":
