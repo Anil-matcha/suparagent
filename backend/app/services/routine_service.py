@@ -2631,6 +2631,31 @@ class RoutineScheduler:
             await self._set(run.id, state="skipped", finished_at=now,
                             error="Skipped: the routine was paused before this app-event run started.")
             return
+        if run.trigger in SCHEDULED_TRIGGERS and isinstance(routine.schedule_spec, dict) and routine.schedule_spec.get("pre_check"):
+            from app.services import routine_precheck
+            unchanged, digest = await routine_precheck.check_unchanged(routine.schedule_spec)
+            if digest is not None:
+                async with self.session() as db:
+                    await begin_write(db)
+                    db_run = await db.get(RoutineRun, run.id, with_for_update=True)
+                    db_routine = await db.get(Routine, routine.id, with_for_update=True)
+                    spec = dict(db_routine.schedule_spec or {})
+                    pre_cfg = dict(spec.get("pre_check") or {})
+                    pre_cfg["last_hash"] = digest
+                    spec["pre_check"] = pre_cfg
+                    db_routine.schedule_spec = spec
+                    if unchanged:
+                        db_run.state = "completed"
+                        db_run.outcome = "no_change"
+                        db_run.result = "No changes detected by pre-check."
+                        db_run.finished_at = now
+                        db_routine.last_run_at = now
+                        db_routine.failure_streak = 0
+                        await work_events.execution(db, db_run, "completed")
+                        await db.commit()
+                        routine_events.publish(self.owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": "completed"})
+                        return
+                    await db.commit()
         if (routine.delivery_mode or "run") == "post" and (routine.group_id is not None or routine.results_thread_id is not None):
             async with self.session() as db:
                 await begin_write(db)

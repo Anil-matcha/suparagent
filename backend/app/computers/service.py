@@ -40,6 +40,7 @@ from sqlalchemy import delete, select
 from app.computers import docker_cli, grants, screen
 from app.computers.boat_provider import BoatProvider, BOAT_IMAGE
 from app.computers.boxd_provider import BoxdProvider, BOXD_IMAGE
+from app.computers.byo_vps_provider import VpsProvider
 from app.computers.muapi_provider import MuapiProvider, MUAPI_IMAGE, SIZE_BY_MEMORY_MB
 from app.computers.control import ControlRegistry
 from app.computers.docker_cli import Spec
@@ -188,7 +189,7 @@ def _utcnow() -> datetime:
 
 @dataclass
 class ComputerService:
-    providers: dict = field(default_factory=lambda: {"docker": DockerProvider(), "boat": BoatProvider(), "muapi": MuapiProvider(), "boxd": BoxdProvider()})
+    providers: dict = field(default_factory=lambda: {"docker": DockerProvider(), "boat": BoatProvider(), "muapi": MuapiProvider(), "boxd": BoxdProvider(), "vps": VpsProvider()})
     owner_id: str = "local-owner"
     root: Path | None = None
     _session_factory: object | None = None
@@ -316,15 +317,16 @@ class ComputerService:
 
     async def health(self, *, fresh: bool = False) -> Health:
         browser = local_browser_enabled()
+        cloud_home = bool(settings.SUPARAGENT_CLOUD_HOME)
         if settings.HOST_EXECUTION_DISABLED or settings.HOSTED_SANDBOX:
             reason = HOSTED_BROWSER_REASON if browser else HOSTED_REASON
-            return Health("docker", False, error=reason, hosted=True, browser_local=browser)
+            return Health("docker", False, error=reason, hosted=True, browser_local=browser, cloud_home=cloud_home)
         now = time.monotonic()
         if not fresh and self._health is not None and now - self._health[0] < HEALTH_TTL_SECONDS:
-            return replace(self._health[1], browser_local=browser)
+            return replace(self._health[1], browser_local=browser, cloud_home=cloud_home)
         health = await self._call(self.provider().health)
         self._health = (now, health)
-        return replace(health, browser_local=browser)
+        return replace(health, browser_local=browser, cloud_home=cloud_home)
 
     async def provider_health(self, provider_key: str, *, fresh: bool = False) -> Health:
         if provider_key == "docker":
@@ -395,8 +397,8 @@ class ComputerService:
         if settings.HOST_EXECUTION_DISABLED or settings.HOSTED_SANDBOX:
             raise ComputerError(HOSTED_REASON, "hosted_no_local_computer")
         provider_key = config.pop("provider", "docker")
-        if provider_key not in ("docker", *CLOUD_PROVIDERS):
-            raise ValueError("provider must be docker, boat, muapi or boxd")
+        if provider_key not in ("docker", "vps", *CLOUD_PROVIDERS):
+            raise ValueError("provider must be docker, boat, muapi, boxd or vps")
         if provider_key in CLOUD_PROVIDERS:
             if not profile.active():
                 raise ComputerError("Cloud computers are available in the Desktop app.", "boxd_desktop_only" if provider_key == "boxd" else "boat_desktop_only")
@@ -428,7 +430,9 @@ class ComputerService:
             workspace = None
         else:
             image = docker_cli.check_image(image or (docker_cli.DESKTOP_IMAGE if kind == "desktop" else docker_cli.DEFAULT_IMAGE))
-        if kind == "desktop" and provider_key == "docker":
+            if provider_key == "vps":
+                workspace = None
+        if kind == "desktop" and provider_key in ("docker", "vps"):
             config = {"cpus": 2, "memory_mb": 2048, "pids_limit": 1024, **config}
         values = _checked_config(config)
         if values.get("browser_enabled") and kind != "desktop":

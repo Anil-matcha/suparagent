@@ -81,7 +81,7 @@ def automatic(tool: str, mode: str | None, screen_granted: bool = False) -> tupl
         if mode == "plan":
             return "denied", "plan_mode"
         return ("allowed", "screen_turn_grant") if screen_granted else None
-    if name in ("read_file", "list_files"):
+    if name in ("read_file", "list_files", "exec_status"):
         return "allowed", "computer_read"
     if mode == "plan" and name in ("exec", "write_file"):
         return "denied", "plan_mode"

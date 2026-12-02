@@ -10,7 +10,7 @@
 // Everything that can be tested without Electron is in src/. This file only
 // connects those pieces to Electron.
 
-const { app, BrowserWindow, WebContentsView, Menu, Tray, desktopCapturer, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Tray, desktopCapturer, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen, powerSaveBlocker, powerMonitor } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -44,6 +44,7 @@ const { createLocalProfileStore } = require("./src/local-profiles");
 const { ENVIRONMENTS_FILE, createEnvironmentStore, createRemoteWorkspaceManager } = require("./src/environments");
 const { registerEnvironmentsIpc } = require("./src/environments-ipc");
 const { trayIconPath, installTrayLifecycle } = require("./src/tray");
+const { ALWAYS_ON_FILE, createAlwaysOn, registerAlwaysOnIpc } = require("./src/always-on");
 
 // Chromium fixes its Linux password store before the app is ready. Pick a real
 // keyring on desktops it does not recognise; without this, safeStorage reports
@@ -87,6 +88,7 @@ let localProfiles = null;
 let environmentStore = null;
 let remoteManager = null;
 let nativeControl = null;
+let alwaysOnService = null;
 let updater = null;
 let tray = null;
 let launchToken = null; // given to every window onto the backend, never to a page
@@ -105,6 +107,7 @@ function stopEverything() {
     }
     tray = null;
     appWindows?.closeAll();
+    alwaysOnService?.close();
     await nativeControl?.close();
     try {
       await session.defaultSession?.closeAllConnections?.();
@@ -316,6 +319,13 @@ async function main() {
     },
   });
   registerNativeControl({ ipcMain, dialog, service: nativeControl, getWindow: () => window, getOrigin: () => backendOrigin });
+  alwaysOnService = createAlwaysOn({
+    file: path.join(userData, ALWAYS_ON_FILE),
+    app,
+    powerSaveBlocker,
+    powerMonitor,
+  });
+  registerAlwaysOnIpc({ ipcMain, service: alwaysOnService, getWindow: () => window, getOrigin: () => backendOrigin });
   const nativeConnection = await nativeControl.listen();
   registerDesktopPermissions({ ipcMain, systemPreferences, requestScreenAccess: () => desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }), openExternal: url => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
   registerPathPicker({ ipcMain, dialog, getWindow: () => window, getOrigin: () => backendOrigin });

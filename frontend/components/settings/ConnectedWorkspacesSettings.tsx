@@ -23,6 +23,7 @@ export type RemoteEnvironmentEntry = {
   origin: string;
   environmentId: string;
   paired: boolean;
+  cloudHome?: boolean;
   createdAt: number;
 };
 
@@ -255,12 +256,19 @@ export function ConnectedWorkspacesSettings() {
         <div className="flex items-center justify-between">
           <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
             <Server size={13} />
-            <span>Remote servers</span>
+            <span>Remote &amp; 24/7 cloud servers</span>
           </h4>
           <Button variant="secondary" size="sm" onClick={() => setShowRemoteForm((v) => !v)}>
             {showRemoteForm ? "Cancel" : "Connect server"}
           </Button>
         </div>
+        <p className="text-xs text-muted">
+          To move your agents, routines, and skills onto a 24/7 cloud server, export an encrypted backup under{" "}
+          <a href="#setting-account-history" className="text-accent underline hover:opacity-80">
+            Workspace backup
+          </a>{" "}
+          below and restore it on your connected server.
+        </p>
 
         {(state?.remotes ?? []).length === 0 ? (
           <p className="text-xs text-muted">No remote Suparagent servers connected yet.</p>
@@ -271,6 +279,11 @@ export function ConnectedWorkspacesSettings() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-ink">{remote.name}</span>
+                    {remote.cloudHome && (
+                      <span className="rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
+                        Always on · 24/7
+                      </span>
+                    )}
                     {state?.activeRemoteId === remote.id && (
                       <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
                         Open

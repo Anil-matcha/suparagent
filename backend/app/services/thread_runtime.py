@@ -967,6 +967,12 @@ class ThreadRuntime:
                     and app_settings.get("LOCAL_TOOLS_ENABLED")
                     and (approval_mode if approval_mode is not None else (agent.approval_mode if agent is not None else "ask")) != "plan"
                     else None,
+                    (
+                        "You are running inside an always-on cloud workspace. Agents and scheduled routines "
+                        "continue running 24/7 even when no local laptop is open."
+                    )
+                    if not draft_only and settings.SUPARAGENT_CLOUD_HOME
+                    else None,
                     explicit_memory,
                 ))) or None, brief,
             ),

@@ -72,6 +72,7 @@ _KINDS = {
     "Glob": "file_read",
     "Grep": "file_read",
     COMPUTER_TOOL_PREFIX + "exec": "command",
+    COMPUTER_TOOL_PREFIX + "exec_status": "file_read",
     COMPUTER_TOOL_PREFIX + "write_file": "file_write",
     COMPUTER_TOOL_PREFIX + "read_file": "file_read",
     COMPUTER_TOOL_PREFIX + "list_files": "file_read",
