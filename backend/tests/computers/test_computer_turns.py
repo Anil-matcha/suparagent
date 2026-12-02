@@ -135,7 +135,7 @@ async def test_an_approved_command_runs_in_the_computer_not_on_the_host(rt, sess
     assert args[args.index("--tools") + 1] == ""  # no host tools at all
     config = json.loads(args[args.index("--mcp-config") + 1])
     # the computer is the only source of host-like tools; the read-only memory search and the page viewer ride along
-    assert sorted(config["mcpServers"]) == ["computer", "memory", "pages"]
+    assert sorted(config["mcpServers"]) == ["checkback", "computer", "memory", "pages"]
     assert "--strict-mcp-config" in args and "--permission-prompt-tool" in args
     assert "own computer" in launch["system_prompt"]
     assert cli.log("start")[0]["tools"] is True
