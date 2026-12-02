@@ -9,11 +9,24 @@ const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { sameOrigin } = require("./origin");
 
-const READS = new Set(["get_desktop_state", "get_window_state", "list_apps", "list_windows"]);
-const INPUTS = new Set(["click", "type_text", "press_key", "scroll"]);
+const SUPPORTED_PLATFORMS = new Set(["darwin", "win32", "linux"]);
+const READS = new Set(["get_desktop_state", "get_window_state", "get_accessibility_tree", "list_apps", "list_windows"]);
+const NO_SNAPSHOT_INPUTS = new Set(["launch_app", "bring_to_front"]);
+const INPUTS = new Set(["launch_app", "bring_to_front", "click", "double_click", "right_click", "drag", "type_text", "press_key", "hotkey", "scroll"]);
+const REQUIRED_CORE = new Set(["get_desktop_state", "get_window_state", "list_apps", "list_windows", "click", "type_text", "press_key", "scroll"]);
 const ALLOWED = new Set([...READS, ...INPUTS]);
-const fail = () => { throw new Error("Native desktop unavailable. Check permissions, driver preparation and ownership in the desktop app."); };
+const fail = (message = "Native desktop unavailable. Check permissions, driver preparation and ownership in the desktop app.") => { throw new Error(message); };
 const token = () => crypto.randomBytes(32).toString("hex");
+function platformHostLabel(platform = process.platform) {
+  if (platform === "win32") return "this Windows PC";
+  if (platform === "linux") return "this Linux desktop";
+  return "this Mac";
+}
+function permissionHint(platform = process.platform) {
+  if (platform === "darwin") return "Grant Accessibility and Screen Recording to Suparagent in System Settings, then retry.";
+  if (platform === "linux") return "Native desktop control requires an X11 session or supported Wayland compositor.";
+  return "Native desktop driver is unavailable or was blocked by security software.";
+}
 function equal(a, b) {
   return typeof a === "string" && typeof b === "string" && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 }
@@ -38,18 +51,29 @@ function consume(folder, name, args, generation) {
   }
   return false;
 }
-function verifyBundle(root, pin) {
+function resolvePlatformPin(pin, platform = process.platform, arch = process.arch) {
+  if (!pin || typeof pin !== "object") fail();
+  if (pin.platforms && typeof pin.platforms === "object") {
+    const entry = pin.platforms[`${platform}-${arch}`];
+    if (!entry || !entry.manifestSha256) fail();
+    return { platform, arch, manifestSha256: entry.manifestSha256 };
+  }
+  return pin;
+}
+
+function verifyBundle(root, pin, platform = process.platform, arch = process.arch) {
   root = fs.realpathSync(root);
-  if (pin.platform !== process.platform || pin.arch !== process.arch || !pin.manifestSha256) fail();
+  const targetPin = resolvePlatformPin(pin, platform, arch);
+  if (targetPin.platform !== platform || targetPin.arch !== arch || !targetPin.manifestSha256) fail();
   const manifest = fs.readFileSync(path.join(root, "manifest.json"));
-  if (crypto.createHash("sha256").update(manifest).digest("hex") !== pin.manifestSha256) fail();
+  if (crypto.createHash("sha256").update(manifest).digest("hex") !== targetPin.manifestSha256) fail();
   const files = JSON.parse(manifest);
   const actual = [];
   function walk(folder) {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile()) actual.push(path.relative(root, full));
+      else if (entry.isFile()) actual.push(path.relative(root, full).replace(/\\/g, "/"));
       else fail();
     }
   }
@@ -60,33 +84,64 @@ function verifyBundle(root, pin) {
     if (!full.startsWith(path.resolve(root) + path.sep) || fs.realpathSync(full) !== full || !fs.lstatSync(full).isFile()) fail();
     if (crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex") !== hash) fail();
   }
-  for (const required of ["driver", "sdk.mjs", "NOTICES.txt", "sbom.json"]) if (!files[required]) fail();
+  const hasDriver = platform === "win32" ? Boolean(files["driver.exe"] || files["driver"]) : Boolean(files["driver"]);
+  if (!hasDriver) fail();
+  for (const required of ["sdk.mjs", "NOTICES.txt", "sbom.json"]) if (!files[required]) fail();
+}
+
+function isValidWebUrl(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return false;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
 }
 
 // Reject unknown/path-bearing fields even if a later driver adds them. Schemas
 // come from the pinned executable, but never grant its full tool surface.
-const FIELDS = new Set(["pid", "window_id", "element_token", "element_index", "snapshot_id", "x", "y", "text", "key", "direction", "amount", "by", "button", "count", "modifier", "modifiers", "delivery_mode", "action", "scope", "include_screenshot", "include_accessibility_tree", "max_depth", "max_dimension", "max_elements", "on_screen_only"]);
+const FIELDS = new Set([
+  "pid", "window_id", "app", "name", "bundle_id", "aumid", "creates_new_application_instance", "start_minimized", "urls",
+  "element_token", "element_index", "snapshot_id", "x", "y", "from_x", "from_y", "to_x", "to_y", "from_zoom",
+  "text", "key", "keys", "delay_ms", "duration_ms", "steps", "direction", "amount", "by", "button", "count",
+  "modifier", "modifiers", "delivery_mode", "action", "scope",
+  "include_screenshot", "include_accessibility_tree", "capture_mode", "display_only", "full_output",
+  "tree_format", "verbose", "query", "max_depth", "max_dimension", "max_image_dimension", "max_elements",
+  "on_screen_only", "timeout_ms",
+]);
 function checkedArgs(schema, args) {
   if (!args || Array.isArray(args) || typeof args !== "object" || JSON.stringify(args).length > 20_000) fail();
   for (const name of schema.required || []) if (!(name in args)) fail();
   for (const [name, value] of Object.entries(args)) {
     const spec = schema.properties?.[name];
     if (!FIELDS.has(name) || !spec) fail();
-    if (spec.type === "string" && (typeof value !== "string" || value.length > (name === "text" ? 4000 : 256))) fail();
+    const stringMax = name === "text" ? 4000 : (name === "name" || name === "bundle_id" || name === "aumid") ? 200 : 256;
+    if (spec.type === "string" && (typeof value !== "string" || value.length > stringMax)) fail();
     if (spec.type === "boolean" && typeof value !== "boolean") fail();
     if (["integer", "number"].includes(spec.type) && (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 10_000_000 || (spec.type === "integer" && !Number.isSafeInteger(value)))) fail();
-    if (spec.type === "array" && (!Array.isArray(value) || value.length > 8 || value.some(v => typeof v !== "string" || v.length > 64))) fail();
+    if (spec.type === "array") {
+      const maxLen = name === "urls" ? 10 : 8;
+      const maxItem = name === "urls" ? 2048 : 64;
+      if (!Array.isArray(value) || value.length > maxLen || value.some(v => typeof v !== "string" || v.length > maxItem)) fail();
+      if (name === "urls" && value.some(v => !isValidWebUrl(v))) fail();
+    }
     if (!["string", "boolean", "integer", "number", "array"].includes(spec.type)) fail();
     if (spec.enum && !spec.enum.includes(value)) fail();
     if (spec.minimum !== undefined && value < spec.minimum) fail();
     if (spec.maximum !== undefined && value > spec.maximum) fail();
     if (spec.pattern && !new RegExp(spec.pattern).test(value)) fail();
-    if (["x", "y"].includes(name) && (value < 0 || value > 32768)) fail();
+    if (["x", "y", "from_x", "from_y", "to_x", "to_y"].includes(name) && (value < 0 || value > 32768)) fail();
     if (name === "count" && (value < 1 || value > 3)) fail();
     if (name === "amount" && (value < 1 || value > 100)) fail();
+    if (name === "delay_ms" && (value < 0 || value > 200)) fail();
+    if (name === "duration_ms" && (value < 0 || value > 10_000)) fail();
+    if (name === "steps" && (value < 1 || value > 200)) fail();
     if (name === "max_depth" && (value < 1 || value > 20)) fail();
     if (name === "max_elements" && (value < 1 || value > 2000)) fail();
     if (name === "max_dimension" && (value < 1 || value > 2048)) fail();
+    if (name === "max_image_dimension" && (value < 1 || value > 4096)) fail();
+    if (name === "timeout_ms" && (value < 100 || value > 120_000)) fail();
   }
 }
 
@@ -130,10 +185,10 @@ class DriverRpc {
 }
 
 class NativeControl {
-  constructor({ root, pin, userData, permissions, loadSdk = url => import(url), rpc = c => new DriverRpc(c), platform = process.platform, available = true }) {
+  constructor({ root, pin, userData, permissions, loadSdk = url => import(url), rpc = c => new DriverRpc(c), platform = process.platform, arch = process.arch, available = true }) {
     fs.mkdirSync(userData, { recursive: true, mode: 0o700 });
     userData = fs.realpathSync(userData);
-    Object.assign(this, { root, pin, userData, permissions, loadSdk, rpc, platform, available });
+    Object.assign(this, { root, pin, userData, permissions, loadSdk, rpc, platform, arch, available });
     this.enabled = new Set();
     if (available) {
       try { for (const id of JSON.parse(fs.readFileSync(path.join(userData, "native-agents.json")))) if (Number.isSafeInteger(id) && id > 0) this.enabled.add(id); } catch { /* disabled on first launch */ }
@@ -147,11 +202,20 @@ class NativeControl {
     this.admin = token();
   }
   status(agent) {
-    const permitted = this.platform === "darwin" && this.permissions(false);
-    return { supported: this.platform === "darwin" && this.available, enabled: this.enabled.has(agent), held: this.held, busy: !!this.owner, ready: permitted && !!this.driver && !this.driver.closed, reason: this.reason || (this.enabled.has(agent) && !permitted ? "Grant Accessibility and Screen Recording to Suparagent in System Settings, then retry." : null) };
+    const supported = SUPPORTED_PLATFORMS.has(this.platform) && this.available;
+    const permitted = supported && this.permissions(false);
+    return {
+      platform: this.platform,
+      supported,
+      enabled: this.enabled.has(agent),
+      held: this.held,
+      busy: !!this.owner,
+      ready: permitted && !!this.driver && !this.driver.closed,
+      reason: this.reason || (this.enabled.has(agent) && !permitted ? permissionHint(this.platform) : null),
+    };
   }
   async configure(agent, enabled) {
-    if (!Number.isSafeInteger(agent) || agent < 1 || typeof enabled !== "boolean" || this.platform !== "darwin" || !this.available) fail();
+    if (!Number.isSafeInteger(agent) || agent < 1 || typeof enabled !== "boolean" || !SUPPORTED_PLATFORMS.has(this.platform) || !this.available) fail();
     if (enabled) {
       await this.start(true);
       this.enabled.add(agent);
@@ -167,19 +231,20 @@ class NativeControl {
     return this.status(agent);
   }
   async start(prompt = false) {
-    if (this.closing || this.held || this.platform !== "darwin" || !this.available) fail();
+    if (this.closing || this.held || !SUPPORTED_PLATFORMS.has(this.platform) || !this.available) fail();
     if (this.starting) return this.starting;
     this.starting = (async () => {
       const generation = this.generation;
-      verifyBundle(this.root, this.pin);
+      verifyBundle(this.root, this.pin, this.platform, this.arch);
       const sdk = await this.loadSdk(pathToFileURL(path.join(this.root, "sdk.mjs")).href);
       if (this.closing || this.held || generation !== this.generation) fail();
-      if (prompt) sdk.requestPermissions();
-      if (!this.permissions(false)) { await this.stop(); throw new Error("Grant Accessibility and Screen Recording to Suparagent in System Settings, then retry."); }
+      if (prompt && typeof sdk.requestPermissions === "function") sdk.requestPermissions();
+      if (!this.permissions(false)) { await this.stop(); throw new Error(permissionHint(this.platform)); }
       if (this.driver && !this.driver.closed) return;
       if (this.host) await this.stop();
       const hostGeneration = this.generation;
-      this.host = sdk.createHost(path.join(this.root, "driver"), "app.suparagent.desktop");
+      const driverName = this.platform === "win32" && fs.existsSync(path.join(this.root, "driver.exe")) ? "driver.exe" : "driver";
+      this.host = sdk.createHost(path.join(this.root, driverName), "app.suparagent.desktop");
       const host = this.host;
       try {
         const connection = await host.start();
@@ -190,12 +255,16 @@ class NativeControl {
         driver.child?.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
         const listing = await driver.call("tools/list");
         this.tools = (listing.tools || []).filter(t => ALLOWED.has(t.name)).map(t => ({ ...t, name: "native_" + t.name, inputSchema: { ...t.inputSchema, additionalProperties: false, properties: Object.fromEntries(Object.entries(t.inputSchema.properties || {}).filter(([key]) => FIELDS.has(key))) } }));
-        if (![...ALLOWED].every(name => this.tools.some(t => t.name === "native_" + name))) fail();
+        if (![...REQUIRED_CORE].every(name => this.tools.some(t => t.name === "native_" + name))) fail();
         this.reason = null;
-      } catch {
+      } catch (err) {
         this.driver?.close(); this.driver = null;
         await host.stop().catch(() => {});
         this.host = null;
+        const raw = err instanceof Error ? err.message : String(err || "");
+        if (this.platform === "win32" && /(ENOENT|EPERM|EACCES|virus|blocked|os error (?:2|5|225))/i.test(raw)) {
+          fail("Windows or antivirus software blocked the native desktop driver. Allow Suparagent in Windows Security and retry.");
+        }
         fail();
       }
     })();
@@ -242,14 +311,14 @@ class NativeControl {
     checkedArgs(tool.inputSchema, args);
     const name = body.name.slice(7);
     if (!consume(owner.grants, body.name, args, this.generation)) throw new Error("This native action has no unused approval for the current desktop state.");
-    if (INPUTS.has(name) && !owner.observed) throw new Error("Take a fresh native desktop or window snapshot before input.");
+    if (INPUTS.has(name) && !NO_SNAPSHOT_INPUTS.has(name) && !owner.observed) throw new Error("Take a fresh native desktop or window snapshot before input.");
     this.busy = true;
-    owner.observed = false; // one input per fresh snapshot, including after failures
+    if (INPUTS.has(name)) owner.observed = false; // one input per fresh snapshot, including after failures
     const generation = this.generation;
     try {
       const result = await this.driver.call("tools/call", { name, arguments: args });
       if (generation !== this.generation || this.held || this.owner !== owner) fail();
-      if (!result.isError && ["get_desktop_state", "get_window_state"].includes(name)) owner.observed = true;
+      if (!result.isError && READS.has(name) && ["get_desktop_state", "get_window_state"].includes(name)) owner.observed = true;
       if (result.isError) return { isError: true, content: [{ type: "text", text: "Native desktop action failed. Observe the current screen before trying again." }] };
       return result;
     } finally { this.busy = false; }
@@ -294,7 +363,8 @@ function registerNativeControl({ ipcMain, dialog, service, getWindow, getOrigin 
     changing = true;
     try {
       if (method === "enable") {
-        const answer = await dialog.showMessageBox(window, { type: "warning", title: "Allow native desktop control?", message: `Allow agent ${agent} to see and control this Mac?`, detail: "This includes apps outside its workspace. Screen input uses your approval mode. You can take control or disable access here at any time.", buttons: ["Cancel", "Enable for this agent"], defaultId: 0, cancelId: 0 });
+        const hostLabel = platformHostLabel(service.platform);
+        const answer = await dialog.showMessageBox(window, { type: "warning", title: "Allow native desktop control?", message: `Allow agent ${agent} to open apps and control ${hostLabel}?`, detail: "This includes apps outside its workspace. Launching apps and screen input use your approval mode. You can take control or disable access here at any time.", buttons: ["Cancel", "Enable for this agent"], defaultId: 0, cancelId: 0 });
         if (answer.response !== 1) return service.status(agent);
         return await service.configure(agent, true);
       }

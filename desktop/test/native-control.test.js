@@ -17,16 +17,31 @@ function fixture(t) {
   }
   const manifest = JSON.stringify(files);
   fs.writeFileSync(path.join(root, "manifest.json"), manifest);
-  const pin = { platform: process.platform, arch: process.arch, manifestSha256: crypto.createHash("sha256").update(manifest).digest("hex") };
+  const pin = { platform: "darwin", arch: process.arch, manifestSha256: crypto.createHash("sha256").update(manifest).digest("hex") };
   const grants = path.join(userData, "data/computers/grants/test");
   fs.mkdirSync(grants, { recursive: true });
-  const names = ["get_desktop_state", "get_window_state", "list_apps", "list_windows", "click", "type_text", "press_key", "scroll"];
+  const names = ["get_desktop_state", "get_window_state", "get_accessibility_tree", "list_apps", "list_windows", "launch_app", "bring_to_front", "click", "double_click", "right_click", "drag", "type_text", "press_key", "hotkey", "scroll"];
   const calls = [];
   let permitted = true, stops = 0;
   const service = new NativeControl({ root, pin, userData, platform: "darwin", permissions: () => permitted,
     loadSdk: async () => ({ requestPermissions() {}, createHost: () => ({ start: async () => ({}), stop: async () => { stops++; } }) }),
     rpc: () => ({ closed: false, close() { this.closed = true; }, async call(method, args) {
-      if (method === "tools/list") return { tools: names.concat("exec", "read_file").map(name => ({ name, inputSchema: { type: "object", properties: { text: { type: "string" }, x: { type: "number" }, screenshot_out_file: { type: "string" } } } })) };
+      if (method === "tools/list") return { tools: names.concat("exec", "read_file", "kill_app").map(name => ({
+        name,
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            bundle_id: { type: "string" },
+            aumid: { type: "string" },
+            urls: { type: "array" },
+            additional_arguments: { type: "array" },
+            text: { type: "string" },
+            x: { type: "number" },
+            screenshot_out_file: { type: "string" },
+          },
+        },
+      })) };
       calls.push({ method, args });
       return { content: [{ type: "text", text: "private screen text" }] };
     } }),
@@ -61,15 +76,16 @@ test("integrity rejects changed, added and symlinked resources and missing pins"
   assert.throws(() => verifyBundle(f.root, f.pin));
 });
 
-test("native provider is opt-in, macOS-only and exposes no shell/file/path tools", async t => {
+test("native provider is opt-in, supports darwin/win32/linux, and excludes shell/file/destructive tools", async t => {
   const f = fixture(t);
   assert.equal(f.service.status(1).enabled, false);
   await assert.rejects(f.service.adminCall({ method: "acquire", agent: 1, turn: 1, grants: f.grants }));
   const cap = await f.acquire();
   const tools = (await f.service.call(cap, { method: "tools/list" })).tools;
-  assert.equal(tools.length, 8);
-  assert.ok(tools.every(tool => !tool.name.includes("exec") && !tool.name.includes("file") && !tool.inputSchema.properties.screenshot_out_file));
-  f.service.platform = "linux";
+  assert.equal(tools.length, 15);
+  assert.ok(tools.some(tool => tool.name === "native_launch_app"));
+  assert.ok(tools.every(tool => !tool.name.includes("exec") && !tool.name.includes("file") && !tool.name.includes("kill_app") && !tool.inputSchema.properties.screenshot_out_file && !tool.inputSchema.properties.additional_arguments));
+  f.service.platform = "aix";
   await assert.rejects(f.service.configure(2, true));
 });
 
@@ -170,4 +186,43 @@ test("real loopback bridge rejects unauthenticated, browser-origin and replayed 
   assert.equal((await send(cap, { method: "acquire", agent: 2 })).status, 409);
   await f.service.adminCall({ method: "release", agent: 1, turn: 1 });
   assert.equal((await send(cap, { method: "tools/list" })).status, 409);
+});
+
+test("launch_app works on win32 without prior snapshot, sanitizes arguments, and forces a fresh snapshot before click", async t => {
+  const f = fixture(t);
+  f.service.platform = process.platform;
+  f.service.arch = process.arch;
+  const manifest = fs.readFileSync(path.join(f.root, "manifest.json"));
+  f.service.pin = {
+    platforms: {
+      [`${process.platform}-${process.arch}`]: {
+        version: "0.45.4",
+        manifestSha256: crypto.createHash("sha256").update(manifest).digest("hex"),
+      },
+    },
+  };
+  const cap = await f.acquire();
+  assert.equal(f.service.status(1).supported, true);
+  assert.equal(f.service.status(1).platform, process.platform);
+
+  const call = (name, args = {}) => f.service.call(cap, { method: "tools/call", name, arguments: args });
+  // Unsafe launch_app args are rejected even before approval check.
+  for (const bad of [
+    { name: "Notepad", additional_arguments: ["/A"] },
+    { urls: ["file:///C:/Windows/System32/calc.exe"] },
+    { urls: Array(11).fill("https://example.com") },
+  ]) {
+    f.approve("native_launch_app", bad);
+    await assert.rejects(call("native_launch_app", bad));
+  }
+
+  // Valid launch_app requires approval, succeeds without a prior window snapshot, and leaves observed=false.
+  const launchArgs = { name: "Notepad", urls: ["https://example.com"] };
+  f.approve("native_launch_app", launchArgs);
+  await call("native_launch_app", launchArgs);
+  assert.equal(f.calls.at(-1).args.name, "launch_app");
+  await assert.rejects(call("native_launch_app", launchArgs)); // replay rejected
+
+  f.approve("native_click", { x: 10 });
+  await assert.rejects(call("native_click", { x: 10 }), /snapshot/);
 });

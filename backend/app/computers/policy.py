@@ -28,8 +28,25 @@ MOTION_RUN = frozenset(prefix + name for prefix in (COMPUTER_TOOL_PREFIX, MOTION
 COMPUTER_EXEC_TOOL = COMPUTER_TOOL_PREFIX + "exec"
 SCREEN_INPUT = frozenset(COMPUTER_TOOL_PREFIX + name for name in ("click", "double_click", "move", "drag", "type", "key", "scroll"))
 SCREEN_READ = frozenset(COMPUTER_TOOL_PREFIX + name for name in ("screenshot", "wait"))
-NATIVE_READ = frozenset(COMPUTER_TOOL_PREFIX + "native_" + name for name in ("get_desktop_state", "get_window_state", "list_apps", "list_windows"))
-NATIVE_INPUT = frozenset(COMPUTER_TOOL_PREFIX + "native_" + name for name in ("click", "type_text", "press_key", "scroll"))
+NATIVE_READ = frozenset(
+    COMPUTER_TOOL_PREFIX + "native_" + name
+    for name in ("get_desktop_state", "get_window_state", "get_accessibility_tree", "list_apps", "list_windows")
+)
+NATIVE_INPUT = frozenset(
+    COMPUTER_TOOL_PREFIX + "native_" + name
+    for name in (
+        "launch_app",
+        "bring_to_front",
+        "click",
+        "double_click",
+        "right_click",
+        "drag",
+        "type_text",
+        "press_key",
+        "hotkey",
+        "scroll",
+    )
+)
 SCREEN_READ |= NATIVE_READ
 SCREEN_INPUT |= NATIVE_INPUT
 SCREEN_READ |= BROWSER_READ

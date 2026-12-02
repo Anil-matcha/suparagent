@@ -140,13 +140,8 @@ def _issue_permit(ctx: TurnContext, handle: ApprovalHandle, tool_input: dict, na
     if target is None or not tool.startswith(COMPUTER_TOOL_PREFIX):
         return True
     try:
-        file = grants.issue(target.grants_dir, tool[len(COMPUTER_TOOL_PREFIX):], tool_input)
-        if getattr(ctx.computer, "provider", None) == "native":
-            if native_epoch is None:
-                file.unlink(missing_ok=True)
-                return False
-            file.write_text(json.dumps({"generation": native_epoch, "tool": tool[len(COMPUTER_TOOL_PREFIX):], "arguments": tool_input}), encoding="utf-8")
-        return True
+        from app.computers.native import write_computer_permit
+        return write_computer_permit(target, tool, tool_input, native_epoch)
     except OSError:
         logger.exception("could not write a computer permit", thread_id=ctx.thread_id)
         return False
@@ -164,7 +159,7 @@ class ClaudeAdapter:
     # Tools with approvals (the CLI asks over stdio), the computer's MCP server,
     # `--resume`, agent computers, and images as stream-json content blocks.
     capabilities = Capabilities(
-        tools=True, approvals=True, mcp=True, images=True, resume=True, computers=True, connected_apps=True
+        tools=True, approvals=True, mcp=True, images=True, resume=True, computers=True, native_desktop=True, connected_apps=True
     )
     # The CLI's own aliases; any model id the CLI accepts also works.
     models = [
@@ -315,10 +310,11 @@ class ClaudeAdapter:
         async def handle_tool_event(event: ToolEvent) -> None:
             data = event.data
             if event.kind == "tool_started":
-                from app.computers.native import durable_input
+                from app.computers.native import durable_input, summarize_native_action
                 native = data["tool"].startswith("mcp__computer__native_")
                 community = data["tool"].startswith("mcp__community__")
-                summary = (ctx.community_bridge.approval_summary(data["tool"].removeprefix("mcp__community__"), event.extra.get("input", {}))
+                tool_input = event.extra.get("input", {})
+                summary = (ctx.community_bridge.approval_summary(data["tool"].removeprefix("mcp__community__"), tool_input)
                            if community and ctx.community_bridge is not None else data["summary"])
                 if native:
                     native_calls.add(data["tool_use_id"])
@@ -327,8 +323,8 @@ class ClaudeAdapter:
                     {
                         "call_id": data["tool_use_id"],
                         "name": data["tool"],
-                        "summary": data["tool"].removeprefix("mcp__computer__native_").replace("_", " ") + " on this Mac" if native else summary,
-                        "input": durable_input(data["tool"], event.extra.get("input", {})),
+                        "summary": summarize_native_action(data["tool"], tool_input) if native else summary,
+                        "input": durable_input(data["tool"], tool_input),
                     },
                 )
             elif event.kind == "tool_completed":
@@ -371,11 +367,9 @@ class ClaudeAdapter:
                 return
             tools_by_request[request_id] = tool
             if ctx.computer is not None and getattr(ctx.computer, "provider", None) == "native":
-                from app.computers.native import request
+                from app.computers.native import fetch_epoch
                 try:
-                    connection = json.loads((ctx.computer.grants_dir / "connection.json").read_text())
-                    epoch = await asyncio.to_thread(request, connection, {"method": "epoch"})
-                    native_epochs[request_id] = epoch["generation"]
+                    native_epochs[request_id] = await asyncio.to_thread(fetch_epoch, ctx.computer.grants_dir)
                 except Exception:
                     control.send(json.dumps(_deny_payload(request_id, DENY_NO_PERMIT)))
                     return

@@ -3,8 +3,23 @@
 import { Hand, Laptop } from "lucide-react";
 import { useEffect, useState } from "react";
 
-export type NativeStatus = { supported: boolean; enabled: boolean; held: boolean; busy: boolean; ready: boolean; reason: string | null };
+export type NativeStatus = {
+  platform?: string;
+  supported: boolean;
+  enabled: boolean;
+  held: boolean;
+  busy: boolean;
+  ready: boolean;
+  reason: string | null;
+};
 export type NativeRequest = { method: "status" | "enable" | "disable" | "take" | "release"; agent: number };
+
+function hostDesktopTitle(platform?: string): string {
+  if (platform === "win32") return "This Windows PC — native desktop";
+  if (platform === "linux") return "This Linux desktop — native desktop";
+  if (platform === "darwin") return "This Mac — native desktop";
+  return "This computer — native desktop";
+}
 
 export function NativeComputer({ agent, supported }: { agent: number; supported: boolean }) {
   const [status, setStatus] = useState<NativeStatus | null>(null);
@@ -12,14 +27,22 @@ export function NativeComputer({ agent, supported }: { agent: number; supported:
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (typeof window === "undefined" || !window.suparagent?.nativeControl) return;
     let alive = true;
     const read = () =>
       void window.suparagent
         ?.nativeControl({ method: "status", agent })
         .then((value) => {
-          if (alive) setStatus(value as NativeStatus);
+          if (alive) {
+            setStatus(value as NativeStatus);
+            setError(null);
+          }
         })
-        .catch(() => {});
+        .catch((e) => {
+          if (alive) {
+            setError(e instanceof Error ? e.message : "Native desktop unavailable.");
+          }
+        });
     read();
     const timer = setInterval(read, 3000);
     return () => {
@@ -27,6 +50,22 @@ export function NativeComputer({ agent, supported }: { agent: number; supported:
       clearInterval(timer);
     };
   }, [agent]);
+
+  if (typeof window !== "undefined" && window.suparagent && !window.suparagent.nativeControl) {
+    return (
+      <section className="rounded-xl border border-line bg-surface p-3.5 text-sm" aria-label="Native desktop">
+        <div className="flex items-center gap-2">
+          <span className="flex size-7 items-center justify-center rounded-lg border border-line bg-raised text-ink">
+            <Laptop size={14} aria-hidden="true" />
+          </span>
+          <div>
+            <h3 className="text-xs font-medium text-ink">This computer — native desktop</h3>
+            <p className="text-[11px] text-warning">Restart the Suparagent desktop app to enable native desktop control.</p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   if (!status?.supported) return null;
 
@@ -52,7 +91,7 @@ export function NativeComputer({ agent, supported }: { agent: number; supported:
             <Laptop size={14} aria-hidden="true" />
           </span>
           <div>
-            <h3 className="text-xs font-medium text-ink">This Mac — native desktop</h3>
+            <h3 className="text-xs font-medium text-ink">{hostDesktopTitle(status.platform)}</h3>
             <p className="text-[11px] text-muted">
               {status.enabled
                 ? status.held
@@ -78,10 +117,10 @@ export function NativeComputer({ agent, supported }: { agent: number; supported:
       </div>
 
       <p className="mt-2 text-xs leading-relaxed text-muted">
-        Optional access to apps across this Mac, including outside the workspace. Each input needs approval. When enabled, this agent uses the native desktop for new turns.
+        Optional access to launch apps and control windows on this computer, including outside the workspace. App launches and screen input need approval. When enabled, this agent uses the native desktop for new turns.
       </p>
       {status.reason && <p className="mt-1.5 text-xs text-muted">{status.reason}</p>}
-      {!supported && <p className="mt-1.5 text-xs text-warning">Choose Claude to use native desktop tools.</p>}
+      {!supported && <p className="mt-1.5 text-xs text-warning">Choose Antigravity (Gemini), Claude, or Codex to use native desktop tools.</p>}
       {error && (
         <p role="alert" className="mt-1.5 text-xs text-danger">
           {error}

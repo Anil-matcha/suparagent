@@ -47,6 +47,16 @@ step(
   [require("node:path").join(paths.desktop, "node_modules", "electron", "install.js")],
   paths.desktop,
 );
+try {
+  step(
+    "Desktop shell: Native desktop driver",
+    process.execPath,
+    [require("node:path").join(paths.desktop, "scripts", "prepare-native.js")],
+    paths.desktop,
+  );
+} catch {
+  console.warn("Warning: native desktop driver staging did not complete cleanly; desktop UI still works without native host control.");
+}
 
 console.log(
   "\nSetup is done. Next:\n" +

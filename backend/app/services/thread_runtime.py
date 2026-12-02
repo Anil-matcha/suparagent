@@ -349,10 +349,10 @@ class ThreadApprovalGate:
     ) -> ApprovalHandle | None:
         run, runtime = self._run, self._runtime
         run.accepted = True
-        from app.computers.native import durable_input
+        from app.computers.native import durable_input, summarize_native_action
         stored_input = durable_input(tool, input)
         if tool.startswith("mcp__computer__native_"):
-            summary = tool.removeprefix("mcp__computer__native_").replace("_", " ") + " on this Mac"
+            summary = summarize_native_action(tool, input)
         async with runtime.session() as db:
             try:
                 approval = await store.create_approval(
@@ -1365,19 +1365,26 @@ class ThreadRuntime:
                 # back to the host. An engine that cannot use a computer never
                 # runs for an agent that has one.
                 agent_works_on = getattr(run, "works_on", "auto")
-                if not computers and run.agent_id is not None:
+                allow_native = agent_works_on in ("auto", "local")
+                allow_container = agent_works_on in ("auto", "cloud", "private")
+                can_native = computers or getattr(capabilities_of(adapter), "native_desktop", False)
+                if run.agent_id is not None:
                     from app.computers import native
-                    if await native.selected(run.agent_id) or (
-                        agent_works_on in ("auto", "cloud", "private") and await self.computers.for_agent(run.agent_id)
+                    if (not can_native and allow_native and await native.selected(run.agent_id)) or (
+                        not computers and allow_container and await self.computers.for_agent(run.agent_id)
                     ):
                         raise _EngineWithoutComputers()
                 if not getattr(run.ctx, "draft_only", False) and run.ctx.workspace is not None:
                     await self._snapshot_before_turn(run)
                 binding = (
                     None
-                    if getattr(run.ctx, "draft_only", False) or agent_works_on in ("local", "browser", "off")
+                    if getattr(run.ctx, "draft_only", False) or agent_works_on in ("browser", "off")
                     else await self.computers.attach_for_turn(
-                        run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None
+                        run.agent_id,
+                        run.turn_id,
+                        str(run.ctx.workspace) if run.ctx.workspace else None,
+                        allow_native=allow_native,
+                        allow_container=allow_container,
                     )
                 )
                 run.ctx.computer = binding
@@ -1741,7 +1748,8 @@ class ThreadRuntime:
             missing.append("approvals")
         if run.ctx.images and not other.images:
             missing.append("images")
-        if computer and not other.computers:
+        is_native = getattr(run.ctx.computer, "provider", None) == "native"
+        if computer and not (other.computers or (is_native and getattr(other, "native_desktop", False))):
             missing.append("an agent computer")
         if run.ctx.team is not None and not other.mcp:
             missing.append("team tools")

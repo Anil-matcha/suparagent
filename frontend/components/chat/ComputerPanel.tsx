@@ -58,6 +58,17 @@ import { LiveBrowser } from "./LiveBrowser";
 import { LiveDesktop } from "./LiveDesktop";
 import { NativeComputer } from "./NativeComputer";
 
+const NATIVE_DESKTOP_PROVIDERS = new Set([
+  "claude",
+  "codex",
+  "antigravity",
+  "gemini",
+  "cursor",
+  "opencode",
+  "devin",
+  "acp",
+]);
+
 const MUAPI_SIZES = [
   { memory_mb: 4096, label: "Small", detail: "2 vCPU · 4 GB · $0.036/hr" },
   { memory_mb: 8192, label: "Default", detail: "4 vCPU · 8 GB · $0.072/hr" },
@@ -843,7 +854,7 @@ function DockerComputerView({
                   </span>
                 )}
               </p>
-              <NativeComputer key={agent.id} agent={agent.id} supported={agent.provider === "claude"} />
+              <NativeComputer key={agent.id} agent={agent.id} supported={NATIVE_DESKTOP_PROVIDERS.has(agent.provider)} />
               {computer && (
                 <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-warning">
                   <p className="text-[11px]">

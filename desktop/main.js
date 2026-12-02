@@ -303,7 +303,17 @@ async function main() {
     pin: require("./src/native-control-pin.json"),
     userData,
     available: fs.existsSync(path.join(nativeControlRoot, "manifest.json")),
-    permissions: (prompt) => process.platform === "darwin" && systemPreferences.isTrustedAccessibilityClient(prompt) && systemPreferences.getMediaAccessStatus("screen") === "granted",
+    permissions: (prompt) => {
+      if (process.platform === "darwin") {
+        return systemPreferences.isTrustedAccessibilityClient(prompt) && systemPreferences.getMediaAccessStatus("screen") === "granted";
+      }
+      if (process.platform === "win32") return true;
+      if (process.platform === "linux") {
+        const sessionType = String(process.env.XDG_SESSION_TYPE || "").toLowerCase();
+        return sessionType === "" || sessionType === "x11" || Boolean(process.env.DISPLAY);
+      }
+      return false;
+    },
   });
   registerNativeControl({ ipcMain, dialog, service: nativeControl, getWindow: () => window, getOrigin: () => backendOrigin });
   const nativeConnection = await nativeControl.listen();
