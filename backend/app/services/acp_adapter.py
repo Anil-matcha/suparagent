@@ -37,7 +37,7 @@ from app.core import app_settings
 from app.core.logging import get_logger
 from app.services import local_claude_runner
 from app.services.local_approval_broker import MAX_REVIEWABLE_INPUT_CHARS
-from app.services import memory_bridge, pages_bridge
+from app.services import memory_bridge, pages_bridge, data_bridge
 from app.services.provider_adapter import (
     ALLOW,
     LOST,
@@ -583,6 +583,7 @@ class _AcpTurn:
         pairs = [
             (memory_bridge.SERVER, self.ctx.memory_launch),
             (pages_bridge.SERVER, self.ctx.pages_launch),
+            (data_bridge.SERVER, self.ctx.data_launch),
         ]
         if self.ctx.computer is not None and getattr(self.ctx.computer, "provider", None) == "native":
             pairs.append(("computer", self.ctx.computer.launch))
@@ -604,6 +605,8 @@ class _AcpTurn:
             instructions = f"{instructions}\n\n{memory_bridge.TOOL_NOTE}" if instructions else memory_bridge.TOOL_NOTE
         if self.ctx.pages_launch is not None:
             instructions = f"{instructions}\n\n{pages_bridge.TOOL_NOTE}" if instructions else pages_bridge.TOOL_NOTE
+        if self.ctx.data_launch is not None and self.ctx.data_prompt_note:
+            instructions = f"{instructions}\n\n{self.ctx.data_prompt_note}" if instructions else self.ctx.data_prompt_note
         if instructions:
             parts.append(f"Standing instructions for this conversation:\n{instructions}\n\n")
         parts.append(self.preamble)
@@ -772,6 +775,15 @@ class _AcpTurn:
             and pages_bridge.is_pages_call(title=call.get("title"), raw=raw)
         ):
             # Only renders a sandboxed page in the chat (pages_bridge.py): no card.
+            self.rpc.respond(rid, payload(True))
+            return
+        if (
+            self.ctx.data_launch is not None
+            and allow_id is not None
+            and kind in ("other", "read", "search", "fetch")
+            and data_bridge.is_auto_data_call(title=call.get("title"), raw=raw)
+        ):
+            # Safe DuckDB workspace query/show/describe (data_bridge.py): no card.
             self.rpc.respond(rid, payload(True))
             return
         if not self.tools or self.mode == "plan":

@@ -43,6 +43,8 @@ export function WorkspacePanel({
   onAskAgent,
   computerLive,
   screenContent,
+  requestedDataCard,
+  dataRefreshNonce,
 }: {
   agent: Agent | null;
   agents?: Agent[];
@@ -55,6 +57,8 @@ export function WorkspacePanel({
   onAskAgent?: (prompt: string) => void;
   computerLive?: boolean;
   screenContent: ReactNode;
+  requestedDataCard?: { id: string; requestId: number } | null;
+  dataRefreshNonce?: number;
 }) {
   const t = useT();
   const [browserLive, setBrowserLive] = useState(false);
@@ -202,7 +206,16 @@ export function WorkspacePanel({
       )}
       {activeTab === "data" && (
         <div {...workspacePanelAriaProps("data")} className="flex min-h-0 flex-1 flex-col outline-none">
-          {agent ? <DataPanel agentId={agent.id} agentName={agent.name} /> : noAgentNotice}
+          {agent ? (
+            <DataPanel
+              agentId={agent.id}
+              agentName={agent.name}
+              requestedCard={requestedDataCard}
+              refreshNonce={dataRefreshNonce}
+            />
+          ) : (
+            noAgentNotice
+          )}
         </div>
       )}
     </div>

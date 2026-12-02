@@ -52,7 +52,7 @@ from app.computers.policy import COMPUTER_TOOL_PREFIX, MOTION_READ_NAMES, MOTION
 from app.core import app_settings
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.services import cli_probe, composio_bridge, community_mcp_bridge, local_claude_runner, memory_bridge, pages_bridge
+from app.services import cli_probe, composio_bridge, community_mcp_bridge, local_claude_runner, memory_bridge, pages_bridge, data_bridge
 from app.services.local_approval_broker import MAX_REVIEWABLE_INPUT_CHARS
 from app.services.local_claude_stream import summarize_tool
 from app.services.provider_adapter import (
@@ -570,6 +570,14 @@ class _CodexTurn:
                 "enabled_tools": list(pages_bridge.TOOLS), "default_tools_approval_mode": "approve",
             }
             instructions = f"{instructions}\n\n{pages_bridge.TOOL_NOTE}" if instructions else pages_bridge.TOOL_NOTE
+        data_launch = self.ctx.data_launch
+        if data_launch is not None:
+            common.setdefault("config", {}).setdefault("mcp_servers", {})[data_bridge.SERVER] = {
+                "command": data_launch.command, "args": list(data_launch.args), "env": dict(data_launch.env),
+                "enabled_tools": list(data_bridge.TOOLS), "default_tools_approval_mode": "prompt",
+            }
+            if self.ctx.data_prompt_note:
+                instructions = f"{instructions}\n\n{self.ctx.data_prompt_note}" if instructions else self.ctx.data_prompt_note
         if self.ctx.browser is not None:
             # The browser tools only, beside Codex's own tools; every call is asked about.
             browser_launch = self.ctx.browser.launch

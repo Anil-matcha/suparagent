@@ -856,6 +856,11 @@ export function ChatApp() {
   const activeAgent = threadAgent ?? startingAgent ?? (agents && agents.length > 0 ? agents[0] : null);
   const activeComputer = threadComputer ?? activeAgent?.computer ?? null;
   const [workspaceTab, setWorkspaceTab] = useWorkspaceTab(activeAgent?.id, activeComputer ? "screen" : "browser");
+  const [requestedDataCard, setRequestedDataCard] = useState<{ agentId: number; id: string; requestId: number } | null>(null);
+  const dataRefreshNonce = transcript.items.reduce(
+    (max, item) => (item.kind === "data_result" ? Math.max(max, item.revision) : max),
+    0,
+  );
   const [skillsTick, setSkillsTick] = useState(0);
   useEffect(() => {
     if (!ready || skillAgentId === null) return;
@@ -1978,6 +1983,14 @@ export function ChatApp() {
                 setFocusComposer(true);
               }}
               onAddCitation={(citation) => setCitations((prev) => [...prev, citation])}
+              onOpenDataResult={(targetAgentId, cardId) => {
+                if (!threadAgent && agents?.some((a) => a.id === targetAgentId)) {
+                  setNewAgentId(targetAgentId);
+                }
+                setWorkspaceTab("data");
+                setPanel("computer");
+                setRequestedDataCard({ agentId: targetAgentId, id: cardId, requestId: Date.now() });
+              }}
               findOpen={findOpen}
               focusFindNonce={focusFindNonce}
               onCloseFind={() => setFindOpen(false)}
@@ -2245,6 +2258,12 @@ export function ChatApp() {
             setFocusComposer(true);
           }}
           computerLive={liveComputerState === "running"}
+          requestedDataCard={
+            requestedDataCard && activeAgent?.id === requestedDataCard.agentId
+              ? { id: requestedDataCard.id, requestId: requestedDataCard.requestId }
+              : null
+          }
+          dataRefreshNonce={dataRefreshNonce}
           screenContent={
             activeAgent ? (
               <ComputerView

@@ -13,6 +13,7 @@ OPTIONAL_TOOL_GROUPS: dict[str, dict] = {
     "speech": {"label": "Voice & audio", "description": "Text-to-speech and audio synthesis helpers.", "approx_tokens": 350},
     "computers": {"label": "Remote computers", "description": "Desktop/VM computer actions.", "approx_tokens": 600},
     "memory_tools": {"label": "Memory recall tools", "description": "Structured past-conversation lookup tools.", "approx_tokens": 400},
+    "data_tools": {"label": "Data analytics tools", "description": "DuckDB SQL workspace, file imports, charts, and exports.", "approx_tokens": 650},
 }
 
 

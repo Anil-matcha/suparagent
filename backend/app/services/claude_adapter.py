@@ -31,7 +31,7 @@ from app.computers.policy import MOTION_SERVER, MOTION_TOOL_PREFIX
 from app.computers.service import COMPUTER_TOOL_PREFIX
 from app.core import app_settings
 from app.core.logging import get_logger
-from app.services import engine_errors, local_claude_runner, memory_bridge, pages_bridge
+from app.services import engine_errors, local_claude_runner, memory_bridge, pages_bridge, data_bridge
 from app.services.local_approval_broker import (
     DENY_BY_USER,
     DENY_CANCELLED,
@@ -437,6 +437,10 @@ class ClaudeAdapter:
         if ctx.pages_launch is not None:
             servers["pages"] = ctx.pages_launch
             notes.append(pages_bridge.TOOL_NOTE)
+        if ctx.data_launch is not None:
+            servers[data_bridge.SERVER] = ctx.data_launch
+            if ctx.data_prompt_note:
+                notes.append(ctx.data_prompt_note)
         if ctx.composio_launch is not None:
             servers["composio"] = ctx.composio_launch
             if not ctx.routine_uninterrupted:

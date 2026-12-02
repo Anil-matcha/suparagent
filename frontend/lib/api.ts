@@ -1428,16 +1428,24 @@ export type NotificationPreferences = {
   quiet_hours_end?: string;
 };
 
-export type SqlColumn = { name: string; type: string };
-export type TableSummary = { name: string; columns: SqlColumn[]; row_count: number };
-export type AgentDataSummary = { agent_id: number; tables: TableSummary[]; recent_queries: string[] };
-export type SqlRunResult = {
-  status: "ready" | "failed";
-  columns: SqlColumn[];
-  rows: Record<string, unknown>[];
-  row_count: number;
-  execution_ms: number;
-};
+export type {
+  DataCard,
+  DataChartSpec,
+  DataColumn,
+  DataColumnStats,
+  DataError,
+  DataExportFormat,
+  DataHistogram,
+  DataPage,
+  DataPageRequest,
+  DataReduction,
+  DataRunRequest,
+  DataRunResponse,
+  DataSheet,
+  DataSheetResponse,
+  DataSource,
+  DataTable,
+} from "./data-types";
 
 export const api = {
   speak: (body: { text: string; voice?: string }, signal?: AbortSignal) => requestSpeech(body, signal),
@@ -2415,26 +2423,81 @@ export const api = {
     }),
 
   // --- Workspace Data Surface ---
-  getAgentData: (agentId: number) => request<AgentDataSummary>(`/agents/${agentId}/data`),
+  getAgentData: (agentId: number) =>
+    request<import("./data-types").DataSheetResponse>(`/agents/${agentId}/data`),
+  importAgentDataFile: (
+    agentId: number,
+    file: File,
+    options?: { name?: string; sheet?: string; replace?: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (options?.name) form.append("name", options.name);
+    if (options?.sheet) form.append("sheet", options.sheet);
+    if (options?.replace !== undefined) form.append("replace", String(options.replace));
+    return requestForm<import("./data-types").DataSheetResponse>(`/agents/${agentId}/data/import`, form, signal);
+  },
   importAgentCsv: (agentId: number, tableName: string, csvContent: string) =>
-    request<TableSummary>(`/agents/${agentId}/data/import`, {
+    request<{ agent_id: number; tables: import("./data-types").DataTable[] }>(`/agents/${agentId}/data/import`, {
       method: "POST",
       body: JSON.stringify({ table_name: tableName, csv_content: csvContent }),
     }),
-  runAgentDataSql: (agentId: number, sql: string) =>
-    request<SqlRunResult>(`/agents/${agentId}/data/run`, {
+  pageAgentData: (agentId: number, body: import("./data-types").DataPageRequest, signal?: AbortSignal) =>
+    request<import("./data-types").DataPage>(`/agents/${agentId}/data/page`, {
       method: "POST",
-      body: JSON.stringify({ sql }),
+      signal,
+      body: JSON.stringify(body),
     }),
-  exportAgentData: async (agentId: number, sql: string, format = "csv"): Promise<Blob> => {
-    const res = await fetch(`${API_BASE}/agents/${agentId}/data/export?format=${encodeURIComponent(format)}`, {
+  runAgentDataSql: (agentId: number, body: import("./data-types").DataRunRequest, signal?: AbortSignal) =>
+    request<import("./data-types").DataRunResponse>(`/agents/${agentId}/data/run`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify(body),
+    }),
+  cancelAgentDataRun: (agentId: number, cardId: string) =>
+    request<{ card: import("./data-types").DataCard; sheet: import("./data-types").DataSheet }>(`/agents/${agentId}/data/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ cardId }),
+    }),
+  patchAgentDataCard: (agentId: number, cardId: string, patch: { title?: string; pinned?: boolean }) =>
+    request<{ card: import("./data-types").DataCard; sheet: import("./data-types").DataSheet }>(
+      `/agents/${agentId}/data/cards/${encodeURIComponent(cardId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  deleteAgentDataCard: (agentId: number, cardId: string) =>
+    request<{ ok: boolean; sheet: import("./data-types").DataSheet }>(
+      `/agents/${agentId}/data/cards/${encodeURIComponent(cardId)}`,
+      { method: "DELETE" },
+    ),
+  getAgentTableStats: (agentId: number, table: string, signal?: AbortSignal) =>
+    request<import("./data-types").DataColumnStats>(`/agents/${agentId}/data/tables/${encodeURIComponent(table)}/stats`, { signal }),
+  getAgentTableHistogram: (agentId: number, table: string, column: string, bins = 20, signal?: AbortSignal) =>
+    request<import("./data-types").DataHistogram>(
+      `/agents/${agentId}/data/tables/${encodeURIComponent(table)}/histogram?column=${encodeURIComponent(column)}&bins=${bins}`,
+      { signal },
+    ),
+  exportAgentData: (
+    agentId: number,
+    body: { cardId?: string; table?: string; format: import("./data-types").DataExportFormat },
+  ) =>
+    request<{ path: string; bytes: number; rowCount?: number }>(`/agents/${agentId}/data/export`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  exportAgentDataBlob: async (
+    agentId: number,
+    body: { cardId?: string; table?: string; format: import("./data-types").DataExportFormat },
+    theme: "light" | "dark" = "light",
+  ): Promise<Blob> => {
+    const res = await fetch(`${API_BASE}/agents/${agentId}/data/export?download=true&theme=${theme}`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json", ...authHeaders("POST") },
-      body: JSON.stringify({ sql }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
-      throw new ApiError(res.status, res.statusText);
+      throw await errorFrom(res);
     }
     return res.blob();
   },

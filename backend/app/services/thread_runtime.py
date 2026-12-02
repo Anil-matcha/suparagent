@@ -33,6 +33,8 @@ from app.db.transactions import begin_write
 from app.services import side_jobs, speaker
 from app.services.memory_bridge import MemoryBridge
 from app.services.pages_bridge import PagesBridge
+from app.services.data_bridge import DataBridge
+from app.services.data_prompt import data_prompt_note
 from app.services.composio_bridge import ComposioBridge, accounts_for, apps_for
 from app.services.community_mcp_bridge import CommunityMcpBridge
 from app.services.memory_capture import MemoryCapture, Turn as MemoryTurn
@@ -1362,6 +1364,7 @@ class ThreadRuntime:
         team_bridge = None
         memory_bridge = None
         pages_bridge = None
+        data_bridge = None
         composio_bridge = None
         community_bridge = None
         try:
@@ -1447,6 +1450,12 @@ class ThreadRuntime:
                     pages_bridge = PagesBridge(self, run)
                     run.ctx.pages_launch = pages_bridge.launch
                     pages_bridge.start()
+                if (run.agent_id is not None and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
+                        and "data_tools" not in run.tools_off):
+                    data_bridge = DataBridge(self, run)
+                    run.ctx.data_launch = data_bridge.launch
+                    run.ctx.data_prompt_note = data_prompt_note(run.agent_id, run.thread_id, run.prompt_text)
+                    data_bridge.start()
                 composio_apps = await self._composio_apps(run, adapter)
                 connect = await self._may_ask_for_apps(run, adapter)
                 if composio_apps or connect:
@@ -1501,6 +1510,8 @@ class ThreadRuntime:
                 await memory_bridge.close()
             if pages_bridge is not None:
                 await pages_bridge.close()
+            if data_bridge is not None:
+                await data_bridge.close()
             if composio_bridge is not None:
                 await composio_bridge.close()
             if community_bridge is not None:

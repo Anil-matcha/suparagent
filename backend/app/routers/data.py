@@ -1,283 +1,343 @@
-"""Agent workspace data router: queries, tables, CSV imports, and exports over an agent's SQLite database."""
+"""Agent Data workspace router: DuckDB tables, paginated queries, charts, stats, imports, and exports."""
 
-import csv
-import io
+import asyncio
 import json
-import re
-import sqlite3
-import time
+import os
+import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
 
-from app.desktop import profile
+from app.schemas.data import (
+    DataCancelRequest,
+    DataCardPatchRequest,
+    DataExportRequest,
+    DataPageRequest,
+    DataRunRequest,
+)
+from app.services import agent_store as store
+from app.services import data_tools
+from app.services.data_engine import data_engine
+from app.services.data_sheet import data_sheets
+from app.services.data_types import DataFailure, error_status
 from app.services.local_access_policy import require_local_access
+from app.services.thread_runtime import ThreadRuntime, runtime as default_runtime
 
 router = APIRouter(prefix="/agents", tags=["Agent data"], dependencies=[Depends(require_local_access)])
 
-_VALID_TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_MAX_RECENT_QUERIES = 15
+_NO_STORE = {"Cache-Control": "no-store"}
+_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
 
-class SqlRunPayload(BaseModel):
-    sql: str = Field(min_length=1, max_length=100_000)
+def get_runtime() -> ThreadRuntime:
+    return default_runtime
 
 
-class CsvImportPayload(BaseModel):
-    table_name: str = Field(min_length=1, max_length=64)
-    csv_content: str = Field(min_length=1, max_length=10_000_000)
+async def _agent_or_404(rt: ThreadRuntime, agent_id: int) -> store.Agent:
+    async with rt.session() as db:
+        agent = await store.get_agent(db, agent_id)
+    if agent is None or agent.owner_id != rt.owner_id:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return agent
 
 
-class SqlColumn(BaseModel):
-    name: str
-    type: str
+def _raise_data_error(exc: DataFailure) -> HTTPException:
+    return HTTPException(
+        status_code=error_status(exc.code),
+        detail={"error": exc.to_dict(), "error_code": exc.code, "message": exc.message},
+        headers=_NO_STORE,
+    )
 
 
-class TableSummary(BaseModel):
-    name: str
-    columns: list[SqlColumn]
-    row_count: int
+def _ensure_engine() -> None:
+    err = data_engine.unavailable()
+    if err is not None:
+        raise _raise_data_error(DataFailure(code="engine_unavailable", message=err))
 
 
-class AgentDataSummary(BaseModel):
-    agent_id: int
-    tables: list[TableSummary]
-    recent_queries: list[str]
+def _make_context(agent: store.Agent) -> data_tools.DataContext:
+    return data_tools.DataContext(
+        agent_id=agent.id,
+        database=data_engine.for_agent(agent.id),
+        sheet=data_sheets.for_agent(agent.id),
+        cwd=agent.workspace_path,
+        connection="panel",
+        by="person",
+    )
 
 
-def _agent_folder(agent_id: int) -> Path:
-    prof = profile.current()
-    base_dir = prof.data_dir if prof and prof.data_dir else Path("data")
-    folder = base_dir / "agents" / str(agent_id)
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
-def _agent_data_db_path(agent_id: int) -> Path:
-    return _agent_folder(agent_id) / "data.db"
-
-
-def _recent_queries_path(agent_id: int) -> Path:
-    return _agent_folder(agent_id) / "recent_queries.json"
-
-
-def _load_recent_queries(agent_id: int) -> list[str]:
-    path = _recent_queries_path(agent_id)
-    if not path.is_file():
-        return []
+@router.get("/{agent_id}/data")
+async def get_agent_data_sheet(agent_id: int, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Return the agent's Data sheet (cards + sources) and live DuckDB table catalog."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return [item for item in data if isinstance(item, str) and item.strip()][:_MAX_RECENT_QUERIES]
-    except (OSError, ValueError):
-        pass
-    return []
+        db = data_engine.for_agent(agent.id)
+        sheet = data_sheets.for_agent(agent.id)
+        return {"agent_id": agent.id, "sheet": sheet.sheet(), "tables": await db.list_tables()}
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
 
 
-def _record_recent_query(agent_id: int, sql: str) -> None:
-    cleaned = sql.strip()
-    if not cleaned:
-        return
-    existing = _load_recent_queries(agent_id)
-    updated = [cleaned, *[q for q in existing if q != cleaned]][:_MAX_RECENT_QUERIES]
+@router.post("/{agent_id}/data/import")
+async def import_agent_data(agent_id: int, request: Request, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Import multipart uploaded file(s) (CSV/TSV/Parquet/JSON/XLSX/SQLite) or legacy JSON CSV payload."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    ctx = _make_context(agent)
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            raise _raise_data_error(DataFailure(code="invalid_input", message=f"Invalid JSON: {exc}")) from None
+        csv_text = body.get("csv_content") if isinstance(body, dict) else None
+        tbl_name = body.get("table_name") if isinstance(body, dict) else None
+        if not isinstance(csv_text, str) or not isinstance(tbl_name, str):
+            raise _raise_data_error(DataFailure(code="invalid_input", message="Expected table_name and csv_content."))
+        fd, tmp_name = tempfile.mkstemp(suffix=".csv", prefix="suparagent-import-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                handle.write(csv_text)
+            res = await data_tools.load_data(ctx, {"source": tmp_name, "name": tbl_name, "kind": "csv", "replace": True})
+            return {"agent_id": agent.id, **res}
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
+        finally:
+            Path(tmp_name).unlink(missing_ok=True)
+
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read"):
+        raise _raise_data_error(DataFailure(code="invalid_input", message="A file upload is required."))
+
+    filename = Path(getattr(upload, "filename", None) or "upload.csv").name
+    suffix = Path(filename).suffix or ".csv"
+    stem = Path(filename).stem or "table"
+    name = form.get("name")
+    sheet_name = form.get("sheet")
+    replace_raw = form.get("replace")
+    replace = str(replace_raw).lower() != "false" if replace_raw is not None else True
+
+    fd, tmp_name = tempfile.mkstemp(suffix=suffix, prefix="suparagent-import-")
     try:
-        _recent_queries_path(agent_id).write_text(json.dumps(updated), encoding="utf-8")
-    except OSError:
-        pass
+        total = 0
+        with os.fdopen(fd, "wb") as handle:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_UPLOAD_BYTES:
+                    raise DataFailure(code="invalid_input", message="Uploaded file exceeds 100 MB limit.")
+                handle.write(chunk)
+        args = {"source": tmp_name, "name": str(name) if name else stem, "replace": replace}
+        if sheet_name:
+            args["sheet"] = str(sheet_name)
+        res = await data_tools.load_data(ctx, args)
+        return {"agent_id": agent.id, "sheet": ctx.sheet.sheet(), "tables": await ctx.database.list_tables(), **res}
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
 
 
-def _quote_ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
-def _infer_column_types(rows: list[list[str]], col_count: int) -> list[str]:
-    types: list[str] = []
-    for idx in range(col_count):
-        vals = [row[idx].strip() for row in rows if idx < len(row) and row[idx].strip() != ""]
-        if not vals:
-            types.append("TEXT")
-            continue
-        is_int = True
-        is_float = True
-        for val in vals:
-            try:
-                int(val)
-            except ValueError:
-                is_int = False
-            try:
-                float(val)
-            except ValueError:
-                is_float = False
-        if is_int:
-            types.append("INTEGER")
-        elif is_float:
-            types.append("REAL")
+@router.post("/{agent_id}/data/page")
+async def page_agent_data(agent_id: int, body: DataPageRequest, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Return a sorted/filtered 1024-row page of a loaded table or materialised card result."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    if bool(body.table) == bool(body.cardId):
+        raise _raise_data_error(DataFailure(code="invalid_input", message="Give exactly one of table or cardId."))
+    try:
+        db = data_engine.for_agent(agent.id)
+        sheet = data_sheets.for_agent(agent.id)
+        if body.cardId:
+            card = sheet.card(body.cardId)
+            if card is None:
+                raise DataFailure(code="card_not_found", message=f"No card {body.cardId} on the sheet.")
+            if not card.get("result"):
+                err = card.get("error", {}).get("message") if isinstance(card.get("error"), dict) else None
+                raise DataFailure(code="invalid_input", message=f"{card['id']} has no result to page" + (f": {err}" if err else "."))
+            target = data_tools.result_relation(card["result"])
         else:
-            types.append("TEXT")
-    return types
+            target = await db.resolve_table(body.table or "")
 
-
-def _coerce_value(raw: str, col_type: str):
-    trimmed = raw.strip()
-    if trimmed == "":
-        return None
-    if col_type == "INTEGER":
-        return int(trimmed)
-    if col_type == "REAL":
-        return float(trimmed)
-    return raw
-
-
-def _infer_result_col_type(rows: list[dict], col_name: str) -> str:
-    for row in rows:
-        val = row.get(col_name)
-        if val is None:
-            continue
-        if isinstance(val, int) and not isinstance(val, bool):
-            return "INTEGER"
-        if isinstance(val, float):
-            return "REAL"
-        if isinstance(val, bytes):
-            return "BLOB"
-        return "TEXT"
-    return "TEXT"
-
-
-@router.get("/{agent_id}/data", response_model=AgentDataSummary)
-async def get_agent_data_summary(agent_id: int):
-    """List available data tables, schemas, and query history for an agent."""
-    db_file = _agent_data_db_path(agent_id)
-    conn = sqlite3.connect(db_file)
-    conn.row_factory = sqlite3.Row
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-        table_rows = cur.fetchall()
-        tables: list[TableSummary] = []
-        for row in table_rows:
-            table_name = row["name"]
-            quoted = _quote_ident(table_name)
-            cur.execute(f"PRAGMA table_info({quoted})")
-            cols = [SqlColumn(name=col["name"], type=col["type"] or "TEXT") for col in cur.fetchall()]
-            cur.execute(f"SELECT COUNT(*) FROM {quoted}")
-            count = cur.fetchone()[0]
-            tables.append(TableSummary(name=table_name, columns=cols, row_count=count))
-        recent = _load_recent_queries(agent_id)
-        return AgentDataSummary(agent_id=agent_id, tables=tables, recent_queries=recent)
-    finally:
-        conn.close()
-
-
-@router.post("/{agent_id}/data/import", response_model=TableSummary)
-async def import_agent_csv(agent_id: int, payload: CsvImportPayload):
-    """Import a CSV payload into a SQLite table inside the agent's data database."""
-    raw_name = payload.table_name.strip()
-    if not _VALID_TABLE_NAME.fullmatch(raw_name):
-        raise HTTPException(
-            status_code=400,
-            detail={"error_code": "invalid_table_name", "message": "Table name must start with a letter or underscore and use only letters, numbers, and underscores."},
+        return await db.page(
+            target,
+            offset=body.offset,
+            limit=body.limit,
+            sort=body.sort.model_dump() if body.sort else None,
+            filter_text=body.filter,
+            filter_column=body.filterColumn,
         )
-
-    reader = csv.reader(io.StringIO(payload.csv_content))
-    all_rows = [row for row in reader if any(cell.strip() for cell in row)]
-    if not all_rows:
-        raise HTTPException(status_code=400, detail={"error_code": "empty_csv", "message": "CSV file has no header row."})
-
-    header = [col.strip() or f"col_{i + 1}" for i, col in enumerate(all_rows[0])]
-    data_rows = all_rows[1:]
-    col_types = _infer_column_types(data_rows, len(header))
-
-    db_file = _agent_data_db_path(agent_id)
-    conn = sqlite3.connect(db_file)
-    try:
-        cur = conn.cursor()
-        quoted_table = _quote_ident(raw_name)
-        col_defs = ", ".join(f"{_quote_ident(name)} {ctype}" for name, ctype in zip(header, col_types))
-        cur.execute(f"DROP TABLE IF EXISTS {quoted_table}")
-        cur.execute(f"CREATE TABLE {quoted_table} ({col_defs})")
-
-        if data_rows:
-            placeholders = ", ".join("?" for _ in header)
-            converted = [
-                [_coerce_value(row[i] if i < len(row) else "", col_types[i]) for i in range(len(header))]
-                for row in data_rows
-            ]
-            cur.executemany(f"INSERT INTO {quoted_table} VALUES ({placeholders})", converted)
-        conn.commit()
-        return TableSummary(
-            name=raw_name,
-            columns=[SqlColumn(name=n, type=t) for n, t in zip(header, col_types)],
-            row_count=len(data_rows),
-        )
-    except sqlite3.Error as exc:
-        raise HTTPException(status_code=400, detail={"error_code": "sql_error", "message": str(exc)}) from None
-    finally:
-        conn.close()
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
 
 
 @router.post("/{agent_id}/data/run")
-async def run_agent_data_sql(agent_id: int, payload: SqlRunPayload):
-    """Execute a SQL statement against the agent's SQLite data database."""
-    db_file = _agent_data_db_path(agent_id)
-    conn = sqlite3.connect(db_file)
-    start = time.perf_counter()
+async def run_agent_data_sql(agent_id: int, body: DataRunRequest, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Execute one SQL statement from the Data panel and create or update a card."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    ctx = _make_context(agent)
     try:
-        cur = conn.cursor()
-        cur.execute(payload.sql)
-        elapsed = time.perf_counter() - start
-        _record_recent_query(agent_id, payload.sql)
+        existing = ctx.sheet.card(body.cardId) if body.cardId else None
+        chart = body.chart.model_dump(exclude_none=True) if body.chart else (None if body.vegaLite else (existing.get("chart") if existing else None))
+        vega_lite = body.vegaLite if body.vegaLite is not None else (None if chart else (existing.get("vegaLite") if existing else None))
+        result = await data_tools.show_card(
+            ctx,
+            {
+                "id": body.cardId,
+                "title": body.title,
+                "sql": body.sql,
+                "kind": "chart" if (chart or vega_lite) else "table",
+                "chart": chart,
+                "vegaLite": vega_lite,
+                "live": body.live,
+            },
+        )
+        return {"card": ctx.sheet.card(result["id"]), "sheet": ctx.sheet.sheet(), "result": result}
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
 
-        if cur.description is not None:
-            col_names = [d[0] for d in cur.description]
-            rows = [dict(zip(col_names, r)) for r in cur.fetchmany(500)]
-            cols = [SqlColumn(name=name, type=_infer_result_col_type(rows, name)) for name in col_names]
-            return {
-                "status": "ready",
-                "columns": cols,
-                "rows": rows,
-                "row_count": len(rows),
-                "execution_ms": round(elapsed * 1000, 2),
-            }
-        conn.commit()
-        return {
-            "status": "ready",
-            "columns": [],
-            "rows": [],
-            "row_count": cur.rowcount,
-            "execution_ms": round(elapsed * 1000, 2),
-        }
-    except sqlite3.Error as exc:
-        raise HTTPException(status_code=400, detail={"error_code": "sql_error", "message": str(exc)}) from None
-    finally:
-        conn.close()
+
+@router.post("/{agent_id}/data/cancel")
+async def cancel_agent_data_run(agent_id: int, body: DataCancelRequest, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Cancel an in-flight card run."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    sheet = data_sheets.for_agent(agent.id)
+    card = sheet.card(body.cardId)
+    if card is None:
+        raise _raise_data_error(DataFailure(code="card_not_found", message=f"No card {body.cardId} on the sheet."))
+    data_tools.cancel_card_run(agent.id, body.cardId)
+    data_engine.for_agent(agent.id).interrupt("panel")
+    if card.get("status") == "running":
+        card = sheet.update_card(card["id"], {"status": "failed", "error": {"code": "cancelled", "message": "Cancelled from the Data tab."}})
+    return {"card": card, "sheet": sheet.sheet()}
+
+
+@router.patch("/{agent_id}/data/cards/{card_id}")
+async def patch_agent_data_card(agent_id: int, card_id: str, body: DataCardPatchRequest, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Update a card's title or pinned state."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    sheet = data_sheets.for_agent(agent.id)
+    try:
+        updated = sheet.update_card(card_id, body.model_dump(exclude_none=True))
+        return {"card": updated, "sheet": sheet.sheet()}
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
+
+
+@router.delete("/{agent_id}/data/cards/{card_id}")
+async def delete_agent_data_card(agent_id: int, card_id: str, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Delete a card and drop its materialised result table."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    sheet = data_sheets.for_agent(agent.id)
+    if sheet.card(card_id) is None:
+        raise _raise_data_error(DataFailure(code="card_not_found", message=f"No card {card_id} on the sheet."))
+    data_tools.cancel_card_run(agent.id, card_id)
+    await sheet.remove_card(card_id)
+    return {"ok": True, "sheet": sheet.sheet()}
+
+
+@router.get("/{agent_id}/data/cards/{card_id}/image")
+async def get_agent_data_card_image(
+    agent_id: int,
+    card_id: str,
+    format: str = Query(default="png"),
+    theme: str = Query(default="light"),
+    width: int | None = Query(default=None, ge=100, le=4000),
+    scale: float | None = Query(default=None, ge=1.0, le=4.0),
+    rt: ThreadRuntime = Depends(get_runtime),
+):
+    """Render a chart card as SVG or PNG."""
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    ctx = _make_context(agent)
+    card = ctx.sheet.card(card_id)
+    if card is None:
+        raise _raise_data_error(DataFailure(code="card_not_found", message=f"No card {card_id} on the sheet."))
+    fmt = "svg" if format == "svg" else "png"
+    thm = "dark" if theme == "dark" else "light"
+    try:
+        rendered = await data_tools.render_card(ctx, card, fmt, theme=thm, width=width, scale=scale)
+        if fmt == "svg":
+            return Response(content=str(rendered), media_type="image/svg+xml", headers=_NO_STORE)
+        return Response(content=bytes(rendered), media_type="image/png", headers=_NO_STORE)
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
+
+
+@router.get("/{agent_id}/data/tables/{table_name}/stats")
+async def get_agent_table_stats(agent_id: int, table_name: str, response: Response, rt: ThreadRuntime = Depends(get_runtime)):
+    """Profile columns of a loaded table (null %, distinct estimate, min/max, samples)."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    try:
+        return await data_engine.for_agent(agent.id).stats(table_name)
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
+
+
+@router.get("/{agent_id}/data/tables/{table_name}/histogram")
+async def get_agent_table_histogram(
+    agent_id: int,
+    table_name: str,
+    response: Response,
+    column: str = Query(..., min_length=1),
+    bins: int = Query(default=20, ge=2, le=200),
+    rt: ThreadRuntime = Depends(get_runtime),
+):
+    """Compute binned counts or top categories for a column."""
+    response.headers.update(_NO_STORE)
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    try:
+        return await data_engine.for_agent(agent.id).histogram(table_name, column, bins=bins)
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
 
 
 @router.post("/{agent_id}/data/export")
-async def export_agent_data(agent_id: int, payload: SqlRunPayload, format: str = Query("csv")):
-    """Export query results to CSV."""
-    db_file = _agent_data_db_path(agent_id)
-    conn = sqlite3.connect(db_file)
+async def export_agent_data(
+    agent_id: int,
+    body: DataExportRequest,
+    download: bool = Query(default=False),
+    theme: str = Query(default="light"),
+    rt: ThreadRuntime = Depends(get_runtime),
+):
+    """Export a table or card result as CSV, Parquet, XLSX, PNG, or SVG."""
+    agent = await _agent_or_404(rt, agent_id)
+    _ensure_engine()
+    ctx = _make_context(agent)
     try:
-        cur = conn.cursor()
-        cur.execute(payload.sql)
-        if cur.description is None:
-            raise HTTPException(status_code=400, detail={"error_code": "no_rows", "message": "Query produced no tabular rows."})
-        col_names = [d[0] for d in cur.description]
-        rows = cur.fetchall()
-
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(col_names)
-        writer.writerows(rows)
-        csv_bytes = output.getvalue().encode("utf-8")
-
-        return Response(
-            content=csv_bytes,
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="agent_{agent_id}_export.csv"'},
+        out = await data_tools.export_data(
+            ctx,
+            {"id": body.cardId, "table": body.table, "format": body.format, "theme": "dark" if theme == "dark" else "light"},
         )
-    except sqlite3.Error as exc:
-        raise HTTPException(status_code=400, detail={"error_code": "sql_error", "message": str(exc)}) from None
-    finally:
-        conn.close()
+        if not download:
+            return out
+        file_path = Path(out["path"])
+        media = {
+            "csv": "text/csv; charset=utf-8",
+            "parquet": "application/vnd.apache.parquet",
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "png": "image/png",
+            "svg": "image/svg+xml",
+        }.get(body.format, "application/octet-stream")
+        return FileResponse(path=str(file_path), filename=file_path.name, media_type=media, headers=_NO_STORE)
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None

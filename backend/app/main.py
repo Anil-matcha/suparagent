@@ -187,6 +187,11 @@ async def _serving(app: FastAPI):
     # share their process group) and interrupt its own turns now, rather than
     # leaving them for the lease to expire.
     await thread_runtime.shutdown()
+    try:
+        from app.services.data_engine import data_engine
+        await data_engine.close_all()
+    except Exception:  # noqa: BLE001
+        pass
     # Routine runs whose turns were just interrupted end interrupted now, with
     # their notification, instead of at the next start. Only the scheduler's
     # holder settles runs; then it lets another backend take over.
