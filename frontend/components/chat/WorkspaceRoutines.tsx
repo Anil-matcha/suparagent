@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarClock, ExternalLink, FileText, Loader2, Pause, Pencil, Play, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronRight, FileText, Loader2, Play, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { NewAutomationDialog } from "@/components/automations/NewAutomationDialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Dialog } from "@/components/ui/Dialog";
+import { Switch } from "@/components/ui/Switch";
 import {
   api,
   ApiError,
@@ -12,20 +16,17 @@ import {
   type RoutineRun,
   type Thread,
 } from "@/lib/api";
+import {
+  automationHumanStatus,
+  isProblemRunState,
+  lastWhen,
+  nextWhen,
+  plainWhen,
+  runLine,
+} from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import type { ComposioAccount } from "@/lib/connected-apps";
-import { NewAutomationDialog } from "@/components/automations/NewAutomationDialog";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { Dialog } from "@/components/ui/Dialog";
-import { formatWhen, isActiveRun, nextRunText, routineStatus, runStateTone, triggerLabel } from "@/lib/routines";
-
-const TONE_CLASSES: Record<ReturnType<typeof runStateTone>, string> = {
-  ok: "bg-success/15 text-success border-success/30",
-  warn: "bg-warning/15 text-warning border-warning/30",
-  bad: "bg-danger/15 text-danger border-danger/30",
-  busy: "bg-accent/15 text-accent border-accent/30",
-  muted: "bg-surface text-muted border-line",
-};
+import { formatWhen, isActiveRun, routineStatus, triggerLabel } from "@/lib/routines";
 
 export function WorkspaceRoutines({
   agent,
@@ -145,14 +146,22 @@ export function WorkspaceRoutines({
     }
   };
 
+  const sorted = [...(routines ?? [])].sort(
+    (a, b) =>
+      Number(!a.paused) - Number(!b.paused) ||
+      (a.next_run_at ? Date.parse(a.next_run_at) : Infinity) -
+        (b.next_run_at ? Date.parse(b.next_run_at) : Infinity) ||
+      a.name.localeCompare(b.name)
+  );
+
   return (
     <div className="flex flex-col gap-4">
-      {/* Header card matching reference */}
-      <div className="rounded-card border border-line bg-raised p-4">
+      {/* Header card */}
+      <div className="rounded-xl border border-line bg-raised p-4">
         <div className="flex items-center gap-2">
-          <CalendarClock size={16} className="text-accent" />
-          <h2 className="min-w-0 flex-1 text-sm font-semibold text-ink">Routines</h2>
-          <span className="text-xs text-muted">{routines ? routines.length : 0}</span>
+          <CalendarClock size={16} className="text-accent" aria-hidden="true" />
+          <h2 className="min-w-0 flex-1 text-sm font-medium text-ink">Routines</h2>
+          <span className="text-xs text-muted">{sorted.length}</span>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
@@ -161,133 +170,166 @@ export function WorkspaceRoutines({
               setEditingRoutine(null);
               setCreating(true);
             }}
-            className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-fg shadow-xs hover:brightness-110"
+            className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-fg hover:brightness-110"
           >
-            <Plus size={14} />
+            <Plus size={14} aria-hidden="true" />
             <span>Create routine</span>
           </button>
           <Link
-            href="/automations"
-            className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink hover:bg-hover"
+            href="/automations?tab=activity"
+            className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink hover:bg-hover"
           >
-            <ExternalLink size={13} />
-            <span>Automations</span>
+            <FileText size={13} aria-hidden="true" />
+            <span>Logs</span>
           </Link>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <div role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">
           {error}
         </div>
       )}
 
-      {/* Routine list */}
+      {/* Routine list matching clean card layout */}
       {loading && !routines ? (
-        <div className="flex flex-col items-center justify-center py-12 text-muted">
-          <Loader2 size={18} className="animate-spin text-accent" />
-          <span className="mt-2 text-xs">Loading routines…</span>
+        <div className="flex items-center gap-2 p-3 text-xs text-muted">
+          <Loader2 size={14} className="animate-spin text-accent" />
+          <span>Loading routines…</span>
         </div>
-      ) : routines && routines.length > 0 ? (
-        <div className="space-y-2">
-          {routines.map((routine) => {
-            const status = routineStatus(routine);
-            const tone = runStateTone(status);
+      ) : sorted.length > 0 ? (
+        <div className="space-y-3">
+          {sorted.map((routine) => {
+            const lifecycle = routineStatus(routine);
+            const human = automationHumanStatus(routine);
+            const latest = routine.latest_run;
+            const latestLine = latest ? runLine(latest) : null;
             const isRunning = runningId === routine.id;
 
             return (
-              <div
+              <article
                 key={routine.id}
-                className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3 transition-colors hover:border-line-hover"
+                aria-label={routine.name}
+                className="rounded-xl border border-line bg-surface p-3.5"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-ink text-xs">{routine.name}</span>
-                      <span
-                        className={cn(
-                          "rounded-full border px-2 py-0.5 text-[10px] font-medium capitalize",
-                          TONE_CLASSES[tone],
-                        )}
-                      >
-                        {routine.paused ? "Paused" : status}
-                      </span>
-                      {(routine.failure_streak ?? 0) > 0 && (
-                        <span className="rounded-full border border-danger/30 bg-danger/15 px-1.5 py-0.5 text-[10px] font-medium text-danger">
-                          {routine.failure_streak}× failed
+                <div className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingRoutine(routine);
+                      setCreating(true);
+                    }}
+                    className="min-w-0 flex-1 cursor-pointer text-left hover:text-accent"
+                  >
+                    <span className="block truncate text-[13px] font-semibold text-ink">
+                      {routine.name}
+                    </span>
+                    <span className="mt-1 block text-xs leading-relaxed text-muted">
+                      {agent.name} · {plainWhen(routine)}
+                    </span>
+                  </button>
+                  {lifecycle !== "done" ? (
+                    <Switch
+                      checked={!routine.paused}
+                      aria-label={`Toggle ${routine.name}`}
+                      onChange={() => void togglePause(routine)}
+                    />
+                  ) : (
+                    <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-[10px] text-muted">
+                      Done
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-2 text-xs text-muted">
+                  {routine.paused
+                    ? "Paused"
+                    : routine.next_run_at
+                      ? `Next: ${nextWhen(routine.next_run_at)}`
+                      : routine.schedule_kind === "limit_reset"
+                        ? "Runs when usage limit resets"
+                        : "On demand"}
+                </div>
+
+                <div className="mt-1.5 flex items-start justify-between gap-2">
+                  <div className="min-w-0 text-xs">
+                    {latest && latestLine ? (
+                      <>
+                        <span
+                          className={cn(
+                            "font-medium",
+                            isProblemRunState(latest.state)
+                              ? "text-danger"
+                              : latest.state === "needs_input"
+                                ? "text-warning"
+                                : "text-ink"
+                          )}
+                        >
+                          {latestLine.mark} {latestLine.text}
                         </span>
-                      )}
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-muted">{routine.prompt}</p>
+                        <span className="block text-[11px] text-muted">
+                          {lastWhen(latest.finished_at ?? latest.started_at ?? latest.created_at)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted">Never run</span>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       disabled={isRunning || routine.paused}
-                      onClick={() => runNow(routine.id)}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
-                      title="Run now"
+                      onClick={() => void runNow(routine.id)}
+                      aria-label={`Run ${routine.name} now`}
+                      className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted hover:bg-hover hover:text-ink disabled:opacity-40"
                     >
-                      {isRunning ? <Loader2 size={13} className="animate-spin text-accent" /> : <Play size={13} />}
+                      {isRunning ? <Loader2 size={11} className="animate-spin" /> : <Play size={11} />}
+                      <span>Run</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => togglePause(routine)}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
-                      title={routine.paused ? "Resume routine" : "Pause routine"}
+                      onClick={() => void openHistory(routine)}
+                      aria-label={`Logs for ${routine.name}`}
+                      className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted hover:bg-hover hover:text-ink"
                     >
-                      {routine.paused ? <Play size={13} /> : <Pause size={13} />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingRoutine(routine);
-                        setCreating(true);
-                      }}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
-                      title="Edit routine"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openHistory(routine)}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
-                      title="View execution logs"
-                    >
-                      <FileText size={13} />
+                      <FileText size={11} />
+                      <span>Logs</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPendingDelete(routine)}
-                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-hover hover:text-danger"
-                      title="Delete routine"
+                      aria-label={`Delete ${routine.name}`}
+                      className="flex cursor-pointer items-center rounded-md p-1 text-muted hover:bg-hover hover:text-danger"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={11} />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between border-t border-line/60 pt-2 text-[10px] text-muted">
-                  <span>Next: {nextRunText(routine)}</span>
-                  {routine.last_run_at && <span>Last: {formatWhen(routine.last_run_at, routine.timezone)}</span>}
-                </div>
-              </div>
+                {human.state === "needs-you" && human.reason && (
+                  <p className="mt-2 text-xs text-warning">{human.reason}</p>
+                )}
+              </article>
             );
           })}
         </div>
       ) : (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-card border border-line bg-raised/50 py-10 text-center text-muted">
-          <CalendarClock size={24} className="opacity-40" />
-          <p className="text-xs font-medium text-ink">No routines configured</p>
-          <p className="max-w-xs text-[11px]">
-            Create a recurring schedule, webhook, app trigger, or limit-reset job for {agent.name}.
-          </p>
+        <div className="rounded-xl border border-dashed border-line p-5 text-center text-[13px] text-muted">
+          <CalendarClock size={20} className="mx-auto mb-2 opacity-50" aria-hidden="true" />
+          No routines configured for {agent.name}.
         </div>
       )}
 
-      {/* Full Automation Create / Edit Dialog */}
+      <Link
+        href="/automations"
+        className="inline-flex items-center gap-0.5 self-start text-xs text-accent hover:underline"
+      >
+        <span>Manage all automations</span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </Link>
+
+      {/* Create / Edit Dialog */}
       <NewAutomationDialog
         open={creating}
         onOpenChange={(open) => {
@@ -298,7 +340,7 @@ export function WorkspaceRoutines({
         threads={threads}
         accounts={accounts}
         editing={editingRoutine}
-        preset={editingRoutine ? null : { agentId: agent.id }}
+        preset={editingRoutine ? null : { agentId: agent.id, initialStep: "manual" }}
         onSaved={() => {
           void load();
         }}
@@ -321,8 +363,10 @@ export function WorkspaceRoutines({
       {/* Routine history / runs dialog */}
       <Dialog
         open={historyRoutine !== null}
-        onOpenChange={(open) => { if (!open) setHistoryRoutine(null); }}
-        title={`Execution Logs · ${historyRoutine?.name}`}
+        onOpenChange={(open) => {
+          if (!open) setHistoryRoutine(null);
+        }}
+        title={`Execution Logs · ${historyRoutine?.name ?? ""}`}
       >
         <div className="max-h-[70vh] overflow-y-auto p-4 text-xs">
           {runsLoading ? (
@@ -333,12 +377,17 @@ export function WorkspaceRoutines({
           ) : runs && runs.length > 0 ? (
             <div className="space-y-2">
               {runs.map((run) => (
-                <div key={run.id} className="space-y-1.5 rounded-card border border-line bg-raised/50 p-2.5 text-[11px]">
+                <div
+                  key={run.id}
+                  className="space-y-1.5 rounded-xl border border-line bg-raised/50 p-2.5 text-[11px]"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-ink">
                       Run #{run.id} · {triggerLabel(run.trigger)}
                     </span>
-                    <span className="text-muted">{formatWhen(run.started_at || run.created_at)}</span>
+                    <span className="text-muted">
+                      {formatWhen(run.started_at || run.created_at)}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-muted">
                     <span>
@@ -347,7 +396,10 @@ export function WorkspaceRoutines({
                     </span>
                     <div className="flex items-center gap-2">
                       {run.thread_id && (
-                        <Link href={`/chat?thread=${run.thread_id}`} className="text-accent hover:underline">
+                        <Link
+                          href={`/chat?thread=${run.thread_id}`}
+                          className="text-accent hover:underline"
+                        >
                           Open thread
                         </Link>
                       )}
@@ -355,9 +407,13 @@ export function WorkspaceRoutines({
                         <button
                           type="button"
                           onClick={async () => {
-                            await api.runRoutineNow(historyRoutine.id, {
-                              ...(run.trigger_payload ? { payload: JSON.stringify(run.trigger_payload) } : {}),
-                            }).catch(() => {});
+                            await api
+                              .runRoutineNow(historyRoutine.id, {
+                                ...(run.trigger_payload
+                                  ? { payload: JSON.stringify(run.trigger_payload) }
+                                  : {}),
+                              })
+                              .catch(() => {});
                             await openHistory(historyRoutine);
                           }}
                           className="inline-flex cursor-pointer items-center gap-1 text-accent hover:underline"

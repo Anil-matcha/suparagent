@@ -2,13 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   attentionCountForRoutines,
+  automationHumanStatus,
   automationNeedsAttention,
   automationNormalizedStatus,
+  automationSentence,
+  automationSubtitle,
   automationTriggerKind,
+  doesPhrase,
   filterAutomations,
+  firstRunLine,
+  isNearQuotaLimit,
+  limitResetLabel,
   normalizeImportPayload,
   pauseAllTargets,
+  plainWhen,
+  runLine,
   sortAutomations,
+  sourcePhrase,
+  statusLine,
+  webhookCalls,
 } from "./automations.ts";
 
 function makeRoutine(over = {}) {
@@ -72,4 +84,32 @@ test("filtering, priority sorting, pause-all selection, and import payload norma
   assert.deepEqual(filterAutomations([active, waiting, paused], { agentId: 20 }).map((r) => r.id), [2]);
   assert.deepEqual(pauseAllTargets([active, waiting, paused, done]), [1, 2]);
   assert.equal(normalizeImportPayload({ automations: [{ name: "X" }, { name: "Y" }] }).length, 2);
+});
+
+test("plain-English automation sentences, human statuses, webhook calls, and quota warnings work", () => {
+  const r = makeRoutine({ prompt: "Summarize my unread inbox and post urgent items", schedule_spec: { days: [1, 2, 3, 4, 5], time: "09:00" } });
+  assert.match(plainWhen(r), /Every weekday at 9/);
+  assert.equal(doesPhrase("Please check my calendar in the webhook payload"), "checks your calendar");
+  assert.equal(sourcePhrase("Sales form leads"), "your sales form");
+  assert.match(automationSentence(r, "Coder"), /^Every weekday at 9.*Coder summarizes your unread inbox/);
+  assert.match(automationSubtitle(r, "Coder"), /Every weekday at 9.*· Coder/);
+
+  const waiting = makeRoutine({ latest_run: { id: 3, routine_id: 1, trigger: "schedule", state: "needs_input", scheduled_for: null, thread_id: 9, turn_id: 1, result: null, error: null, waiting_since: "2026-10-18T09:00:00Z", waited_seconds: 5, attempt: 1, retry_of: null, started_at: "2026-10-18T09:00:00Z", finished_at: null, created_at: "2026-10-18T09:00:00Z" } });
+  assert.equal(automationHumanStatus(waiting).fix, "answer");
+  assert.equal(firstRunLine(makeRoutine(), Date.parse("2026-10-18T08:00:00Z"))?.startsWith("First run "), true);
+  assert.match(statusLine(waiting, Date.parse("2026-10-18T10:00:00Z")), /Needs you/);
+  assert.equal(runLine(waiting.latest_run, Date.parse("2026-10-18T10:00:00Z")).mark, "!");
+
+  const calls = webhookCalls([
+    { id: 1, routine_id: 1, outcome: "accepted", status_code: 202, event_name: "push", delivery_id: null, preview: '{"ok":true}', reason: null, run_id: 1, thread_id: 1, created_at: "2026-10-18T10:00:00Z" },
+    { id: 2, routine_id: 1, outcome: "rejected", status_code: 401, event_name: null, delivery_id: null, preview: null, reason: null, run_id: null, thread_id: null, created_at: "2026-10-18T11:00:00Z" },
+  ]);
+  assert.equal(calls[0].reason, "Wrong secret");
+  assert.equal(calls[0].ok, false);
+  assert.equal(calls[1].reason, "Received");
+  assert.equal(calls[1].ok, true);
+
+  const engine = { engine: "claude", name: "Claude", tone: "near", primary_left_percent: 8, resets_at: "2026-10-18T15:40:00Z", due_before_reset: 2, windows: [] };
+  assert.equal(isNearQuotaLimit(engine), true);
+  assert.match(limitResetLabel(engine, Date.parse("2026-10-18T12:00:00Z")), /Claude: 92% used · resets/);
 });

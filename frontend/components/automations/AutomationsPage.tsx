@@ -7,9 +7,8 @@ import {
   ArrowLeft,
   Calendar as CalendarIcon,
   List,
-  PauseCircle,
-  PhoneCall,
-  PlayCircle,
+  Pause,
+  Play,
   Plus,
   Upload,
 } from "lucide-react";
@@ -22,7 +21,6 @@ import {
   NewAutomationDialog,
   type AutomationPreset,
 } from "@/components/automations/NewAutomationDialog";
-import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Dialog } from "@/components/ui/Dialog";
@@ -37,11 +35,10 @@ import {
   type CalendarCall,
   type LimitResetEngine,
   type Routine,
-  type RoutineCalendarEvent,
   type Thread,
 } from "@/lib/api";
 import {
-  attentionCountForRoutines,
+  isUnseenRun,
   normalizeImportPayload,
   pauseAllTargets,
   type AutomationTab,
@@ -51,6 +48,7 @@ import { cn } from "@/lib/cn";
 import { formatWhen } from "@/lib/routines";
 
 const PAUSED_BATCH_STORAGE_KEY = "suparagent.automations.last_paused_batch";
+const FILTER_FROM_COUNT = 9;
 
 function readPausedBatch(): number[] {
   if (typeof window === "undefined") return [];
@@ -102,6 +100,7 @@ export function AutomationsPage({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<AutomationTab>(initialTab);
+  const [agentFilter, setAgentFilter] = useState<number | "all">("all");
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [calls, setCalls] = useState<CalendarCall[]>([]);
   const [limitResets, setLimitResets] = useState<LimitResetEngine[]>([]);
@@ -123,6 +122,7 @@ export function AutomationsPage({
   const [importAgentId, setImportAgentId] = useState<number | null>(null);
   const [pausedBatchIds, setPausedBatchIds] = useState<number[]>(() => readPausedBatch());
   const [busyBulk, setBusyBulk] = useState(false);
+  const [busyRoutineId, setBusyRoutineId] = useState<number | null>(null);
 
   const refreshData = useCallback(async () => {
     const [routineList, callList, resetList] = await Promise.all([
@@ -173,6 +173,16 @@ export function AutomationsPage({
     };
   }, [refreshData]);
 
+  const selectableAgents = useMemo(() => activeAgents(agents), [agents]);
+  const showAgentFilter =
+    tab === "list" &&
+    routines.length >= FILTER_FROM_COUNT &&
+    new Set(routines.map((r) => r.agent_id)).size > 1;
+  const scopedRoutines = useMemo(
+    () => (agentFilter === "all" ? routines : routines.filter((r) => r.agent_id === agentFilter)),
+    [routines, agentFilter]
+  );
+
   const selectedRoutine = useMemo(
     () => routines.find((r) => r.id === selectedRoutineId) ?? null,
     [routines, selectedRoutineId]
@@ -182,15 +192,10 @@ export function AutomationsPage({
     [calls, selectedCallId]
   );
 
-  const attentionCount = useMemo(() => attentionCountForRoutines(routines), [routines]);
-  const limitPausedCount = useMemo(
-    () => routines.filter((r) => Boolean(r.paused_reason)).length,
-    [routines]
-  );
-  const pauseTargets = useMemo(() => pauseAllTargets(routines), [routines]);
+  const pauseTargets = useMemo(() => pauseAllTargets(scopedRoutines), [scopedRoutines]);
   const resumableBatch = useMemo(
-    () => pausedBatchIds.filter((id) => routines.some((r) => r.id === id && r.paused)),
-    [pausedBatchIds, routines]
+    () => pausedBatchIds.filter((id) => scopedRoutines.some((r) => r.id === id && r.paused)),
+    [pausedBatchIds, scopedRoutines]
   );
 
   const handlePauseAll = async () => {
@@ -210,21 +215,8 @@ export function AutomationsPage({
     }
   };
 
-  const handleBulkSelectionPause = async (ids: number[], paused: boolean) => {
-    if (ids.length === 0) return;
-    try {
-      const res = await api.bulkPauseRoutines(ids, paused);
-      toast(`${paused ? "Paused" : "Resumed"} ${res.updated.length} automation(s)`);
-      await refreshData();
-    } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Could not update selected automations.", "danger");
-    }
-  };
-
   const handleResumeBatch = async () => {
-    const targets = resumableBatch.length > 0
-      ? resumableBatch
-      : routines.filter((r) => r.paused).map((r) => r.id);
+    const targets = resumableBatch.length > 0 ? resumableBatch : [];
     if (targets.length === 0) return;
     setBusyBulk(true);
     try {
@@ -237,6 +229,80 @@ export function AutomationsPage({
       toast(err instanceof ApiError ? err.message : "Could not resume automations.", "danger");
     } finally {
       setBusyBulk(false);
+    }
+  };
+
+  const handleRunNow = async (routine: Routine) => {
+    setBusyRoutineId(routine.id);
+    try {
+      await api.runRoutineNow(routine.id);
+      toast(`Started “${routine.name}”`);
+      await refreshData();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not trigger run.", "danger");
+    } finally {
+      setBusyRoutineId(null);
+    }
+  };
+
+  const handleTogglePause = async (routine: Routine) => {
+    setBusyRoutineId(routine.id);
+    try {
+      if (routine.paused) {
+        await api.resumeRoutine(routine.id);
+        writePausedBatch(pausedBatchIds.filter((id) => id !== routine.id));
+        setPausedBatchIds((prev) => prev.filter((id) => id !== routine.id));
+        toast(`Resumed “${routine.name}”`);
+      } else {
+        await api.pauseRoutine(routine.id);
+        toast(`Paused “${routine.name}”`);
+      }
+      await refreshData();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not update routine.", "danger");
+    } finally {
+      setBusyRoutineId(null);
+    }
+  };
+
+  const handleDeleteRoutine = async (routine: Routine) => {
+    try {
+      await api.deleteRoutine(routine.id);
+      if (selectedRoutineId === routine.id) setSelectedRoutineId(null);
+      setPendingDelete(null);
+      toast(`Deleted “${routine.name}”`);
+      await refreshData();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not delete automation.", "danger");
+    }
+  };
+
+  const handleDuplicate = async (routine: Routine) => {
+    try {
+      const copy = await api.duplicateRoutine(routine.id);
+      setSelectedRoutineId(copy.id);
+      toast(`Created copy “${copy.name}”`);
+      await refreshData();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not duplicate automation.", "danger");
+    }
+  };
+
+  const handleExport = async (routine: Routine) => {
+    try {
+      const doc = await api.exportRoutine(routine.id);
+      const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${routine.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "automation"}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast("Exported automation JSON");
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not export automation.", "danger");
     }
   };
 
@@ -257,495 +323,398 @@ export function AutomationsPage({
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      const documents = normalizeImportPayload(parsed);
-      if (documents.length === 0) {
-        toast("JSON file contained no automation documents.", "danger");
+      const parsed = JSON.parse(text) as unknown;
+      const docs = normalizeImportPayload(parsed);
+      if (docs.length === 0) {
+        toast("JSON file contained no automation definitions.", "danger");
         return;
       }
-      const choices = activeAgents(agents);
-      const fallbackPool = choices.length > 0 ? choices : agents;
-      if (fallbackPool.length === 0) {
-        toast("Create an agent first before importing automations.", "danger");
-        return;
-      }
-      if (fallbackPool.length === 1) {
-        await executeImport(fallbackPool[0].id, documents);
+      if (selectableAgents.length === 1) {
+        await executeImport(selectableAgents[0].id, docs);
+      } else if (selectableAgents.length > 1) {
+        setImportAgentId(selectableAgents[0].id);
+        setImportDocs(docs);
       } else {
-        setImportAgentId(fallbackPool[0].id);
-        setImportDocs(documents);
+        toast("Create an agent before importing automations.", "danger");
       }
-    } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Invalid automation JSON file.", "danger");
+    } catch {
+      toast("Could not parse automation JSON file.", "danger");
     }
   };
 
-  const handleSelectCalendarEvent = (ev: RoutineCalendarEvent) => {
-    setSelectedCalendarEventId(ev.id);
-    if (ev.kind === "call" && ev.call_id) {
-      setSelectedRoutineId(null);
-      setSelectedCallId(ev.call_id);
-      return;
-    }
-    if (ev.routine_id) {
-      setSelectedCallId(null);
-      setSelectedRoutineId(ev.routine_id);
-    }
+  const closePanels = () => {
+    setSelectedRoutineId(null);
+    setSelectedCallId(null);
+    setSelectedCalendarEventId(null);
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-canvas text-ink">
-      {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-raised px-4 py-3">
-        <div className="flex items-center gap-3">
-          {onClose ? (
-            <Button size="sm" variant="ghost" icon={<ArrowLeft size={15} />} onClick={onClose}>
-              Back
-            </Button>
-          ) : embedded ? null : (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas text-ink">
+      {/* Clean Top Bar */}
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-line bg-raised px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {!embedded && (
+            <button
+              type="button"
+              onClick={() => (onClose ? onClose() : router.push("/chat"))}
+              aria-label="Back to workspace"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink"
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>Back</span>
+            </button>
+          )}
+          <h1 className="text-[17px] font-semibold text-ink">Automations</h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {showAgentFilter && (
+            <Select
+              aria-label="Filter by agent"
+              value={agentFilter === "all" ? "all" : String(agentFilter)}
+              onChange={(e) =>
+                setAgentFilter(e.target.value === "all" ? "all" : Number(e.target.value))
+              }
+              className="max-w-44"
+            >
+              <option value="all">All agents</option>
+              {selectableAgents.map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          )}
+
+          {tab === "list" && resumableBatch.length > 0 ? (
             <Button
               size="sm"
-              variant="ghost"
-              icon={<ArrowLeft size={15} />}
-              onClick={() => {
-                router.push("/chat");
-              }}
+              loading={busyBulk}
+              icon={<Play size={13} aria-hidden="true" />}
+              onClick={() => void handleResumeBatch()}
             >
-              Chat
+              Resume all
             </Button>
-          )}
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-semibold text-ink">Automations</h1>
-              {attentionCount > 0 && (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger/15 px-1.5 text-[11px] font-semibold text-danger">
-                  {attentionCount}
-                </span>
-              )}
-            </div>
-          </div>
+          ) : tab === "list" && pauseTargets.length >= 2 ? (
+            <Button
+              size="sm"
+              loading={busyBulk}
+              icon={<Pause size={13} aria-hidden="true" />}
+              onClick={() => void handlePauseAll()}
+            >
+              Pause all
+            </Button>
+          ) : null}
 
-          <div className="inline-flex rounded-field border border-line bg-inset p-0.5">
+          <div
+            role="tablist"
+            aria-label="Automations view"
+            className="inline-flex items-center rounded-lg border border-line bg-inset/60 p-0.5"
+          >
             {(
               [
                 ["list", "List", List],
                 ["calendar", "Calendar", CalendarIcon],
                 ["activity", "Activity", Activity],
               ] as const
-            ).map(([id, label, Icon]) => (
+            ).map(([key, label, Icon]) => (
               <button
-                key={id}
+                key={key}
                 type="button"
-                onClick={() => setTab(id)}
+                role="tab"
+                aria-selected={tab === key}
+                onClick={() => {
+                  setTab(key);
+                  if (key !== "calendar") setSelectedCalendarEventId(null);
+                }}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-field px-3 py-1 text-xs font-medium",
-                  tab === id ? "bg-raised text-ink shadow-xs" : "text-muted hover:text-ink"
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors",
+                  tab === key
+                    ? "bg-raised text-ink shadow-xs"
+                    : "text-muted hover:text-ink"
                 )}
               >
                 <Icon size={13} aria-hidden="true" />
-                {label}
+                <span>{label}</span>
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {resumableBatch.length > 0 ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<PlayCircle size={14} />}
-              loading={busyBulk}
-              onClick={handleResumeBatch}
-            >
-              Resume paused ({resumableBatch.length})
-            </Button>
-          ) : pauseTargets.length > 0 ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<PauseCircle size={14} />}
-              loading={busyBulk}
-              onClick={handlePauseAll}
-            >
-              Pause all
-            </Button>
-          ) : routines.some((r) => r.paused) ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<PlayCircle size={14} />}
-              loading={busyBulk}
-              onClick={handleResumeBatch}
-            >
-              Resume all paused
-            </Button>
-          ) : null}
 
           <input
             ref={fileInputRef}
             type="file"
             accept=".json,application/json"
-            onChange={handleImportFile}
             className="hidden"
+            onChange={(e) => void handleImportFile(e)}
           />
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<Upload size={13} aria-hidden="true" />}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Import
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<PhoneCall size={13} aria-hidden="true" />}
-            onClick={() => {
-              setEditingCall(null);
-              setCallPresetIso(null);
-              setCallOpen(true);
-            }}
-          >
-            New call
-          </Button>
+          {tab === "list" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Upload size={13} aria-hidden="true" />}
+              onClick={() => fileInputRef.current?.click()}
+              title="Import automation JSON"
+            >
+              Import
+            </Button>
+          )}
+
           <Button
             size="sm"
             variant="primary"
             icon={<Plus size={14} aria-hidden="true" />}
             onClick={() => {
               setEditingRoutine(null);
-              setPreset(null);
+              setPreset({ initialStep: "chat" });
               setCreateOpen(true);
             }}
           >
-            New automation
+            New
           </Button>
         </div>
       </header>
 
-      {limitPausedCount > 0 && (
-        <div className="border-b border-line px-4 py-2">
-          <Banner tone="warning">
-            {limitPausedCount} automation{limitPausedCount === 1 ? " is" : "s are"} currently paused due to safety, error, or limit conditions. Open details to inspect and resume.
-          </Banner>
-        </div>
-      )}
-
-      {limitResets
-        .filter((lr) => lr.due_before_reset > 0 && Boolean(lr.resets_at))
-        .map((lr) => {
-          const resetMs = lr.resets_at ? Date.parse(lr.resets_at) : Number.NaN;
-          const matchingRoutine = routines.find((r) => {
-            if (r.paused || !r.next_run_at) return false;
-            const ag = agents.find((a) => a.id === r.agent_id);
-            if (!ag?.provider?.startsWith(lr.engine)) return false;
-            return Number.isFinite(resetMs) && Date.parse(r.next_run_at) <= resetMs;
-          });
-          return (
-            <div key={lr.engine} className="border-b border-line px-4 py-2">
-              <Banner tone="warning">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    {lr.name} quota resets {formatWhen(lr.resets_at)} — {lr.due_before_reset} automation
-                    {lr.due_before_reset === 1 ? "" : "s"} due before reset
-                    {lr.tone === "out" ? " (currently exhausted)" : ""}.
-                  </span>
-                  {matchingRoutine && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={async () => {
-                        try {
-                          await api.moveRoutineAfterReset({
-                            routine_id: matchingRoutine.id,
-                            engine: lr.engine,
-                            reset_at: lr.resets_at,
-                          });
-                          toast(`Moved “${matchingRoutine.name}” to after reset`);
-                          await refreshData();
-                        } catch (err) {
-                          toast(err instanceof ApiError ? err.message : "Could not reschedule routine.", "danger");
-                        }
-                      }}
-                    >
-                      Move “{matchingRoutine.name}” after reset
-                    </Button>
-                  )}
-                </div>
-              </Banner>
-            </div>
-          );
-        })}
-
-      {/* Workspace + Resizable Details Drawer Row */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {tab === "list" && (
-            <AutomationList
-              routines={routines}
-              calls={calls}
-              agents={agents}
-              selectedRoutineId={selectedRoutineId}
-              selectedCallId={selectedCallId}
-              onSelectRoutine={(r) => {
-                setSelectedCallId(null);
-                setSelectedRoutineId(r.id);
-              }}
-              onSelectCall={(c) => {
-                setSelectedRoutineId(null);
-                setSelectedCallId(c.id);
-              }}
-              onCreateNew={() => {
-                setEditingRoutine(null);
-                setPreset(null);
-                setCreateOpen(true);
-              }}
-              onEditRoutine={(r) => {
-                setEditingRoutine(r);
-                setPreset(null);
-                setCreateOpen(true);
-              }}
-              onRunNow={async (r) => {
-                try {
-                  await api.runRoutineNow(r.id);
-                  toast(`Started “${r.name}”`);
-                  await refreshData();
-                } catch (err) {
-                  toast(err instanceof ApiError ? err.message : "Could not run automation.", "danger");
-                }
-              }}
-              onTogglePause={async (r) => {
-                try {
-                  if (r.paused) await api.resumeRoutine(r.id);
-                  else await api.pauseRoutine(r.id);
-                  toast(r.paused ? "Automation resumed" : "Automation paused");
-                  await refreshData();
-                } catch (err) {
-                  toast(err instanceof ApiError ? err.message : "Could not update automation.", "danger");
-                }
-              }}
-              onBulkPause={handleBulkSelectionPause}
-              onDuplicate={async (r) => {
-                try {
-                  const dup = await api.duplicateRoutine(r.id);
-                  toast(`Duplicated as “${dup.name}”`);
-                  await refreshData();
-                  setSelectedRoutineId(dup.id);
-                } catch (err) {
-                  toast(err instanceof ApiError ? err.message : "Could not duplicate automation.", "danger");
-                }
-              }}
-              onExport={async (r) => {
-                try {
-                  const doc = await api.exportRoutine(r.id);
-                  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `${r.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "automation"}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                } catch {
-                  toast("Could not export JSON", "danger");
-                }
-              }}
-              onDelete={(r) => setPendingDelete(r)}
-            />
-          )}
-
-          {tab === "calendar" && (
-            <AutomationsCalendar
-              agents={agents}
-              limitResets={limitResets}
-              refreshVersion={refreshVersion}
-              selectedEventId={selectedCalendarEventId}
-              onSelectEvent={handleSelectCalendarEvent}
-              onRefreshParent={refreshData}
-              onRunNow={async (routineId) => {
-                try {
-                  await api.runRoutineNow(routineId);
-                  toast("Run started");
-                  await refreshData();
-                } catch (err) {
-                  toast(err instanceof ApiError ? err.message : "Could not run automation.", "danger");
-                }
-              }}
-              onTogglePause={async (routineId, currentlyPaused) => {
-                try {
-                  if (currentlyPaused) await api.resumeRoutine(routineId);
-                  else await api.pauseRoutine(routineId);
-                  toast(currentlyPaused ? "Automation resumed" : "Automation paused");
-                  await refreshData();
-                } catch (err) {
-                  toast(err instanceof ApiError ? err.message : "Could not update automation.", "danger");
-                }
-              }}
-              onOpenThread={onOpenThread}
-              onOpenNewAutomation={(nextPreset) => {
-                setEditingRoutine(null);
-                setPreset(nextPreset);
-                setCreateOpen(true);
-              }}
-              onOpenNewCall={(atIso) => {
-                setEditingCall(null);
-                setCallPresetIso(atIso ?? null);
-                setCallOpen(true);
-              }}
-            />
-          )}
-
-          {tab === "activity" && (
-            <GlobalActivityView
-              routines={routines}
-              agents={agents}
-              refreshVersion={refreshVersion}
-              onSelectRoutineId={(id) => {
-                setSelectedCallId(null);
-                setSelectedRoutineId(id);
-              }}
-              onOpenThread={onOpenThread}
-              onRunsChanged={refreshData}
-            />
-          )}
-        </main>
-
-        {(selectedRoutine || selectedCall) && (
-          <AutomationDetailsPanel
-            routine={selectedRoutine}
-            call={selectedCall}
+      {/* Main Content + Right Details Drawer */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {tab === "list" && (
+          <AutomationList
+            routines={routines}
+            calls={calls}
             agents={agents}
-            onClose={() => {
-              setSelectedRoutineId(null);
+            limitResets={limitResets}
+            agentFilter={agentFilter}
+            selectedRoutineId={selectedRoutineId}
+            selectedCallId={selectedCallId}
+            busyRoutineId={busyRoutineId}
+            onSelectRoutine={(r) => {
               setSelectedCallId(null);
-              setSelectedCalendarEventId(null);
+              setSelectedRoutineId(r.id);
+              if (r.latest_run && isUnseenRun(r.latest_run)) {
+                void api.markRoutineRunSeen(r.latest_run.id).catch(() => {});
+              }
+            }}
+            onSelectCall={(c) => {
+              setSelectedRoutineId(null);
+              setSelectedCallId(c.id);
+            }}
+            onCreateNew={() => {
+              setEditingRoutine(null);
+              setPreset({ initialStep: "chat" });
+              setCreateOpen(true);
+            }}
+            onTryExample={(examplePrompt) => {
+              setEditingRoutine(null);
+              setPreset({ initialStep: "chat", initialChatGoal: examplePrompt });
+              setCreateOpen(true);
             }}
             onEditRoutine={(r) => {
               setEditingRoutine(r);
               setPreset(null);
               setCreateOpen(true);
             }}
-            onEditCall={(c) => {
-              setEditingCall(c);
-              setCallPresetIso(null);
+            onRunNow={(r) => void handleRunNow(r)}
+            onTogglePause={(r) => void handleTogglePause(r)}
+            onOpenThread={onOpenThread}
+            onOpenSettings={(section) =>
+              router.push(section ? `/settings?tab=${encodeURIComponent(section)}` : "/settings")
+            }
+            onReconnectApps={() => router.push("/apps")}
+            onMovedAfterReset={refreshData}
+          />
+        )}
+
+        {tab === "calendar" && (
+          <AutomationsCalendar
+            agents={agents}
+            routines={routines}
+            threads={threads}
+            limitResets={limitResets}
+            refreshVersion={refreshVersion}
+            selectedEventId={selectedCalendarEventId}
+            onSelectEvent={(ev) => {
+              setSelectedCalendarEventId(ev.id);
+              if (ev.kind === "call" && ev.call_id) {
+                setSelectedRoutineId(null);
+                setSelectedCallId(ev.call_id);
+              } else if (ev.routine_id) {
+                setSelectedCallId(null);
+                setSelectedRoutineId(ev.routine_id);
+                void api.markAllRoutineRunsSeen(ev.routine_id).catch(() => {});
+              }
+            }}
+            onOpenNewAutomation={(nextPreset) => {
+              setEditingRoutine(null);
+              setPreset({ initialStep: "manual", ...nextPreset });
+              setCreateOpen(true);
+            }}
+            onEditRoutine={(r) => {
+              setEditingRoutine(r);
+              setPreset(null);
+              setCreateOpen(true);
+            }}
+            onOpenNewCall={(atIso) => {
+              setEditingCall(null);
+              setCallPresetIso(atIso ?? null);
               setCallOpen(true);
             }}
-            onRefresh={refreshData}
-            onDeletedRoutine={(id) => {
-              if (selectedRoutineId === id) setSelectedRoutineId(null);
-              refreshData();
+            onRefreshParent={refreshData}
+            onRunNow={async (id) => {
+              const target = routines.find((r) => r.id === id);
+              if (target) await handleRunNow(target);
+            }}
+            onTogglePause={async (id) => {
+              const target = routines.find((r) => r.id === id);
+              if (target) await handleTogglePause(target);
             }}
             onOpenThread={onOpenThread}
-            onOpenRoom={onOpenRoom}
           />
+        )}
+
+        {tab === "activity" && (
+          <GlobalActivityView
+            routines={routines}
+            agents={agents}
+            refreshVersion={refreshVersion}
+            onSelectRoutineId={(id) => {
+              setSelectedCallId(null);
+              setSelectedRoutineId(id);
+            }}
+            onOpenThread={onOpenThread}
+            onRunsChanged={() => void refreshData()}
+          />
+        )}
+
+        {(selectedRoutine || selectedCall) && (
+          <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl lg:static lg:shadow-none">
+            <AutomationDetailsPanel
+              routine={selectedRoutine}
+              call={selectedCall}
+              agents={agents}
+              onClose={closePanels}
+              onEditRoutine={(r) => {
+                setEditingRoutine(r);
+                setPreset(null);
+                setCreateOpen(true);
+              }}
+              onEditCall={(c) => {
+                setEditingCall(c);
+                setCallPresetIso(null);
+                setCallOpen(true);
+              }}
+              onRefresh={refreshData}
+              onDuplicateRoutine={(r) => void handleDuplicate(r)}
+              onExportRoutine={(r) => void handleExport(r)}
+              onDeletedRoutine={(id) => {
+                if (selectedRoutineId === id) setSelectedRoutineId(null);
+                void refreshData();
+              }}
+              onOpenThread={onOpenThread}
+              onOpenRoom={onOpenRoom}
+              onOpenSettings={(section) =>
+                router.push(section ? `/settings?tab=${encodeURIComponent(section)}` : "/settings")
+              }
+              onReconnectApps={() => router.push("/apps")}
+            />
+          </div>
         )}
       </div>
 
+      {/* Create / Edit Routine Modal */}
       <NewAutomationDialog
         open={createOpen}
-        onOpenChange={setCreateOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) {
+            setEditingRoutine(null);
+            setPreset(null);
+          }
+        }}
         agents={agents}
         threads={threads}
         accounts={accounts}
         editing={editingRoutine}
         preset={preset}
-        onSaved={(saved) => {
-          refreshData();
+        onSaved={(saved, created) => {
           setSelectedCallId(null);
           setSelectedRoutineId(saved.id);
+          if (created && tab === "calendar" && saved.next_run_at) {
+            toast(`Scheduled on calendar for ${formatWhen(saved.next_run_at, saved.timezone)}`);
+          }
+          void refreshData();
         }}
         onOpenCallModal={() => {
           setEditingCall(null);
-          setCallPresetIso(preset?.atIso ?? null);
+          setCallPresetIso(null);
           setCallOpen(true);
         }}
         onOpenChatWithAgent={onOpenChatWithAgent}
       />
 
-      {callOpen && (
-        <CalendarCallEditor
-          key={`${editingCall?.id ?? "new"}:${callPresetIso ?? ""}`}
-          open={callOpen}
-          onOpenChange={setCallOpen}
-          agents={agents}
-          editing={editingCall}
-          presetAtIso={callPresetIso}
-          onSaved={(saved) => {
-            refreshData();
-            setSelectedRoutineId(null);
-            setSelectedCallId(saved.id);
-          }}
-          onDeleted={(callId) => {
-            if (selectedCallId === callId) setSelectedCallId(null);
-            refreshData();
-          }}
-          onOpenRoom={onOpenRoom}
-        />
-      )}
-
-      <Dialog
-        open={Boolean(importDocs)}
+      {/* Create / Edit Multi-Agent Call Modal */}
+      <CalendarCallEditor
+        open={callOpen}
         onOpenChange={(open) => {
-          if (!open) setImportDocs(null);
+          setCallOpen(open);
+          if (!open) {
+            setEditingCall(null);
+            setCallPresetIso(null);
+          }
         }}
-        title="Import automations"
-        description={`Choose which agent should own the ${importDocs?.length ?? 0} imported automation(s). Imported automations start paused for review.`}
-        size="sm"
-      >
-        {importDocs && (
-          <div className="space-y-4">
-            <label className="block space-y-1 text-xs">
-              <span className="font-medium text-ink">Target agent</span>
-              <Select
-                value={importAgentId ? String(importAgentId) : ""}
-                onChange={(e) => setImportAgentId(Number(e.target.value))}
-                aria-label="Target agent for import"
-              >
-                {(activeAgents(agents).length > 0 ? activeAgents(agents) : agents).map((ag) => (
-                  <option key={ag.id} value={String(ag.id)}>
-                    {ag.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <div className="flex justify-end gap-2">
-              <Button onClick={() => setImportDocs(null)}>Cancel</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (importAgentId && importDocs) void executeImport(importAgentId, importDocs);
-                }}
-              >
-                Import ({importDocs.length})
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
+        agents={agents}
+        editing={editingCall}
+        presetAtIso={callPresetIso}
+        onSaved={(saved) => {
+          setSelectedRoutineId(null);
+          setSelectedCallId(saved.id);
+          void refreshData();
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}
-        onOpenChange={(open) => {
-          if (!open) setPendingDelete(null);
-        }}
-        title={pendingDelete ? `Delete “${pendingDelete.name}”?` : "Delete automation?"}
-        description="This removes future schedules and webhooks. Past threads remain untouched."
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+        title={`Delete “${pendingDelete?.name ?? ""}”?`}
+        description="Deletes future schedules and its webhook address. Past chat transcripts stay intact."
         confirmLabel="Delete"
         danger
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          const targetId = pendingDelete.id;
-          try {
-            await api.deleteRoutine(targetId);
-            setPendingDelete(null);
-            if (selectedRoutineId === targetId) setSelectedRoutineId(null);
-            toast("Automation deleted");
-            await refreshData();
-          } catch (err) {
-            toast(err instanceof ApiError ? err.message : "Could not delete automation.", "danger");
-          }
+        onConfirm={() => {
+          if (pendingDelete) void handleDeleteRoutine(pendingDelete);
         }}
       />
+
+      <Dialog
+        open={Boolean(importDocs)}
+        onOpenChange={(open) => !open && setImportDocs(null)}
+        title={`Import ${importDocs?.length ?? 0} automation(s)`}
+        description="Choose which agent owns the imported automations."
+        size="sm"
+      >
+        <div className="space-y-4">
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium text-ink">Assign to agent</span>
+            <Select
+              value={importAgentId ? String(importAgentId) : ""}
+              onChange={(e) => setImportAgentId(Number(e.target.value))}
+            >
+              {selectableAgents.map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setImportDocs(null)}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!importAgentId || !importDocs}
+              onClick={() => importAgentId && importDocs && void executeImport(importAgentId, importDocs)}
+            >
+              Import
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

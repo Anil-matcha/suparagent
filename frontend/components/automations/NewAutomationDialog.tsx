@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MessageSquare, PhoneCall, Sparkles } from "lucide-react";
+import { ArrowLeft, CalendarClock, Sparkles, Webhook, Zap } from "lucide-react";
 import { AppEventEditor, buildMultiAppPayload, multiAppDraftOf, type MultiAppEventDraft } from "@/components/automations/AppEventEditor";
 import { CronScheduleFields } from "@/components/automations/CronScheduleFields";
 import { WebhookTriggerEditor, parseWebhookFilterJson, type WebhookDraft } from "@/components/automations/WebhookTriggerEditor";
@@ -27,6 +27,7 @@ import {
   type SchedulePreview,
   type Thread,
 } from "@/lib/api";
+import { saveStoredWebhookCredential } from "@/lib/webhook-credentials";
 import { collaboration, type Room } from "@/lib/collaboration";
 import {
   appEventDraftOf,
@@ -58,6 +59,11 @@ export type AutomationPreset = {
   scheduleTime?: string | null;
   scheduleDays?: number[];
   durationMinutes?: number;
+  initialStep?: "chat" | "choose" | "manual";
+  initialChatGoal?: string;
+  initialName?: string;
+  initialPrompt?: string;
+  resultsThreadId?: number | null;
 };
 
 type TriggerCategory = "schedule" | "webhook" | "app_event" | "limit_reset";
@@ -111,18 +117,13 @@ export function NewAutomationDialog({
   onOpenCallModal?: () => void;
   onOpenChatWithAgent?: (agentId: number, draftPrompt: string) => void;
 }) {
-  const formKey = `${open ? "open" : "closed"}:${editing?.id ?? "new"}:${preset?.triggerCategory ?? ""}:${preset?.agentId ?? ""}:${preset?.atIso ?? ""}`;
+  const formKey = `${open ? "open" : "closed"}:${editing?.id ?? "new"}:${preset?.initialStep ?? ""}:${preset?.triggerCategory ?? ""}:${preset?.agentId ?? ""}:${preset?.atIso ?? ""}:${preset?.initialChatGoal ?? ""}`;
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       title={editing ? `Edit “${editing.name}”` : "New automation"}
-      description={
-        editing
-          ? "Adjust schedule, triggers, limits, or app permissions."
-          : "Set up a scheduled task, webhook listener, app trigger, or rate-limit reset job."
-      }
-      size="wide"
+      size={editing || preset?.initialStep === "manual" || preset?.atIso || preset?.triggerCategory ? "wide" : "md"}
     >
       {open && (
         <NewAutomationForm
@@ -168,14 +169,26 @@ function NewAutomationForm({
   const selectable = activeAgents(agents);
   const firstAgentId = editing?.agent_id ?? preset?.agentId ?? selectable[0]?.id ?? null;
 
-  const [entryMode, setEntryMode] = useState<"manual" | "chat">("manual");
-  const [chatGoal, setChatGoal] = useState("");
+  const initialStep: "chat" | "choose" | "manual" =
+    editing || preset?.initialStep === "manual" || preset?.atIso || preset?.triggerCategory
+      ? (preset?.initialStep ?? "manual")
+      : (preset?.initialStep ?? "chat");
+
+  const [entryMode, setEntryMode] = useState<"chat" | "choose" | "manual">(initialStep);
+  const [setupChoice, setSetupChoice] = useState<"schedule" | "app_event" | "webhook">(
+    preset?.triggerCategory === "app_event"
+      ? "app_event"
+      : preset?.triggerCategory === "webhook"
+        ? "webhook"
+        : "schedule"
+  );
+  const [chatGoal, setChatGoal] = useState(preset?.initialChatGoal ?? "");
   const [triggerCategory, setTriggerCategory] = useState<TriggerCategory>(() => initialCategory(editing, preset));
   const [advanced, setAdvanced] = useState<boolean>(Boolean(editing));
 
-  const [name, setName] = useState(editing?.name ?? "");
+  const [name, setName] = useState(editing?.name ?? preset?.initialName ?? "");
   const [agentId, setAgentId] = useState<number | null>(firstAgentId);
-  const [prompt, setPrompt] = useState(editing?.prompt ?? "");
+  const [prompt, setPrompt] = useState(editing?.prompt ?? preset?.initialPrompt ?? "");
   const [schedule, setSchedule] = useState<ScheduleDraft>(() => initialSchedule(editing, preset));
   const [durationMinutes, setDurationMinutes] = useState(
     String(editing?.duration_minutes ?? preset?.durationMinutes ?? 30)
@@ -232,7 +245,9 @@ function NewAutomationForm({
     editing?.delivery_mode === "post" ? "post" : "run"
   );
   const [sameConversation, setSameConversation] = useState(Boolean(editing?.same_conversation));
-  const [resultsThreadId, setResultsThreadId] = useState<number | null>(editing?.results_thread_id ?? null);
+  const [resultsThreadId, setResultsThreadId] = useState<number | null>(
+    editing?.results_thread_id ?? preset?.resultsThreadId ?? null
+  );
   const [groupId, setGroupId] = useState<number | null>(editing?.group_id ?? null);
   const [quietReporting, setQuietReporting] = useState(Boolean(editing?.quiet_reporting));
   const [quietWindowOn, setQuietWindowOn] = useState(Boolean(editing?.quiet_window));
@@ -445,6 +460,7 @@ function NewAutomationForm({
         saved = await api.updateRoutine(editing.id, payload);
         if (triggerCategory === "webhook" && !saved.webhook_enabled) {
           const wh = await api.enableRoutineWebhook(saved.id);
+          saveStoredWebhookCredential({ routineId: saved.id, path: wh.path, secret: wh.secret });
           saved = wh.routine;
         } else if (triggerCategory !== "webhook" && editing.webhook_enabled && saved.webhook_enabled) {
           saved = await api.disableRoutineWebhook(saved.id);
@@ -453,8 +469,9 @@ function NewAutomationForm({
         saved = await api.createRoutine(payload);
         if (triggerCategory === "webhook" && !saved.webhook_enabled) {
           const wh = await api.enableRoutineWebhook(saved.id);
+          saveStoredWebhookCredential({ routineId: saved.id, path: wh.path, secret: wh.secret });
           saved = wh.routine;
-          toast("Automation created with webhook enabled — copy the secret in Details");
+          toast("Webhook automation created — click “Copy webhook address” to use it");
         } else {
           toast("Automation created");
         }
@@ -468,58 +485,49 @@ function NewAutomationForm({
     }
   };
 
+  const applyManualSetupChoice = (choice: "schedule" | "app_event" | "webhook") => {
+    setError(null);
+    setTriggerCategory(choice);
+    if (chatGoal.trim() && !prompt.trim()) {
+      setPrompt(chatGoal.trim());
+    }
+    if (choice === "schedule" && schedule.kind === "manual") {
+      setSchedule((prev) => ({ ...prev, kind: "weekdays" }));
+    }
+    setEntryMode("manual");
+  };
+
   return (
     <div className="space-y-4">
-      {!editing && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-          <div className="inline-flex rounded-field border border-line bg-inset p-0.5">
-            <button
-              type="button"
-              onClick={() => setEntryMode("manual")}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-field px-3 py-1 text-xs font-medium ${
-                entryMode === "manual" ? "bg-raised text-ink shadow-xs" : "text-muted hover:text-ink"
-              }`}
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              Set up yourself
-            </button>
-            <button
-              type="button"
-              onClick={() => setEntryMode("chat")}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-field px-3 py-1 text-xs font-medium ${
-                entryMode === "chat" ? "bg-raised text-ink shadow-xs" : "text-muted hover:text-ink"
-              }`}
-            >
-              <MessageSquare size={13} aria-hidden="true" />
-              Describe in chat
-            </button>
-          </div>
-          {onOpenCallModal && (
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<PhoneCall size={14} aria-hidden="true" />}
-              onClick={() => {
-                onClose();
-                onOpenCallModal();
-              }}
-            >
-              Schedule a multi-agent call…
-            </Button>
-          )}
-        </div>
-      )}
-
       {error && <Banner tone="danger">{error}</Banner>}
 
       {!editing && entryMode === "chat" ? (
         <div className="space-y-4">
-          <label className="block space-y-1.5 text-sm">
-            <span className="font-medium text-ink">Choose agent</span>
+          <textarea
+            rows={4}
+            autoFocus
+            value={chatGoal}
+            onChange={(e) => setChatGoal(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && chatGoal.trim() && agentId) {
+                e.preventDefault();
+                handleAskInChat();
+              }
+            }}
+            placeholder="Every weekday at 9 AM, check my inbox and summarize anything urgent."
+            className="w-full resize-y rounded-xl border border-line bg-inset/50 px-3.5 py-3 text-sm leading-relaxed text-ink outline-none placeholder:text-muted focus:border-accent"
+          />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-xs font-medium text-muted" htmlFor="new-automation-chat-agent">
+              With
+            </label>
             <Select
+              id="new-automation-chat-agent"
               value={agentId ? String(agentId) : ""}
               onChange={(e) => setAgentId(Number(e.target.value))}
-              aria-label="Agent for conversational setup"
+              aria-label="Agent for automation"
+              className="min-w-44 flex-1"
             >
               {selectable.map((agent) => (
                 <option key={agent.id} value={String(agent.id)}>
@@ -527,26 +535,135 @@ function NewAutomationForm({
                 </option>
               ))}
             </Select>
-          </label>
-          <label className="block space-y-1.5 text-sm">
-            <span className="font-medium text-ink">What should happen automatically?</span>
-            <textarea
-              rows={5}
-              value={chatGoal}
-              onChange={(e) => setChatGoal(e.target.value)}
-              placeholder="Every Monday and Thursday at 9:00 AM, check open issues assigned to me, group them by urgency, and summarize blockers."
-              className="w-full rounded-field border border-line bg-raised px-3 py-2 text-sm text-ink"
-            />
-          </label>
-          <div className="flex justify-end gap-2">
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setEntryMode("choose");
+              }}
+              className="mr-auto cursor-pointer text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline"
+            >
+              Set up yourself
+            </button>
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" onClick={handleAskInChat}>
-              Open in chat
+            <Button
+              variant="primary"
+              disabled={!chatGoal.trim() || !agentId}
+              onClick={handleAskInChat}
+            >
+              Send
+            </Button>
+          </div>
+        </div>
+      ) : !editing && entryMode === "choose" ? (
+        <div className="space-y-4">
+          <p className="text-xs text-muted">Choose how this automation starts.</p>
+          <div className="space-y-2" role="radiogroup" aria-label="Trigger kind">
+            {(
+              [
+                {
+                  kind: "schedule" as const,
+                  title: "On a schedule",
+                  description: "Run daily, weekly, on an interval, once, or when usage resets.",
+                  icon: CalendarClock,
+                },
+                {
+                  kind: "app_event" as const,
+                  title: "When an app event happens",
+                  description: "Start automatically when an event arrives from a connected app.",
+                  icon: Zap,
+                },
+                {
+                  kind: "webhook" as const,
+                  title: "When a webhook arrives",
+                  description: "Trigger when another app or script sends a request to your URL.",
+                  icon: Webhook,
+                },
+              ]
+            ).map(({ kind, title, description, icon: Icon }) => {
+              const selected = setupChoice === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setSetupChoice(kind)}
+                  className={`flex w-full cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
+                    selected
+                      ? "border-accent bg-accent/10"
+                      : "border-line bg-inset/40 hover:bg-hover"
+                  }`}
+                >
+                  <Icon
+                    size={17}
+                    aria-hidden="true"
+                    className={`mt-0.5 shrink-0 ${selected ? "text-accent" : "text-muted"}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-ink">{title}</div>
+                    <div className="mt-0.5 text-xs text-muted">{description}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          {onOpenCallModal && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenCallModal();
+              }}
+              className="cursor-pointer text-xs text-muted underline-offset-4 hover:text-ink hover:underline"
+            >
+              Or schedule a multi-agent call…
+            </button>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<ArrowLeft size={14} aria-hidden="true" />}
+              onClick={() => setEntryMode("chat")}
+              className="mr-auto"
+            >
+              Back
+            </Button>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button
+              variant="primary"
+              onClick={() => applyManualSetupChoice(setupChoice)}
+            >
+              Continue
             </Button>
           </div>
         </div>
       ) : (
         <>
+          {!editing && (
+            <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setEntryMode("choose")}
+                className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted hover:text-ink"
+              >
+                <ArrowLeft size={13} aria-hidden="true" />
+                Change trigger type
+              </button>
+              <button
+                type="button"
+                onClick={() => setEntryMode("chat")}
+                className="inline-flex cursor-pointer items-center gap-1 text-muted hover:text-ink"
+              >
+                <Sparkles size={12} aria-hidden="true" />
+                Describe in chat
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block space-y-1 text-xs">
               <span className="font-medium text-ink">Automation name</span>

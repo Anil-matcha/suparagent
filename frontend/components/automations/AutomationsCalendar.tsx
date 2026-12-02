@@ -1,13 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, PanelLeft, PhoneCall, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { ChevronLeft, ChevronRight, GripVertical, PauseCircle, PanelLeft, PhoneCall, Plus } from "lucide-react";
 import { CalendarGrid } from "@/components/automations/CalendarGrid";
 import {
   CalendarSidebar,
   type CalendarVisibilityFilter,
 } from "@/components/automations/CalendarSidebar";
 import type { AutomationPreset } from "@/components/automations/NewAutomationDialog";
+import { PausedListModal } from "@/components/automations/PausedListModal";
+import {
+  QuickComposer,
+  type QuickComposerSeed,
+} from "@/components/automations/QuickComposer";
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -17,18 +22,24 @@ import {
   api,
   type Agent,
   type LimitResetEngine,
+  type Routine,
   type RoutineCalendarEvent,
+  type Thread,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { identityVar } from "@/lib/identity";
 import {
   addDays,
   formatDateKey,
+  formatMinutesAsTime,
   formatTimeDisplay,
   getMonthGridDays,
   getWeekDays,
   groupEventsByDay,
+  isDraggableCalendarEvent,
   isTimeRangeInPast,
   localDateTimeToUtcIso,
+  minutesFromMidnight,
 } from "@/lib/routine-calendar";
 import { browserTimezone } from "@/lib/routines";
 
@@ -36,11 +47,14 @@ type CalendarViewMode = "day" | "week" | "month";
 
 export function AutomationsCalendar({
   agents,
+  routines = [],
+  threads = [],
   limitResets = [],
   refreshVersion,
   selectedEventId,
   onSelectEvent,
   onOpenNewAutomation,
+  onEditRoutine,
   onOpenNewCall,
   onRefreshParent,
   onRunNow,
@@ -48,11 +62,14 @@ export function AutomationsCalendar({
   onOpenThread,
 }: {
   agents: readonly Agent[];
+  routines?: readonly Routine[];
+  threads?: readonly Thread[];
   limitResets?: readonly LimitResetEngine[];
   refreshVersion: number;
   selectedEventId?: string | null;
   onSelectEvent: (event: RoutineCalendarEvent) => void;
   onOpenNewAutomation: (preset: AutomationPreset) => void;
+  onEditRoutine?: (routine: Routine) => void;
   onOpenNewCall: (presetAtIso?: string | null) => void;
   onRefreshParent?: () => Promise<void> | void;
   onRunNow?: (routineId: number) => Promise<void> | void;
@@ -66,6 +83,8 @@ export function AutomationsCalendar({
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [monthCursor, setMonthCursor] = useState<Date>(() => new Date());
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [quickSeed, setQuickSeed] = useState<QuickComposerSeed | null>(null);
+  const [pausedOpen, setPausedOpen] = useState(false);
   const [pendingSeriesMove, setPendingSeriesMove] = useState<{
     event: RoutineCalendarEvent;
     targetIso: string;
@@ -117,7 +136,7 @@ export function AutomationsCalendar({
       setCalendarError(
         err instanceof ApiError
           ? err.status === 404
-            ? "Calendar endpoint unavailable on the running backend (restart the app backend to apply updates)."
+            ? "Calendar endpoint unavailable on the running backend."
             : err.message
           : "Could not load calendar events."
       );
@@ -148,7 +167,7 @@ export function AutomationsCalendar({
           setCalendarError(
             err instanceof ApiError
               ? err.status === 404
-                ? "Calendar endpoint unavailable on the running backend (restart the app backend to apply updates)."
+                ? "Calendar endpoint unavailable on the running backend."
                 : err.message
               : "Could not load calendar events."
           );
@@ -179,6 +198,11 @@ export function AutomationsCalendar({
     return counts;
   }, [filteredEvents, timeZone]);
 
+  const pausedRoutines = useMemo(
+    () => routines.filter((r) => r.paused),
+    [routines]
+  );
+
   const shiftAnchor = (delta: number) => {
     setAnchorDate((prev) => {
       if (view === "day") return addDays(prev, delta);
@@ -192,14 +216,38 @@ export function AutomationsCalendar({
   const performMoveEvent = async (event: RoutineCalendarEvent, targetIso: string) => {
     try {
       if (event.kind === "call" && event.call_id) {
-        await api.updateCalendarCall(event.call_id, {
-          schedule_kind: "once",
-          schedule_spec: { at: targetIso },
-          timezone: timeZone,
-        });
+        const targetMins = minutesFromMidnight(targetIso, timeZone);
+        const targetTime = formatMinutesAsTime(targetMins);
+        const targetDow = new Date(targetIso).getDay();
+        if (event.schedule_kind === "daily") {
+          await api.updateCalendarCall(event.call_id, {
+            schedule_kind: "daily",
+            schedule_spec: { time: targetTime },
+            timezone: timeZone,
+          });
+        } else if (event.schedule_kind === "weekdays") {
+          await api.updateCalendarCall(event.call_id, {
+            schedule_kind: "weekdays",
+            schedule_spec: { days: [targetDow], time: targetTime },
+            timezone: timeZone,
+          });
+        } else {
+          await api.updateCalendarCall(event.call_id, {
+            schedule_kind: "once",
+            schedule_spec: { at: targetIso },
+            timezone: timeZone,
+          });
+        }
         toast(`Moved call “${event.title}”`);
       } else if (event.kind === "routine" && event.routine_id) {
-        await api.moveRoutine(event.routine_id, targetIso, event.at);
+        if (event.schedule_kind === "limit_reset") {
+          await api.updateRoutine(event.routine_id, {
+            schedule_kind: "once",
+            schedule_spec: { at: targetIso },
+          });
+        } else {
+          await api.moveRoutine(event.routine_id, targetIso, event.at);
+        }
         toast(`Rescheduled “${event.title}”`);
       }
       await fetchCalendar();
@@ -215,15 +263,35 @@ export function AutomationsCalendar({
       return;
     }
     if (
-      event.kind === "routine" &&
-      event.routine_id &&
+      (event.kind === "routine" || event.kind === "call") &&
       event.schedule_kind &&
-      event.schedule_kind !== "once"
+      event.schedule_kind !== "once" &&
+      event.schedule_kind !== "limit_reset"
     ) {
       setPendingSeriesMove({ event, targetIso });
       return;
     }
     await performMoveEvent(event, targetIso);
+  };
+
+  const handleDropEventOnDate = (event: RoutineCalendarEvent, dateKey: string) => {
+    const origMins = minutesFromMidnight(event.at, timeZone);
+    const targetIso = localDateTimeToUtcIso(dateKey, origMins, timeZone);
+    void handleDropCalendarEvent(event, targetIso);
+  };
+
+  const handleDropAgentOnDate = (agentId: number, dateKey: string) => {
+    const atIso = localDateTimeToUtcIso(dateKey, 9 * 60, timeZone);
+    const weekday = new Date(`${dateKey}T09:00:00`).getDay();
+    setQuickSeed({
+      kind: "routine",
+      atIso,
+      dateKey,
+      hhmm: "09:00",
+      weekday,
+      durationMinutes: 30,
+      agentIds: [agentId],
+    });
   };
 
   const handleResizeCall = async (callId: number, durationMinutes: number) => {
@@ -282,9 +350,9 @@ export function AutomationsCalendar({
   }, [view, anchorDate, visibleDays]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Calendar Header Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-raised px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-raised px-4 py-2.5">
         <div className="flex items-center gap-2">
           <Button
             size="sm"
@@ -312,6 +380,17 @@ export function AutomationsCalendar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {pausedRoutines.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<PauseCircle size={13} aria-hidden="true" />}
+              onClick={() => setPausedOpen(true)}
+            >
+              Paused ({pausedRoutines.length})
+            </Button>
+          )}
+
           <div className="inline-flex rounded-field border border-line bg-inset p-0.5">
             {(["day", "week", "month"] as const).map((mode) => (
               <button
@@ -341,6 +420,7 @@ export function AutomationsCalendar({
             icon={<Plus size={13} aria-hidden="true" />}
             onClick={() =>
               onOpenNewAutomation({
+                initialStep: "manual",
                 triggerCategory: "schedule",
                 scheduleKind: "weekdays",
                 agentId: filter.agentId !== "all" ? filter.agentId : undefined,
@@ -371,8 +451,8 @@ export function AutomationsCalendar({
         </div>
       )}
 
-      {/* Body: Left mini-calendar/filters + Main Day/Week/Month grid */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Body */}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {sidebarOpen && (
           <CalendarSidebar
             selectedDate={anchorDate}
@@ -385,11 +465,32 @@ export function AutomationsCalendar({
             onChangeMonth={setMonthCursor}
             eventCountsByDay={eventCountsByDay}
             agents={agents}
+            limitResets={limitResets}
             filter={filter}
             onChangeFilter={setFilter}
             onQuickScheduleAgent={(agentId) =>
-              onOpenNewAutomation({ agentId, triggerCategory: "schedule", scheduleKind: "weekdays" })
+              onOpenNewAutomation({
+                initialStep: "manual",
+                agentId,
+                triggerCategory: "schedule",
+                scheduleKind: "weekdays",
+              })
             }
+            onDropEventOnDate={handleDropEventOnDate}
+            onDropAgentOnDate={handleDropAgentOnDate}
+            onDropAgentLimitReset={(agentId, engine, engineName) =>
+              setQuickSeed({
+                kind: "routine",
+                atIso: new Date().toISOString(),
+                dateKey: formatDateKey(new Date(), timeZone),
+                hhmm: "09:00",
+                weekday: new Date().getDay(),
+                durationMinutes: 30,
+                agentIds: [agentId],
+                limitReset: { engine: engine ?? "claude", name: engineName ?? "AI" },
+              })
+            }
+            onDropRoutineAtLimitReset={handleDropRoutineAtLimitReset}
           />
         )}
 
@@ -398,7 +499,9 @@ export function AutomationsCalendar({
             days={visibleDays}
             monthIndex={anchorDate.getMonth()}
             events={filteredEvents}
+            limitResets={limitResets}
             timeZone={timeZone}
+            selectedEventId={selectedEventId}
             onSelectEvent={onSelectEvent}
             onClickDay={(day) => {
               setAnchorDate(day);
@@ -406,13 +509,19 @@ export function AutomationsCalendar({
             }}
             onCreateOnDay={(day) => {
               const key = formatDateKey(day, timeZone);
-              onOpenNewAutomation({
-                triggerCategory: "schedule",
-                scheduleKind: "once",
+              setQuickSeed({
+                kind: "routine",
                 atIso: localDateTimeToUtcIso(key, 9 * 60, timeZone),
-                agentId: filter.agentId !== "all" ? filter.agentId : undefined,
+                dateKey: key,
+                hhmm: "09:00",
+                weekday: day.getDay(),
+                durationMinutes: 30,
+                agentIds: filter.agentId !== "all" ? [filter.agentId] : [],
               });
             }}
+            onDropEventOnDate={handleDropEventOnDate}
+            onDropAgentOnDate={handleDropAgentOnDate}
+            onDropRoutineAtLimitReset={handleDropRoutineAtLimitReset}
           />
         ) : (
           <CalendarGrid
@@ -423,33 +532,42 @@ export function AutomationsCalendar({
             timeZone={timeZone}
             selectedEventId={selectedEventId}
             onSelectEvent={onSelectEvent}
-            onClickSlot={(utcIso, _key, hhmm, weekday, durationMinutes) =>
-              onOpenNewAutomation({
-                triggerCategory: "schedule",
-                scheduleKind: durationMinutes && durationMinutes !== 30 ? "once" : "weekdays",
+            onClickSlot={(utcIso, dateKey, hhmm, weekday, durationMinutes = 30, anchor) =>
+              setQuickSeed({
+                kind: "routine",
                 atIso: utcIso,
-                scheduleTime: hhmm,
-                scheduleDays: [weekday],
+                dateKey,
+                hhmm,
+                weekday,
                 durationMinutes,
-                agentId: filter.agentId !== "all" ? filter.agentId : undefined,
+                agentIds: filter.agentId !== "all" ? [filter.agentId] : [],
+                anchor,
               })
             }
             onDropCalendarEvent={handleDropCalendarEvent}
-            onDropAgentAtSlot={(agentId, utcIso, hhmm, weekday) =>
-              onOpenNewAutomation({
-                agentId,
-                triggerCategory: "schedule",
-                scheduleKind: "weekdays",
+            onDropAgentAtSlot={(agentId, utcIso, hhmm, weekday, anchor) =>
+              setQuickSeed({
+                kind: "routine",
                 atIso: utcIso,
-                scheduleTime: hhmm,
-                scheduleDays: [weekday],
+                dateKey: formatDateKey(new Date(utcIso), timeZone),
+                hhmm,
+                weekday,
+                durationMinutes: 30,
+                agentIds: [agentId],
+                anchor,
               })
             }
-            onDropAgentLimitReset={(agentId) =>
-              onOpenNewAutomation({
-                agentId,
-                triggerCategory: "limit_reset",
-                scheduleKind: "limit_reset",
+            onDropAgentLimitReset={(agentId, engine, engineName, anchor) =>
+              setQuickSeed({
+                kind: "routine",
+                atIso: new Date().toISOString(),
+                dateKey: formatDateKey(new Date(), timeZone),
+                hhmm: "09:00",
+                weekday: new Date().getDay(),
+                durationMinutes: 30,
+                agentIds: [agentId],
+                limitReset: { engine: engine ?? "claude", name: engineName ?? "AI" },
+                anchor,
               })
             }
             onDropRoutineAtLimitReset={handleDropRoutineAtLimitReset}
@@ -461,6 +579,80 @@ export function AutomationsCalendar({
           />
         )}
       </div>
+
+      {/* Floating Cursor-Anchored QuickComposer */}
+      {quickSeed && (
+        <QuickComposer
+          seed={quickSeed}
+          agents={agents}
+          threads={threads}
+          onClose={() => setQuickSeed(null)}
+          onMoreOptions={(payload) => {
+            setQuickSeed(null);
+            if (payload.kind === "call") {
+              onOpenNewCall(payload.seed.atIso);
+            } else {
+              onOpenNewAutomation({
+                initialStep: "manual",
+                agentId: payload.agentIds[0] ?? undefined,
+                triggerCategory: payload.seed.limitReset ? "limit_reset" : "schedule",
+                scheduleKind: payload.seed.limitReset
+                  ? "limit_reset"
+                  : payload.seed.durationMinutes !== 30
+                    ? "once"
+                    : "weekdays",
+                atIso: payload.seed.atIso,
+                scheduleTime: payload.seed.hhmm,
+                scheduleDays: [payload.seed.weekday],
+                durationMinutes: payload.seed.durationMinutes,
+                initialName: payload.name,
+                initialPrompt: payload.description,
+                resultsThreadId: payload.resultsThreadId,
+              });
+            }
+          }}
+          onSavedRoutine={async (created) => {
+            toast(`Scheduled “${created.name}”`);
+            await fetchCalendar();
+            await onRefreshParent?.();
+          }}
+          onSavedCall={async (created) => {
+            toast(`Scheduled call “${created.name}”`);
+            await fetchCalendar();
+            await onRefreshParent?.();
+          }}
+        />
+      )}
+
+      <PausedListModal
+        open={pausedOpen}
+        onOpenChange={setPausedOpen}
+        pausedRoutines={pausedRoutines}
+        agents={agents}
+        onEdit={(r) => {
+          if (onEditRoutine) {
+            onEditRoutine(r);
+          } else {
+            onSelectEvent({
+              id: `routine:${r.id}`,
+              kind: "routine",
+              routine_id: r.id,
+              agent_id: r.agent_id,
+              thread_id: null,
+              title: r.name,
+              at: r.next_run_at ?? r.created_at,
+              duration_minutes: r.duration_minutes ?? 30,
+              paused: r.paused,
+              state: "paused",
+              schedule_kind: r.schedule_kind,
+            });
+          }
+        }}
+        onResumed={async () => {
+          await fetchCalendar();
+          await onRefreshParent?.();
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingSeriesMove)}
@@ -494,33 +686,160 @@ function MonthGrid({
   days,
   monthIndex,
   events,
+  limitResets,
   timeZone,
+  selectedEventId,
   onSelectEvent,
   onClickDay,
   onCreateOnDay,
+  onDropEventOnDate,
+  onDropAgentOnDate,
+  onDropRoutineAtLimitReset,
 }: {
   days: readonly Date[];
   monthIndex: number;
   events: readonly RoutineCalendarEvent[];
+  limitResets: readonly LimitResetEngine[];
   timeZone: string;
+  selectedEventId?: string | null;
   onSelectEvent: (event: RoutineCalendarEvent) => void;
   onClickDay: (day: Date) => void;
   onCreateOnDay: (day: Date) => void;
+  onDropEventOnDate: (event: RoutineCalendarEvent, dateKey: string) => void;
+  onDropAgentOnDate: (agentId: number, dateKey: string) => void;
+  onDropRoutineAtLimitReset: (routineId: number, engine: LimitResetEngine) => void;
 }) {
+  const [overKey, setOverKey] = useState<string | null>(null);
+  const [pointerDrag, setPointerDrag] = useState<{
+    event: RoutineCalendarEvent;
+    targetDateKey: string | null;
+    overResetEngine: LimitResetEngine | null;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
   const byDay = useMemo(() => groupEventsByDay(events, timeZone), [events, timeZone]);
   const todayKey = formatDateKey(new Date(), timeZone);
   const weekLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
+  const startPillDrag = (ev: RoutineCalendarEvent, e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let latest: {
+      event: RoutineCalendarEvent;
+      targetDateKey: string | null;
+      overResetEngine: LimitResetEngine | null;
+      clientX: number;
+      clientY: number;
+    } | null = null;
+
+    const resolveTarget = (clientX: number, clientY: number) => {
+      const stack = document.elementsFromPoint(clientX, clientY);
+      let targetDateKey: string | null = null;
+      let overResetEngine: LimitResetEngine | null = null;
+      for (const el of stack) {
+        if (!(el instanceof HTMLElement)) continue;
+        if ((el.dataset.monthDay || el.dataset.miniDay) && !targetDateKey) {
+          targetDateKey = el.dataset.monthDay || el.dataset.miniDay || null;
+        }
+        if (el.dataset.dropReset && !overResetEngine) {
+          overResetEngine = limitResets.find((l) => l.engine === el.dataset.dropReset) ?? null;
+        }
+      }
+      return { targetDateKey, overResetEngine };
+    };
+
+    const onMove = (moveEv: globalThis.PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY) < 5) return;
+        active = true;
+      }
+      const { targetDateKey, overResetEngine } = resolveTarget(moveEv.clientX, moveEv.clientY);
+      latest = {
+        event: ev,
+        targetDateKey,
+        overResetEngine,
+        clientX: moveEv.clientX,
+        clientY: moveEv.clientY,
+      };
+      setPointerDrag(latest);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (!active || !latest) return;
+      const suppressClick = (clickEv: MouseEvent) => {
+        clickEv.stopPropagation();
+        clickEv.preventDefault();
+      };
+      window.addEventListener("click", suppressClick, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", suppressClick, true), 50);
+
+      setPointerDrag(null);
+      if (latest.overResetEngine && latest.event.kind === "routine" && latest.event.routine_id) {
+        onDropRoutineAtLimitReset(latest.event.routine_id, latest.overResetEngine);
+        return;
+      }
+      const sourceKey = formatDateKey(new Date(latest.event.at), timeZone);
+      if (latest.targetDateKey && latest.targetDateKey !== sourceKey) {
+        onDropEventOnDate(latest.event, latest.targetDateKey);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp, { once: true });
+  };
+
+  const handleCellDragOver = (key: string, e: DragEvent<HTMLDivElement>) => {
+    const types = e.dataTransfer.types;
+    if (
+      types.includes("application/x-calendar-event") ||
+      types.includes("application/x-agent-id")
+    ) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = types.includes("application/x-agent-id") ? "copy" : "move";
+      if (overKey !== key) setOverKey(key);
+    }
+  };
+
+  const handleCellDrop = (key: string, e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setOverKey(null);
+    const agentRaw = e.dataTransfer.getData("application/x-agent-id");
+    if (agentRaw) {
+      const aid = Number(agentRaw);
+      if (Number.isFinite(aid) && aid > 0) {
+        onDropAgentOnDate(aid, key);
+        return;
+      }
+    }
+    const evRaw = e.dataTransfer.getData("application/x-calendar-event");
+    if (evRaw) {
+      try {
+        const parsed = JSON.parse(evRaw) as RoutineCalendarEvent;
+        onDropEventOnDate(parsed, key);
+      } catch {
+        // ignore malformed drag payload
+      }
+    }
+  };
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
-      <div className="grid grid-cols-7 border-b border-line bg-raised text-center text-xs font-medium text-muted">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas"
+      onDragEnd={() => setOverKey(null)}
+    >
+      <div className="grid shrink-0 grid-cols-7 border-b border-line bg-raised text-center text-xs font-medium text-muted">
         {weekLabels.map((lbl) => (
-          <div key={lbl} className="border-r border-line py-2 last:border-r-0">
+          <div key={lbl} className="min-w-0 truncate border-r border-line py-2 last:border-r-0">
             {lbl}
           </div>
         ))}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6 overflow-y-auto">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-7 grid-rows-[repeat(6,minmax(0,1fr))] overflow-hidden">
         {days.map((day) => {
           const key = formatDateKey(day, timeZone);
           const dayEvents = byDay.get(key) ?? [];
@@ -528,14 +847,22 @@ function MonthGrid({
           const isToday = key === todayKey;
           const visible = dayEvents.slice(0, 3);
           const overflow = dayEvents.length - visible.length;
+          const isDropTarget = overKey === key || pointerDrag?.targetDateKey === key;
 
           return (
             <div
               key={key}
+              data-month-day={key}
               onClick={() => onCreateOnDay(day)}
+              onDragOver={(e) => handleCellDragOver(key, e)}
+              onDragLeave={() => {
+                if (overKey === key) setOverKey(null);
+              }}
+              onDrop={(e) => handleCellDrop(key, e)}
               className={cn(
-                "flex min-h-24 cursor-pointer flex-col gap-1 border-b border-r border-line p-1.5 text-xs hover:bg-hover/40",
-                !inMonth && "bg-inset/30 text-muted"
+                "flex min-h-0 min-w-0 cursor-pointer flex-col gap-1 overflow-hidden border-b border-r border-line p-1.5 text-xs transition-colors hover:bg-hover/40",
+                !inMonth && "bg-inset/30 text-muted",
+                isDropTarget && "bg-accent/20 ring-2 ring-inset ring-accent"
               )}
             >
               <div className="flex items-center justify-between">
@@ -553,28 +880,85 @@ function MonthGrid({
                   {day.getDate()}
                 </button>
               </div>
-              <div className="space-y-0.5">
-                {visible.map((ev) => (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectEvent(ev);
-                    }}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center gap-1 truncate rounded px-1.5 py-0.5 text-left text-[11px]",
-                      ev.kind === "call"
-                        ? "bg-accent/15 text-accent"
-                        : ev.paused
-                          ? "bg-inset text-muted"
-                          : "bg-raised text-ink shadow-2xs"
-                    )}
-                  >
-                    <span className="shrink-0 text-[10px] text-muted">{formatTimeDisplay(ev.at, timeZone)}</span>
-                    <span className="truncate font-medium">{ev.title}</span>
-                  </button>
-                ))}
+              <div className="space-y-1">
+                {visible.map((ev) => {
+                  const canDrag = isDraggableCalendarEvent(ev) || ev.schedule_kind === "limit_reset";
+                  const accentColor =
+                    ev.kind === "call"
+                      ? "var(--color-accent)"
+                      : ev.agent_id
+                        ? identityVar(ev.agent_id)
+                        : "var(--color-accent)";
+                  const attention =
+                    ev.state === "failed" ||
+                    ev.state === "missed" ||
+                    ev.state === "interrupted" ||
+                    ev.state === "needs_input";
+                  const isDragging = pointerDrag?.event.id === ev.id;
+
+                  return (
+                    <div
+                      key={ev.id}
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (canDrag) startPillDrag(ev, e);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectEvent(ev);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelectEvent(ev);
+                        }
+                      }}
+                      style={{
+                        borderLeftWidth: "3px",
+                        borderLeftColor: accentColor,
+                        backgroundColor: ev.paused
+                          ? "color-mix(in srgb, var(--color-inset) 90%, transparent)"
+                          : `color-mix(in srgb, ${accentColor} 22%, var(--color-raised))`,
+                        borderColor: `color-mix(in srgb, ${accentColor} 48%, var(--color-line))`,
+                      }}
+                      className={cn(
+                        "group flex w-full select-none items-center gap-1 truncate rounded-md border px-1.5 py-1 text-left text-[11px] text-ink shadow-2xs transition-all hover:brightness-110",
+                        canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+                        ev.paused && "border-dashed text-muted opacity-75",
+                        isDragging && "opacity-35 ring-2 ring-accent",
+                        selectedEventId === ev.id && "ring-2 ring-accent"
+                      )}
+                      title={`${formatTimeDisplay(ev.at, timeZone)} · ${ev.title}`}
+                    >
+                      {canDrag && (
+                        <GripVertical
+                          size={10}
+                          aria-hidden="true"
+                          className="shrink-0 opacity-60 group-hover:opacity-100"
+                        />
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          ev.paused
+                            ? "bg-muted"
+                            : attention
+                              ? "bg-warning"
+                              : "bg-success"
+                        )}
+                      />
+                      <span className="shrink-0 text-[10px] tabular-nums text-ink/75">
+                        {formatTimeDisplay(ev.at, timeZone)}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-semibold text-ink">
+                        {ev.title}
+                      </span>
+                    </div>
+                  );
+                })}
                 {overflow > 0 && (
                   <button
                     type="button"
@@ -592,6 +976,26 @@ function MonthGrid({
           );
         })}
       </div>
+
+      {/* Floating Cursor Pill While Dragging in Month View */}
+      {pointerDrag && (
+        <div
+          style={{
+            left: `${pointerDrag.clientX + 14}px`,
+            top: `${pointerDrag.clientY + 14}px`,
+          }}
+          className="pointer-events-none fixed z-50 rounded-lg border border-accent bg-raised px-2.5 py-1.5 text-xs font-medium text-ink shadow-xl"
+        >
+          <div className="truncate font-semibold">{pointerDrag.event.title}</div>
+          <div className="text-[11px] text-accent">
+            {pointerDrag.overResetEngine
+              ? `Drop to run after ${pointerDrag.overResetEngine.name} resets`
+              : pointerDrag.targetDateKey
+                ? `Move to ${pointerDrag.targetDateKey} · ${formatTimeDisplay(pointerDrag.event.at, timeZone)}`
+                : "Drag onto a day to reschedule"}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
