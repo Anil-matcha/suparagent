@@ -34,6 +34,7 @@ REGISTRY = {
     "TEAM_PROFILE_AUTO": Definition("boolean", False, "next_run"),
     "TEAM_ESCALATIONS": Definition("boolean", False, "next_run"),
     "DESKTOP_ONBOARDING_COMPLETED": Definition("boolean", False, "immediate"),
+    "EXPERIMENTAL_ENGINES": Definition("boolean", False, "immediate"),
     "LOCAL_CLAUDE_CLI_PATH": Definition("file", True, "next_run"),
     "LOCAL_WORKSPACE_ROOT": Definition("directory", True, "next_run"),
     "LOCAL_TASK_WORKSPACE_ISOLATION": Definition("boolean", False, "next_run"),

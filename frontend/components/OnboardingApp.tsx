@@ -38,6 +38,10 @@ export function OnboardingApp() {
     { name: t("onboarding.role.research.name"), purpose: t("onboarding.role.research.purpose"), first_request: t("onboarding.role.research.firstRequest") },
     { name: t("onboarding.role.planning.name"), purpose: t("onboarding.role.planning.purpose"), first_request: t("onboarding.role.planning.firstRequest") },
   ];
+  const chiefRole = { name: t("onboarding.role.chief.name"), purpose: t("onboarding.role.chief.purpose"), first_request: t("onboarding.role.chief.firstRequest") };
+  // The Chief of Staff is filled in once for an untouched form, so the default path needs no typing.
+  const presetOffered = useRef(false);
+  const [customize, setCustomize] = useState(false);
   const [state, setState] = useState<OnboardingState | null>(null);
   const [draft, setDraft] = useState<OnboardingDraft | null>(null);
   const [engines, setEngines] = useState<Engine[]>([]);
@@ -76,6 +80,14 @@ export function OnboardingApp() {
     }, 500);
     return () => clearTimeout(timer);
   }, [state, draft, saving, working, saveError, lastSaved]);
+
+  const onAgentStep = draft !== null && (draft.step === 2 || draft.step === 3);
+  const untouched = draft !== null && draft.create_agent && (draft.name === "Assistant" || !draft.name.trim()) && !draft.purpose && !draft.first_request;
+  useEffect(() => {
+    if (!state || state.status !== "pending" || !onAgentStep || !untouched || presetOffered.current) return;
+    presetOffered.current = true;
+    setDraft(previous => previous && ({ ...previous, ...chiefRole }));
+  }, [state, onAgentStep, untouched]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onReadyStep = draft?.step === 4;
   useEffect(() => {
@@ -221,16 +233,28 @@ export function OnboardingApp() {
             {draft.create_agent ? (
               <>
                 <div className="flex flex-wrap gap-2">
+                  <Button key="chief" size="sm" disabled={working} onClick={() => { presetOffered.current = true; setCustomize(false); change(chiefRole); }}>{chiefRole.name}</Button>
                   {STARTER_ROLES.map((role, index) => {
                     const translatedRole = starterRoles[index] ?? role;
-                    return <Button key={role.name} size="sm" disabled={working} onClick={() => change({ name: translatedRole.name, purpose: translatedRole.purpose, first_request: translatedRole.first_request })}>{translatedRole.name}</Button>;
+                    return <Button key={role.name} size="sm" disabled={working} onClick={() => { setCustomize(true); change({ name: translatedRole.name, purpose: translatedRole.purpose, first_request: translatedRole.first_request }); }}>{translatedRole.name}</Button>;
                   })}
+                  <Button key="blank" size="sm" disabled={working} onClick={() => { presetOffered.current = true; setCustomize(true); change({ name: "Assistant", purpose: "", first_request: "" }); }}>{t("onboarding.role.blank")}</Button>
                 </div>
-                <Field label={t("onboarding.agent.name")}>{(p) => <Input {...p} maxLength={80} value={draft.name} disabled={working} onChange={(event) => change({ name: event.target.value })} />}</Field>
-                <Field label={t("onboarding.agent.purpose")}>{(p) => <Textarea {...p} rows={4} maxLength={4000} value={draft.purpose} disabled={working} onChange={(event) => change({ purpose: event.target.value })} />}</Field>
-                <Field label={t("onboarding.agent.firstRequest")} hint={t("onboarding.agent.firstRequestHint")}>
-                  {(p) => <Textarea {...p} rows={3} maxLength={4000} value={draft.first_request} disabled={working} onChange={(event) => change({ first_request: event.target.value })} />}
-                </Field>
+                {!customize && draft.name === chiefRole.name && draft.purpose === chiefRole.purpose && draft.first_request === chiefRole.first_request ? (
+                  <div className="space-y-2 rounded-md border border-line p-3">
+                    <p className="text-sm font-medium">{draft.name}</p>
+                    <p className="text-sm text-muted">{draft.purpose}</p>
+                    <Button size="sm" disabled={working} onClick={() => setCustomize(true)}>{t("onboarding.agent.customize")}</Button>
+                  </div>
+                ) : (
+                  <>
+                    <Field label={t("onboarding.agent.name")}>{(p) => <Input {...p} maxLength={80} value={draft.name} disabled={working} onChange={(event) => change({ name: event.target.value })} />}</Field>
+                    <Field label={t("onboarding.agent.purpose")}>{(p) => <Textarea {...p} rows={4} maxLength={4000} value={draft.purpose} disabled={working} onChange={(event) => change({ purpose: event.target.value })} />}</Field>
+                    <Field label={t("onboarding.agent.firstRequest")} hint={t("onboarding.agent.firstRequestHint")}>
+                      {(p) => <Textarea {...p} rows={3} maxLength={4000} value={draft.first_request} disabled={working} onChange={(event) => change({ first_request: event.target.value })} />}
+                    </Field>
+                  </>
+                )}
                 {engine?.capabilities.mcp && (
                   <Checkbox label={t("onboarding.agent.makeLead")} checked={draft.make_lead} disabled={working} onChange={(event) => change({ make_lead: event.target.checked })} />
                 )}

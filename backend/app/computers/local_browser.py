@@ -78,13 +78,6 @@ def find_chrome() -> str | None:
             "/Applications/Chromium.app/Contents/MacOS/Chromium",
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         ])
-    else:
-        candidates.extend([
-            "/usr/bin/google-chrome",
-            "/usr/bin/google-chrome-stable",
-            "/usr/bin/chromium",
-            "/usr/bin/chromium-browser",
-        ])
     for cand in candidates:
         if os.path.isfile(cand) and _runs(cand):
             return cand
