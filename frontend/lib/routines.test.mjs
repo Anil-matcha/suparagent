@@ -4,6 +4,7 @@ import { api } from './api.ts';
 import {
   badgeText,
   curlExample,
+  hmacCurlExample,
   canSaveSchedulePreview,
   emptySchedule,
   formatSchedulePreviewWhen,
@@ -158,4 +159,30 @@ test('waiting routine questions skip the open thread and empty runs, oldest firs
   assert.deepEqual(waitingQuestionsFor([a, b, c, d], 1), [d, b]);
   assert.deepEqual(waitingQuestionsFor([a, b], null), [b, a]);
   assert.deepEqual(waitingQuestionsFor([], 5), []);
+});
+
+test('full control endpoints serialize payloads and support limit resets and HMAC', async () => {
+  const calls = respondJson(200, []);
+  await api.runRoutineNow(7, { payload: '{"k":"v"}', override_prompt: 'Override text' });
+  await api.testRoutineWebhook(7, { payload: { action: 'opened' }, event_name: 'pull_request' });
+  await api.enableRoutineWebhookHmac(7);
+  await api.disableRoutineWebhookHmac(7);
+  await api.getRoutineLimitResets();
+  await api.moveRoutineAfterReset({ routine_id: 7, engine: 'claude' });
+  assert.deepEqual(calls.map((c) => [c.options?.method ?? 'GET', new URL(c.url).pathname]), [
+    ['POST', '/api/v1/routines/7/run'],
+    ['POST', '/api/v1/routines/7/webhook/test'],
+    ['POST', '/api/v1/routines/7/webhook/hmac'],
+    ['DELETE', '/api/v1/routines/7/webhook/hmac'],
+    ['GET', '/api/v1/routines/limit-resets'],
+    ['POST', '/api/v1/routines/limit-resets/after-reset'],
+  ]);
+  assert.deepEqual(JSON.parse(calls[0].options.body), { payload: '{"k":"v"}', override_prompt: 'Override text' });
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    payload: '{"action":"opened"}',
+    content_type: 'application/json',
+    event_name: 'pull_request',
+  });
+  assert.equal(triggerLabel('limit_reset'), 'Limit reset');
+  assert.match(hmacCurlExample('http://x/hooks/7', 'sec'), /X-Hub-Signature-256/);
 });

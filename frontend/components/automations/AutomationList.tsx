@@ -49,6 +49,7 @@ export function AutomationList({
   onEditRoutine,
   onRunNow,
   onTogglePause,
+  onBulkPause,
   onDuplicate,
   onExport,
   onDelete,
@@ -64,6 +65,7 @@ export function AutomationList({
   onEditRoutine: (routine: Routine) => void;
   onRunNow: (routine: Routine) => void;
   onTogglePause: (routine: Routine) => void;
+  onBulkPause?: (routineIds: number[], paused: boolean) => Promise<void> | void;
   onDuplicate: (routine: Routine) => void;
   onExport: (routine: Routine) => void;
   onDelete: (routine: Routine) => void;
@@ -73,12 +75,18 @@ export function AutomationList({
   const [triggerKind, setTriggerKind] = useState<AutomationTriggerKind | "all">("all");
   const [status, setStatus] = useState<AutomationStatusFilter>("all");
   const [sortBy, setSortBy] = useState<AutomationSortKey>("priority");
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const selectableAgents = activeAgents(agents);
   const filtered = sortAutomations(
     filterAutomations(routines, { query, agentId, triggerKind, status }),
     sortBy
   );
+  const visibleSelected = selectedIds.filter((id) => filtered.some((r) => r.id === id));
+  const toggleSelected = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -154,6 +162,63 @@ export function AutomationList({
         </Select>
       </div>
 
+      {/* Batch Selection Toolbar */}
+      {onBulkPause && visibleSelected.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-accent/10 px-4 py-2 text-xs">
+          <div className="flex items-center gap-2 font-medium text-ink">
+            <span>{visibleSelected.length} selected</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(filtered.map((r) => r.id))}
+              className="cursor-pointer text-accent hover:underline"
+            >
+              Select all visible ({filtered.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="cursor-pointer text-muted hover:text-ink"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={bulkBusy}
+              onClick={async () => {
+                setBulkBusy(true);
+                try {
+                  await onBulkPause(visibleSelected, true);
+                  setSelectedIds([]);
+                } finally {
+                  setBulkBusy(false);
+                }
+              }}
+            >
+              Pause selected
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={bulkBusy}
+              onClick={async () => {
+                setBulkBusy(true);
+                try {
+                  await onBulkPause(visibleSelected, false);
+                  setSelectedIds([]);
+                } finally {
+                  setBulkBusy(false);
+                }
+              }}
+            >
+              Resume selected
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Main List */}
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {routines.length === 0 && calls.length === 0 ? (
@@ -213,6 +278,16 @@ export function AutomationList({
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        {onBulkPause && (
+                          <input
+                            type="checkbox"
+                            checked={visibleSelected.includes(routine.id)}
+                            aria-label={`Select ${routine.name}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleSelected(routine.id)}
+                            className="cursor-pointer accent-accent"
+                          />
+                        )}
                         {agent && <Avatar agentId={agent.id} name={agent.name} size="sm" />}
                         <span className="truncate text-sm font-semibold text-ink">{routine.name}</span>
                         {unseen && <span className="size-2 rounded-full bg-accent" title="Unseen run update" />}
@@ -223,6 +298,12 @@ export function AutomationList({
                         </Badge>
                         <Badge>{automationTriggerLabel(trig)}</Badge>
                         {active && <Badge tone="accent">Running</Badge>}
+                        {(routine.failure_streak ?? 0) > 0 && (
+                          <Badge tone="danger">{routine.failure_streak}× failed</Badge>
+                        )}
+                        {routine.model_override && <Badge>{routine.model_override}</Badge>}
+                        {routine.computer && <Badge>{routine.computer}</Badge>}
+                        {routine.run_on_startup && <Badge>Startup</Badge>}
                       </div>
 
                       <p className="line-clamp-1 text-xs text-muted">{routine.prompt}</p>
@@ -233,6 +314,9 @@ export function AutomationList({
                         <span>• {nextRunText(routine)}</span>
                         {routine.last_run_at && (
                           <span>• Last: {formatWhen(routine.last_run_at, routine.timezone)}</span>
+                        )}
+                        {routine.webhook_enabled && (routine.webhook_delivery_count ?? 0) > 0 && (
+                          <span>• {routine.webhook_delivery_count} webhook{routine.webhook_delivery_count === 1 ? "" : "s"}</span>
                         )}
                         {attention && routine.latest_run?.error && (
                           <span className="text-danger">• {routine.latest_run.error}</span>
@@ -318,11 +402,15 @@ export function AutomationList({
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2">
                             <PhoneCall size={14} className="shrink-0 text-accent" aria-hidden="true" />
-                            <span className="truncate text-sm font-semibold text-ink">{call.title}</span>
+                            <span className="truncate text-sm font-semibold text-ink">{call.name}</span>
                             {call.paused && <Badge>Paused</Badge>}
                           </div>
+                          {call.description && (
+                            <p className="line-clamp-1 text-xs text-muted">{call.description}</p>
+                          )}
                           <div className="text-xs text-muted">
                             {call.duration_minutes}m · {call.next_run_at ? formatWhen(call.next_run_at, call.timezone) : "On demand"}
+                            {call.last_run_at ? ` · Last: ${formatWhen(call.last_run_at, call.timezone)}` : ""}
                           </div>
                           <div className="flex flex-wrap items-center gap-1">
                             {participants.map((p) => (

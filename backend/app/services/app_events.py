@@ -604,25 +604,44 @@ async def list_available_triggers(db, owner_id: str, agent_id: int, make_client)
                 continue
             types = await client.list_trigger_types(toolkit)
             for item in types:
-                raw_props = (getattr(item, "config_schema", None) or {}).get("properties") if hasattr(item, "config_schema") else None
+                raw_schema = getattr(item, "config_schema", None)
+                raw_props = raw_schema.get("properties") if isinstance(raw_schema, dict) else None
                 fields = []
-                if isinstance(raw_props, dict):
-                    required = set((getattr(item, "config_schema", None) or {}).get("required") or [])
+                if isinstance(raw_props, dict) and raw_props:
+                    required = set(raw_schema.get("required") or [])
                     for fname, fmeta in list(raw_props.items())[:12]:
+                        if str(fname) in ("interval", "userId"):
+                            continue
                         meta = fmeta if isinstance(fmeta, dict) else {}
-                        fields.append({
+                        field_entry = {
                             "name": str(fname),
-                            "label": str(meta.get("title") or fname),
+                            "label": str(meta.get("title") or fname.replace("_", " ").title()),
                             "type": str(meta.get("type") or "string"),
                             "required": fname in required,
                             "description": str(meta.get("description") or "")[:200],
+                        }
+                        if "default" in meta and isinstance(meta["default"], (str, int, float, bool)):
+                            field_entry["default"] = meta["default"]
+                        fields.append(field_entry)
+                else:
+                    for fname in getattr(item, "config_fields", ())[:12]:
+                        if fname in ("interval", "userId"):
+                            continue
+                        fields.append({
+                            "name": fname,
+                            "label": fname.replace("_", " ").title(),
+                            "type": "string",
+                            "required": False,
+                            "description": "",
                         })
                 catalog.append({
                     "app": toolkit,
+                    "toolkit": toolkit,
                     "app_name": toolkit.replace("_", " ").title(),
                     "slug": item.slug,
-                    "name": getattr(item, "name", None) or item.slug,
+                    "name": getattr(item, "name", None) or item.slug.replace("_", " ").title(),
                     "description": (getattr(item, "description", None) or "")[:240],
+                    "delivery": "webhook" if getattr(item, "delivery", "poll") == "webhook" else "poll",
                     "accounts": active_accounts,
                     "config_fields": fields,
                 })

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type PointerEvent } from "react";
-import { PhoneCall } from "lucide-react";
+import { ExternalLink, Pause, PhoneCall, Play } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import type { Agent, RoutineCalendarEvent } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -44,6 +44,10 @@ export function CalendarEventCard({
   timeZone,
   onSelect,
   onResizeCall,
+  onResizeRoutine,
+  onRunNow,
+  onTogglePause,
+  onOpenThread,
 }: {
   placed: PlacedCalendarEvent;
   agents: readonly Agent[];
@@ -51,6 +55,10 @@ export function CalendarEventCard({
   timeZone?: string;
   onSelect: (event: RoutineCalendarEvent) => void;
   onResizeCall?: (callId: number, durationMinutes: number) => void;
+  onResizeRoutine?: (routineId: number, durationMinutes: number) => void;
+  onRunNow?: (routineId: number) => void;
+  onTogglePause?: (routineId: number, currentlyPaused: boolean) => void;
+  onOpenThread?: (threadId: number) => void;
 }) {
   const { event, startMinutes, endMinutes, column, totalColumns } = placed;
   const durationMinutes = Math.max(15, endMinutes - startMinutes);
@@ -63,13 +71,15 @@ export function CalendarEventCard({
   const leftPct = column * widthPct;
 
   const draggable = isDraggableCalendarEvent(event);
-  const resizable = isResizableCalendarEvent(event);
+  const canResizeCall = Boolean(event.kind === "call" && event.call_id && onResizeCall);
+  const canResizeRoutine = Boolean(event.kind === "routine" && event.routine_id && onResizeRoutine);
+  const resizable = isResizableCalendarEvent(event) && (canResizeCall || canResizeRoutine);
   const agent = agents.find((a) => a.id === event.agent_id);
   const compact = heightPx < 34;
   const medium = heightPx >= 34 && heightPx < 54;
 
   const handleResizePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!resizable || !event.call_id || !onResizeCall) return;
+    if (!resizable) return;
     e.preventDefault();
     e.stopPropagation();
     const startY = e.clientY;
@@ -85,8 +95,12 @@ export function CalendarEventCard({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       setPreviewDuration(null);
-      if (latestDuration !== initialDuration && event.call_id) {
-        onResizeCall(event.call_id, latestDuration);
+      if (latestDuration !== initialDuration) {
+        if (event.kind === "call" && event.call_id && onResizeCall) {
+          onResizeCall(event.call_id, latestDuration);
+        } else if (event.kind === "routine" && event.routine_id && onResizeRoutine) {
+          onResizeRoutine(event.routine_id, latestDuration);
+        }
       }
     };
     window.addEventListener("pointermove", onMove);
@@ -135,8 +149,46 @@ export function CalendarEventCard({
         ) : null}
         <span className="min-w-0 flex-1 truncate font-medium">{event.title}</span>
         {compact && (
-          <span className="shrink-0 text-[10px] text-muted">{formatTimeDisplay(event.at, timeZone)}</span>
+          <span className="shrink-0 text-[10px] text-muted group-hover:hidden">{formatTimeDisplay(event.at, timeZone)}</span>
         )}
+        <div
+          className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex touch:flex"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {event.kind === "routine" && event.routine_id && onRunNow && (
+            <button
+              type="button"
+              onClick={() => onRunNow(event.routine_id!)}
+              title="Run now"
+              aria-label={`Run ${event.title} now`}
+              className="inline-flex size-4 cursor-pointer items-center justify-center rounded bg-raised/90 text-ink hover:bg-accent hover:text-accent-fg"
+            >
+              <Play size={9} />
+            </button>
+          )}
+          {event.kind === "routine" && event.routine_id && onTogglePause && (
+            <button
+              type="button"
+              onClick={() => onTogglePause(event.routine_id!, Boolean(event.paused))}
+              title={event.paused ? "Resume" : "Pause"}
+              aria-label={event.paused ? `Resume ${event.title}` : `Pause ${event.title}`}
+              className="inline-flex size-4 cursor-pointer items-center justify-center rounded bg-raised/90 text-ink hover:bg-hover"
+            >
+              {event.paused ? <Play size={9} /> : <Pause size={9} />}
+            </button>
+          )}
+          {event.thread_id && onOpenThread && (
+            <button
+              type="button"
+              onClick={() => onOpenThread(event.thread_id!)}
+              title="Open thread"
+              aria-label={`Open thread for ${event.title}`}
+              className="inline-flex size-4 cursor-pointer items-center justify-center rounded bg-raised/90 text-ink hover:bg-hover"
+            >
+              <ExternalLink size={9} />
+            </button>
+          )}
+        </div>
       </div>
 
       {!compact && (
@@ -152,7 +204,7 @@ export function CalendarEventCard({
       {resizable && (
         <div
           onPointerDown={handleResizePointerDown}
-          title="Drag bottom edge to resize call duration"
+          title="Drag bottom edge to resize duration"
           className="h-1.5 w-full shrink-0 cursor-ns-resize rounded-b hover:bg-accent/40"
         />
       )}

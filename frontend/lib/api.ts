@@ -1030,7 +1030,7 @@ export type DesktopSettings = {
 // --- Routines (docs/ROUTINES.md) ---
 
 export type ScheduleKind = "cron" | "weekdays" | "interval" | "once" | "manual" | "limit_reset";
-export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "app_event" | "startup" | "retry";
+export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "app_event" | "startup" | "limit_reset" | "retry";
 export type RoutineRunState =
   | "queued"
   | "running"
@@ -1048,6 +1048,7 @@ export type RoutineRun = {
   trigger: RoutineRunTrigger;
   state: RoutineRunState;
   scheduled_for: string | null;
+  prompt?: string | null;
   thread_id: number | null;
   turn_id: number | null;
   outcome?: "no_change" | "report" | "unknown" | "source_failed" | "failed" | "interrupted" | "partial" | null;
@@ -1089,7 +1090,7 @@ export type RoutineAppAction = {
   created_at: string;
 };
 
-export type RoutineQuietWindow = { start: string; end: string };
+export type RoutineQuietWindow = { from?: string; to?: string; start?: string; end?: string };
 
 export type Routine = {
   id: number;
@@ -1100,12 +1101,14 @@ export type Routine = {
   schedule_spec: Record<string, unknown>;
   timezone: string;
   duration_minutes?: number;
-  computer?: string | null;
+  computer?: "local" | "vm" | "cloud" | "browser" | string | null;
+  model_override?: string | null;
+  effort_override?: string | null;
   same_conversation?: boolean;
   results_thread_id?: number | null;
   delivery_mode?: "run" | "post" | string;
   group_id?: number | null;
-  overlap_policy?: "skip" | "queue" | "allow" | string;
+  overlap_policy?: "skip" | "queue" | string;
   run_on_startup?: boolean;
   max_runs?: number | null;
   expires_at?: string | null;
@@ -1127,6 +1130,7 @@ export type Routine = {
   status?: "on" | "off" | "done";
   next_dates: string[];
   webhook_enabled: boolean;
+  webhook_hmac_enabled?: boolean;
   webhook_path?: string | null;
   webhook_event_types?: string[];
   webhook_payload_filter?: Record<string, unknown> | null;
@@ -1151,12 +1155,14 @@ export type RoutineInput = {
   schedule_spec: Record<string, unknown>;
   timezone: string;
   duration_minutes?: number;
-  computer?: string | null;
+  computer?: "local" | "vm" | "cloud" | "browser" | null;
+  model_override?: string | null;
+  effort_override?: string | null;
   same_conversation?: boolean;
   results_thread_id?: number | null;
   delivery_mode?: "run" | "post" | string;
   group_id?: number | null;
-  overlap_policy?: "skip" | "queue" | "allow" | string;
+  overlap_policy?: "skip" | "queue";
   run_on_startup?: boolean;
   max_runs?: number | null;
   expires_at?: string | null;
@@ -1171,7 +1177,7 @@ export type RoutineInput = {
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
   webhook_event_types?: string[];
-  webhook_payload_filter?: Record<string, unknown> | null;
+  webhook_payload_filter?: Record<string, string> | null;
   webhook_max_pending?: number;
   // A config turns the trigger on, null removes it, leaving it out keeps what the routine has.
   app_event?: AppEventConfig | GenericAppEventConfig | null;
@@ -1179,26 +1185,44 @@ export type RoutineInput = {
 
 export type SchedulePreview = { summary: string; next_dates: string[] };
 export type WebhookSecret = { routine: Routine; secret: string; path: string };
+export type WebhookHmacSecret = { routine: Routine; hmac_secret: string };
 export type WebhookAttempt = {
   id: number;
   routine_id: number;
-  status: string;
+  outcome: string;
+  status_code: number;
+  event_name: string | null;
+  delivery_id: string | null;
+  preview: string | null;
   reason: string | null;
-  source_ip: string | null;
-  event_type: string | null;
-  headers: Record<string, string>;
-  payload_preview: string | null;
   run_id: number | null;
+  thread_id: number | null;
   created_at: string;
 };
 export type WebhookTestResult = {
-  ok: boolean;
   accepted: boolean;
-  reason: string | null;
-  run: RoutineRun | null;
-  attempt: WebhookAttempt | null;
+  run_id: number | null;
 };
-export type BulkPauseResult = { updated: number[]; skipped: number[] };
+export type BulkPauseResult = { updated: Routine[]; skipped: { id?: number; routine_id?: number; reason?: string }[] };
+export type LimitResetWindow = {
+  name: string;
+  left_percent: number;
+  used_percent: number;
+  resets_at: string | null;
+};
+export type LimitResetEngine = {
+  engine: string;
+  name: string;
+  tone: string | null;
+  primary_left_percent: number | null;
+  resets_at: string | null;
+  due_before_reset: number;
+  windows: LimitResetWindow[];
+};
+export type RoutineStreamEvent = {
+  event: string;
+  data: Record<string, unknown>;
+};
 export type RoutineCalendarEvent = {
   id: string;
   kind: "routine" | "run" | "call";
@@ -1219,20 +1243,33 @@ export type RoutineCalendarEvent = {
 };
 export type RoutineCalendarResponse = { events: RoutineCalendarEvent[]; warnings: string[] };
 export type AppEventReadiness = { can_receive: boolean; public_base: string | null; reason: string | null };
+export type AppEventCatalogField = {
+  name: string;
+  label?: string | null;
+  type?: string | null;
+  required?: boolean;
+  description?: string | null;
+  options?: string[];
+  default?: unknown;
+};
 export type AppEventCatalogItem = {
   slug: string;
   name: string;
   description?: string | null;
   toolkit: string;
+  app?: string;
+  delivery?: "webhook" | "poll" | string | null;
+  config_fields?: AppEventCatalogField[];
   config?: Record<string, unknown>;
   payload?: Record<string, unknown>;
 };
 export type CalendarCall = {
   id: number;
   owner_id?: string;
-  title: string;
+  name: string;
+  description: string;
   agent_ids: number[];
-  schedule_kind: string;
+  schedule_kind: "once" | "daily" | "weekdays" | string;
   schedule_spec: Record<string, unknown>;
   timezone: string;
   duration_minutes: number;
@@ -1244,9 +1281,10 @@ export type CalendarCall = {
   updated_at: string;
 };
 export type CalendarCallInput = {
-  title: string;
+  name: string;
+  description?: string;
   agent_ids: number[];
-  schedule_kind?: string;
+  schedule_kind?: "once" | "daily" | "weekdays";
   schedule_spec?: Record<string, unknown>;
   timezone?: string;
   duration_minutes?: number;
@@ -2215,7 +2253,14 @@ export const api = {
       body: JSON.stringify({ agent_id, documents }),
     }),
   listWaitingRoutineRuns: (agentId: number) => request<WaitingRoutineRun[]>(`/routines/waiting?agent_id=${agentId}`),
-  runRoutineNow: (id: number) => request<RoutineRun>(`/routines/${id}/run`, { method: "POST" }),
+  runRoutineNow: (
+    id: number,
+    input?: { payload?: string; content_type?: string; event_name?: string; override_prompt?: string }
+  ) =>
+    request<RoutineRun>(
+      `/routines/${id}/run`,
+      input ? { method: "POST", body: JSON.stringify(input) } : { method: "POST" }
+    ),
   listRoutineRuns: (id: number, limit = 50, opts?: { state?: string; trigger?: string; offset?: number }) => {
     const search = new URLSearchParams({ limit: String(limit) });
     if (opts?.state) search.set("state", opts.state);
@@ -2278,12 +2323,28 @@ export const api = {
     request<WebhookAttempt[]>(`/routines/${routineId}/webhook/attempts?limit=${limit}`),
   testRoutineWebhook: (
     routineId: number,
-    input: { payload?: Record<string, unknown> | string; content_type?: string; event_name?: string } = {}
-  ) =>
-    request<WebhookTestResult>(`/routines/${routineId}/webhook/test`, {
+    input: { payload?: Record<string, unknown> | string; content_type?: string; event_name?: string | null } = {}
+  ) => {
+    const serialized =
+      typeof input.payload === "string"
+        ? input.payload
+        : JSON.stringify(input.payload ?? {});
+    return request<WebhookTestResult>(`/routines/${routineId}/webhook/test`, {
       method: "POST",
-      body: JSON.stringify(input),
-    }),
+      body: JSON.stringify({
+        payload: serialized,
+        content_type: input.content_type ?? "application/json",
+        event_name: input.event_name ?? null,
+      }),
+    });
+  },
+  getRoutineLimitResets: () => request<LimitResetEngine[]>("/routines/limit-resets"),
+  moveRoutineAfterReset: (input: { routine_id: number; engine?: string | null; reset_at?: string | null }) =>
+    request<Routine>("/routines/limit-resets/after-reset", { method: "POST", body: JSON.stringify(input) }),
+  enableRoutineWebhookHmac: (id: number) =>
+    request<WebhookHmacSecret>(`/routines/${id}/webhook/hmac`, { method: "POST" }),
+  disableRoutineWebhookHmac: (id: number) =>
+    request<Routine>(`/routines/${id}/webhook/hmac`, { method: "DELETE" }),
   getAppEventReadiness: () => request<AppEventReadiness>("/routines/app-event/readiness"),
   listAppEventCatalog: (agentId?: number | null) => {
     const qs = agentId !== undefined && agentId !== null ? `?agent_id=${agentId}` : "";
@@ -2556,6 +2617,74 @@ async function requestSpeech(body: { text: string; voice?: string }, signal?: Ab
 }
 
 export { ApiError };
+
+export function subscribeRoutineEvents(
+  onEvent: (event: RoutineStreamEvent) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+
+  const runLoop = async () => {
+    let reconnectDelay = 2000;
+    while (!stopped && !controller.signal.aborted) {
+      try {
+        const res = await fetch(`${API_BASE}/routines/stream`, {
+          credentials: "include",
+          headers: authHeaders("GET"),
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          throw new ApiError(res.status, res.statusText || "Routine stream unavailable");
+        }
+        reconnectDelay = 2000;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!stopped && !controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() ?? "";
+          for (const block of blocks) {
+            let eventName = "message";
+            const dataLines: string[] = [];
+            for (const line of block.split("\n")) {
+              if (!line || line.startsWith(":")) continue;
+              const idx = line.indexOf(":");
+              const field = idx === -1 ? line : line.slice(0, idx);
+              let val = idx === -1 ? "" : line.slice(idx + 1);
+              if (val.startsWith(" ")) val = val.slice(1);
+              if (field === "event") eventName = val;
+              else if (field === "data") dataLines.push(val);
+            }
+            if (dataLines.length === 0) continue;
+            try {
+              const parsed = JSON.parse(dataLines.join("\n"));
+              if (parsed && typeof parsed === "object") {
+                onEvent({ event: eventName, data: parsed as Record<string, unknown> });
+              }
+            } catch {
+              // ignore malformed SSE frame
+            }
+          }
+        }
+      } catch (err) {
+        if (stopped || controller.signal.aborted) break;
+        onError?.(err);
+        await new Promise((resolve) => setTimeout(resolve, reconnectDelay));
+        reconnectDelay = Math.min(reconnectDelay * 2, 15_000);
+      }
+    }
+  };
+
+  void runLoop();
+  return () => {
+    stopped = true;
+    controller.abort();
+  };
+}
 
 export type MuapiSocialAccount = { account_id: number; network: string; name: string; connected: boolean; listed_price_usd: number | null };
 export type MuapiSocialPost = {

@@ -60,5 +60,6 @@ test("overlap lane layout packs overlapping events into non-colliding columns", 
   assert.equal(isDraggableCalendarEvent({ ...events[0], schedule_kind: "cron" }), false);
   assert.equal(isDraggableCalendarEvent(events[2]), false);
   assert.equal(isResizableCalendarEvent(events[1]), true);
-  assert.equal(isResizableCalendarEvent(events[0]), false);
+  assert.equal(isResizableCalendarEvent(events[0]), true);
+  assert.equal(isResizableCalendarEvent(events[2]), false);
 });

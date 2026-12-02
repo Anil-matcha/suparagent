@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { CalendarEventCard } from "@/components/automations/CalendarEventCard";
-import type { Agent, RoutineCalendarEvent } from "@/lib/api";
+import type { Agent, LimitResetEngine, RoutineCalendarEvent } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import {
   HOUR_HEIGHT_PX,
   assignEventColumns,
+  clampCallDuration,
   formatDateKey,
+  formatDurationLabel,
   formatMinutesAsTime,
+  formatTimeDisplay,
   groupEventsByDay,
   localDateTimeToUtcIso,
   minutesFromMidnight,
@@ -28,6 +31,7 @@ export function CalendarGrid({
   days,
   events,
   agents,
+  limitResets = [],
   timeZone,
   selectedEventId,
   onSelectEvent,
@@ -35,24 +39,40 @@ export function CalendarGrid({
   onDropCalendarEvent,
   onDropAgentAtSlot,
   onDropAgentLimitReset,
+  onDropRoutineAtLimitReset,
   onResizeCall,
+  onResizeRoutine,
+  onRunNow,
+  onTogglePause,
+  onOpenThread,
 }: {
   days: readonly Date[];
   events: readonly RoutineCalendarEvent[];
   agents: readonly Agent[];
+  limitResets?: readonly LimitResetEngine[];
   timeZone?: string;
   selectedEventId?: string | null;
   onSelectEvent: (event: RoutineCalendarEvent) => void;
-  onClickSlot: (utcIso: string, dateKey: string, hhmm: string, weekday: number) => void;
+  onClickSlot: (utcIso: string, dateKey: string, hhmm: string, weekday: number, durationMinutes?: number) => void;
   onDropCalendarEvent: (event: RoutineCalendarEvent, targetIso: string) => void;
   onDropAgentAtSlot: (agentId: number, utcIso: string, hhmm: string, weekday: number) => void;
-  onDropAgentLimitReset?: (agentId: number) => void;
+  onDropAgentLimitReset?: (agentId: number, engine?: string) => void;
+  onDropRoutineAtLimitReset?: (routineId: number, engine: LimitResetEngine) => void;
   onResizeCall: (callId: number, durationMinutes: number) => void;
+  onResizeRoutine?: (routineId: number, durationMinutes: number) => void;
+  onRunNow?: (routineId: number) => void;
+  onTogglePause?: (routineId: number, currentlyPaused: boolean) => void;
+  onOpenThread?: (threadId: number) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [hoverSlot, setHoverSlot] = useState<{ dayKey: string; minutes: number } | null>(null);
-  const [limitDropActive, setLimitDropActive] = useState(false);
+  const [dragSelect, setDragSelect] = useState<{
+    dayKey: string;
+    startMinutes: number;
+    endMinutes: number;
+  } | null>(null);
+  const [limitDropActive, setLimitDropActive] = useState<string | null>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -73,6 +93,37 @@ export function CalendarGrid({
   const resolveMinutesFromPointer = (clientY: number, containerTop: number): number => {
     const offsetY = Math.max(0, clientY - containerTop);
     return snapMinutes((offsetY / HOUR_HEIGHT_PX) * 60);
+  };
+
+  const handleColumnPointerDown = (day: Date, dayKey: string, e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || e.target !== e.currentTarget) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const anchor = resolveMinutesFromPointer(e.clientY, rect.top);
+    let current = anchor;
+    let moved = false;
+    setDragSelect({ dayKey, startMinutes: anchor, endMinutes: Math.min(24 * 60, anchor + 30) });
+
+    const onMove = (ev: globalThis.PointerEvent) => {
+      const next = resolveMinutesFromPointer(ev.clientY, rect.top);
+      if (Math.abs(next - anchor) >= 10) moved = true;
+      current = next;
+      const startM = Math.min(anchor, next);
+      const endM = moved ? Math.max(startM + 15, Math.max(anchor, next)) : Math.min(24 * 60, anchor + 30);
+      setDragSelect({ dayKey, startMinutes: startM, endMinutes: endM });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setDragSelect(null);
+      const startM = moved ? Math.min(anchor, current) : anchor;
+      const durationMinutes = moved
+        ? clampCallDuration(Math.max(15, Math.abs(current - anchor)))
+        : 30;
+      const utcIso = localDateTimeToUtcIso(dayKey, startM, timeZone);
+      onClickSlot(utcIso, dayKey, formatMinutesAsTime(startM), day.getDay(), durationMinutes);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp, { once: true });
   };
 
   const handleColumnDragOver = (dayKey: string, e: DragEvent<HTMLDivElement>) => {
@@ -119,24 +170,24 @@ export function CalendarGrid({
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("application/x-agent-id")) {
               e.preventDefault();
-              setLimitDropActive(true);
+              setLimitDropActive("__top__");
             }
           }}
-          onDragLeave={() => setLimitDropActive(false)}
+          onDragLeave={() => setLimitDropActive(null)}
           onDrop={(e) => {
             e.preventDefault();
-            setLimitDropActive(false);
+            setLimitDropActive(null);
             const id = Number(e.dataTransfer.getData("application/x-agent-id"));
             if (Number.isFinite(id) && id > 0) onDropAgentLimitReset(id);
           }}
           className={cn(
             "shrink-0 border-b border-line px-4 py-1.5 text-center text-xs transition-colors",
-            limitDropActive
+            limitDropActive === "__top__"
               ? "bg-accent/15 font-medium text-accent"
               : "bg-inset/30 text-muted"
           )}
         >
-          Tip: Drop an agent here to schedule an automation when a usage limit resets, or click any time slot below.
+          Tip: Drag down on empty grid to set duration, drop an agent onto any time slot or reset line below.
         </div>
       )}
 
@@ -201,19 +252,22 @@ export function CalendarGrid({
               const placed = assignEventColumns(dayEvents, timeZone);
               const isToday = key === todayKey;
               const activeHover = hoverSlot?.dayKey === key ? hoverSlot.minutes : null;
+              const activeRange = dragSelect?.dayKey === key ? dragSelect : null;
+              const dayResetMarkers = limitResets.filter(
+                (lr) => lr.resets_at && formatDateKey(new Date(lr.resets_at), timeZone) === key
+              );
 
               return (
                 <div
                   key={key}
+                  onPointerDown={(e) => handleColumnPointerDown(day, key, e)}
                   onDragOver={(e) => handleColumnDragOver(key, e)}
-                  onDragLeave={() => setHoverSlot(null)}
-                  onDrop={(e) => handleColumnDrop(day, key, e)}
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const minutes = resolveMinutesFromPointer(e.clientY, rect.top);
-                    const utcIso = localDateTimeToUtcIso(key, minutes, timeZone);
-                    onClickSlot(utcIso, key, formatMinutesAsTime(minutes), day.getDay());
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setHoverSlot(null);
+                    }
                   }}
+                  onDrop={(e) => handleColumnDrop(day, key, e)}
                   className={cn(
                     "relative cursor-crosshair border-r border-line last:border-r-0",
                     isToday && "bg-accent/[0.02]"
@@ -228,6 +282,21 @@ export function CalendarGrid({
                     />
                   ))}
 
+                  {/* Drag-to-select time range preview */}
+                  {activeRange && (
+                    <div
+                      style={{
+                        top: `${(activeRange.startMinutes / 60) * HOUR_HEIGHT_PX}px`,
+                        height: `${Math.max(15, ((activeRange.endMinutes - activeRange.startMinutes) / 60) * HOUR_HEIGHT_PX)}px`,
+                      }}
+                      className="pointer-events-none absolute inset-x-1 z-20 rounded border border-accent bg-accent/20 px-1.5 py-0.5 text-[10px] font-medium text-accent"
+                    >
+                      {formatMinutesAsTime(activeRange.startMinutes)} –{" "}
+                      {formatMinutesAsTime(activeRange.endMinutes)} (
+                      {formatDurationLabel(activeRange.endMinutes - activeRange.startMinutes)})
+                    </div>
+                  )}
+
                   {/* Drop hover snap guide */}
                   {activeHover !== null && (
                     <div
@@ -237,6 +306,67 @@ export function CalendarGrid({
                       {formatMinutesAsTime(activeHover)}
                     </div>
                   )}
+
+                  {/* Limit reset timeline markers (droppable targets) */}
+                  {dayResetMarkers.map((marker) => {
+                    const resetMin = minutesFromMidnight(marker.resets_at!, timeZone);
+                    const markerTop = (resetMin / 60) * HOUR_HEIGHT_PX;
+                    const markerId = `${key}:${marker.engine}`;
+                    const isOver = limitDropActive === markerId;
+                    return (
+                      <div
+                        key={markerId}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onDragOver={(e) => {
+                          if (
+                            e.dataTransfer.types.includes("application/x-agent-id") ||
+                            e.dataTransfer.types.includes("application/x-calendar-event")
+                          ) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setLimitDropActive(markerId);
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          e.stopPropagation();
+                          setLimitDropActive(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setLimitDropActive(null);
+                          const agentRaw = e.dataTransfer.getData("application/x-agent-id");
+                          if (agentRaw && onDropAgentLimitReset) {
+                            const aid = Number(agentRaw);
+                            if (Number.isFinite(aid) && aid > 0) {
+                              onDropAgentLimitReset(aid, marker.engine);
+                              return;
+                            }
+                          }
+                          const evRaw = e.dataTransfer.getData("application/x-calendar-event");
+                          if (evRaw && onDropRoutineAtLimitReset) {
+                            try {
+                              const parsed = JSON.parse(evRaw) as RoutineCalendarEvent;
+                              if (parsed.kind === "routine" && parsed.routine_id) {
+                                onDropRoutineAtLimitReset(parsed.routine_id, marker);
+                              }
+                            } catch {
+                              // ignore malformed payload
+                            }
+                          }
+                        }}
+                        style={{ top: `${markerTop}px` }}
+                        className={cn(
+                          "absolute inset-x-0 z-20 -translate-y-1/2 border-t-2 border-dashed px-1 transition-colors",
+                          isOver ? "border-accent bg-accent/15" : "border-warning/80"
+                        )}
+                      >
+                        <span className="inline-block rounded bg-warning/20 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                          {marker.name} resets · {formatTimeDisplay(marker.resets_at!, timeZone)}
+                        </span>
+                      </div>
+                    );
+                  })}
 
                   {/* Current time red/accent indicator */}
                   {isToday && (
@@ -259,6 +389,10 @@ export function CalendarGrid({
                       selected={selectedEventId === p.event.id}
                       onSelect={onSelectEvent}
                       onResizeCall={onResizeCall}
+                      onResizeRoutine={onResizeRoutine}
+                      onRunNow={onRunNow}
+                      onTogglePause={onTogglePause}
+                      onOpenThread={onOpenThread}
                     />
                   ))}
                 </div>

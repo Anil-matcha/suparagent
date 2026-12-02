@@ -25,13 +25,17 @@ import {
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Dialog } from "@/components/ui/Dialog";
+import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { activeAgents } from "@/lib/agents";
 import {
   ApiError,
   api,
+  subscribeRoutineEvents,
   type Agent,
   type CalendarCall,
+  type LimitResetEngine,
   type Routine,
   type RoutineCalendarEvent,
   type Thread,
@@ -44,6 +48,7 @@ import {
 } from "@/lib/automations";
 import type { ComposioAccount } from "@/lib/connected-apps";
 import { cn } from "@/lib/cn";
+import { formatWhen } from "@/lib/routines";
 
 const PAUSED_BATCH_STORAGE_KEY = "suparagent.automations.last_paused_batch";
 
@@ -99,6 +104,7 @@ export function AutomationsPage({
   const [tab, setTab] = useState<AutomationTab>(initialTab);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [calls, setCalls] = useState<CalendarCall[]>([]);
+  const [limitResets, setLimitResets] = useState<LimitResetEngine[]>([]);
   const [selectedRoutineId, setSelectedRoutineId] = useState<number | null>(initialRoutineId);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedCalendarEventId, setSelectedCalendarEventId] = useState<string | null>(null);
@@ -113,16 +119,20 @@ export function AutomationsPage({
   const [callPresetIso, setCallPresetIso] = useState<string | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<Routine | null>(null);
+  const [importDocs, setImportDocs] = useState<Record<string, unknown>[] | null>(null);
+  const [importAgentId, setImportAgentId] = useState<number | null>(null);
   const [pausedBatchIds, setPausedBatchIds] = useState<number[]>(() => readPausedBatch());
   const [busyBulk, setBusyBulk] = useState(false);
 
   const refreshData = useCallback(async () => {
-    const [routineList, callList] = await Promise.all([
+    const [routineList, callList, resetList] = await Promise.all([
       api.listRoutines().catch(() => [] as Routine[]),
       api.listCalendarCalls().catch(() => [] as CalendarCall[]),
+      api.getRoutineLimitResets().catch(() => [] as LimitResetEngine[]),
     ]);
     setRoutines(routineList);
     setCalls(callList);
+    setLimitResets(resetList);
     setRefreshVersion((v) => v + 1);
   }, []);
 
@@ -131,16 +141,37 @@ export function AutomationsPage({
     Promise.all([
       api.listRoutines().catch(() => [] as Routine[]),
       api.listCalendarCalls().catch(() => [] as CalendarCall[]),
-    ]).then(([routineList, callList]) => {
+      api.getRoutineLimitResets().catch(() => [] as LimitResetEngine[]),
+    ]).then(([routineList, callList, resetList]) => {
       if (!cancelled) {
         setRoutines(routineList);
         setCalls(callList);
+        setLimitResets(resetList);
       }
     });
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!cancelled) void refreshData();
+      }, 180);
+    };
+    const unsubscribe = subscribeRoutineEvents((ev) => {
+      if (ev.event === "hello") return;
+      scheduleRefresh();
+    });
+    const fallbackTimer = setInterval(() => {
+      if (!cancelled) void refreshData();
+    }, 30_000);
+
     return () => {
       cancelled = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+      clearInterval(fallbackTimer);
     };
-  }, []);
+  }, [refreshData]);
 
   const selectedRoutine = useMemo(
     () => routines.find((r) => r.id === selectedRoutineId) ?? null,
@@ -167,14 +198,26 @@ export function AutomationsPage({
     setBusyBulk(true);
     try {
       const res = await api.bulkPauseRoutines(pauseTargets, true);
-      writePausedBatch(res.updated);
-      setPausedBatchIds(res.updated);
-      toast(`Paused ${res.updated.length} automation(s)`);
+      const updatedIds = res.updated.map((r) => r.id);
+      writePausedBatch(updatedIds);
+      setPausedBatchIds(updatedIds);
+      toast(`Paused ${updatedIds.length} automation(s)`);
       await refreshData();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not pause automations.", "danger");
     } finally {
       setBusyBulk(false);
+    }
+  };
+
+  const handleBulkSelectionPause = async (ids: number[], paused: boolean) => {
+    if (ids.length === 0) return;
+    try {
+      const res = await api.bulkPauseRoutines(ids, paused);
+      toast(`${paused ? "Paused" : "Resumed"} ${res.updated.length} automation(s)`);
+      await refreshData();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not update selected automations.", "danger");
     }
   };
 
@@ -197,6 +240,17 @@ export function AutomationsPage({
     }
   };
 
+  const executeImport = async (targetAgentId: number, documents: Record<string, unknown>[]) => {
+    try {
+      const created = await api.importRoutines(targetAgentId, documents);
+      toast(`Imported ${created.length} automation(s)`);
+      setImportDocs(null);
+      await refreshData();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not import automations.", "danger");
+    }
+  };
+
   const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -209,14 +263,18 @@ export function AutomationsPage({
         toast("JSON file contained no automation documents.", "danger");
         return;
       }
-      const defaultAgentId = activeAgents(agents)[0]?.id ?? agents[0]?.id;
-      if (!defaultAgentId) {
+      const choices = activeAgents(agents);
+      const fallbackPool = choices.length > 0 ? choices : agents;
+      if (fallbackPool.length === 0) {
         toast("Create an agent first before importing automations.", "danger");
         return;
       }
-      const created = await api.importRoutines(defaultAgentId, documents);
-      toast(`Imported ${created.length} automation(s)`);
-      await refreshData();
+      if (fallbackPool.length === 1) {
+        await executeImport(fallbackPool[0].id, documents);
+      } else {
+        setImportAgentId(fallbackPool[0].id);
+        setImportDocs(documents);
+      }
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Invalid automation JSON file.", "danger");
     }
@@ -374,6 +432,52 @@ export function AutomationsPage({
         </div>
       )}
 
+      {limitResets
+        .filter((lr) => lr.due_before_reset > 0 && Boolean(lr.resets_at))
+        .map((lr) => {
+          const resetMs = lr.resets_at ? Date.parse(lr.resets_at) : Number.NaN;
+          const matchingRoutine = routines.find((r) => {
+            if (r.paused || !r.next_run_at) return false;
+            const ag = agents.find((a) => a.id === r.agent_id);
+            if (!ag?.provider?.startsWith(lr.engine)) return false;
+            return Number.isFinite(resetMs) && Date.parse(r.next_run_at) <= resetMs;
+          });
+          return (
+            <div key={lr.engine} className="border-b border-line px-4 py-2">
+              <Banner tone="warning">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {lr.name} quota resets {formatWhen(lr.resets_at)} — {lr.due_before_reset} automation
+                    {lr.due_before_reset === 1 ? "" : "s"} due before reset
+                    {lr.tone === "out" ? " (currently exhausted)" : ""}.
+                  </span>
+                  {matchingRoutine && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        try {
+                          await api.moveRoutineAfterReset({
+                            routine_id: matchingRoutine.id,
+                            engine: lr.engine,
+                            reset_at: lr.resets_at,
+                          });
+                          toast(`Moved “${matchingRoutine.name}” to after reset`);
+                          await refreshData();
+                        } catch (err) {
+                          toast(err instanceof ApiError ? err.message : "Could not reschedule routine.", "danger");
+                        }
+                      }}
+                    >
+                      Move “{matchingRoutine.name}” after reset
+                    </Button>
+                  )}
+                </div>
+              </Banner>
+            </div>
+          );
+        })}
+
       {/* Workspace + Resizable Details Drawer Row */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -421,6 +525,7 @@ export function AutomationsPage({
                   toast(err instanceof ApiError ? err.message : "Could not update automation.", "danger");
                 }
               }}
+              onBulkPause={handleBulkSelectionPause}
               onDuplicate={async (r) => {
                 try {
                   const dup = await api.duplicateRoutine(r.id);
@@ -452,9 +557,31 @@ export function AutomationsPage({
           {tab === "calendar" && (
             <AutomationsCalendar
               agents={agents}
+              limitResets={limitResets}
               refreshVersion={refreshVersion}
               selectedEventId={selectedCalendarEventId}
               onSelectEvent={handleSelectCalendarEvent}
+              onRefreshParent={refreshData}
+              onRunNow={async (routineId) => {
+                try {
+                  await api.runRoutineNow(routineId);
+                  toast("Run started");
+                  await refreshData();
+                } catch (err) {
+                  toast(err instanceof ApiError ? err.message : "Could not run automation.", "danger");
+                }
+              }}
+              onTogglePause={async (routineId, currentlyPaused) => {
+                try {
+                  if (currentlyPaused) await api.resumeRoutine(routineId);
+                  else await api.pauseRoutine(routineId);
+                  toast(currentlyPaused ? "Automation resumed" : "Automation paused");
+                  await refreshData();
+                } catch (err) {
+                  toast(err instanceof ApiError ? err.message : "Could not update automation.", "danger");
+                }
+              }}
+              onOpenThread={onOpenThread}
               onOpenNewAutomation={(nextPreset) => {
                 setEditingRoutine(null);
                 setPreset(nextPreset);
@@ -555,6 +682,46 @@ export function AutomationsPage({
           onOpenRoom={onOpenRoom}
         />
       )}
+
+      <Dialog
+        open={Boolean(importDocs)}
+        onOpenChange={(open) => {
+          if (!open) setImportDocs(null);
+        }}
+        title="Import automations"
+        description={`Choose which agent should own the ${importDocs?.length ?? 0} imported automation(s). Imported automations start paused for review.`}
+        size="sm"
+      >
+        {importDocs && (
+          <div className="space-y-4">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-ink">Target agent</span>
+              <Select
+                value={importAgentId ? String(importAgentId) : ""}
+                onChange={(e) => setImportAgentId(Number(e.target.value))}
+                aria-label="Target agent for import"
+              >
+                {(activeAgents(agents).length > 0 ? activeAgents(agents) : agents).map((ag) => (
+                  <option key={ag.id} value={String(ag.id)}>
+                    {ag.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setImportDocs(null)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  if (importAgentId && importDocs) void executeImport(importAgentId, importDocs);
+                }}
+              >
+                Import ({importDocs.length})
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

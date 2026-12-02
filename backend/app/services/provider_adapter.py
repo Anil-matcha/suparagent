@@ -207,6 +207,8 @@ class TurnContext:
     engine_config: dict | None = None
     team: object | None = None
     team_launch: object | None = None
+    routine_origin: str = "person"
+    routine_config_allowed: bool = True
     # The MCP server giving the turn the agent's past-conversation search
     # (memory_bridge.py), when the engine can mount one.
     memory_launch: object | None = None

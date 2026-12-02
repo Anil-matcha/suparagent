@@ -12,6 +12,7 @@ class CalendarCallCreateRequest(BaseModel):
     schedule_spec: dict = Field(default_factory=dict)
     timezone: str = Field(default="UTC", min_length=1, max_length=64)
     duration_minutes: int = Field(default=30, ge=5, le=240)
+    paused: bool = False
 
 
 class CalendarCallUpdateRequest(BaseModel):
@@ -22,6 +23,7 @@ class CalendarCallUpdateRequest(BaseModel):
     schedule_spec: dict | None = None
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
     duration_minutes: int | None = Field(default=None, ge=5, le=240)
+    paused: bool | None = None
 
 
 class CalendarCallResponse(BaseModel):
@@ -37,6 +39,8 @@ class CalendarCallResponse(BaseModel):
     timezone: str
     duration_minutes: int
     room_id: int | None = None
+    paused: bool = False
+    last_run_at: datetime | None = None
     next_run_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

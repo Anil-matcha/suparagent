@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ScheduleKind = Literal["cron", "weekdays", "interval", "once", "manual", "limit_reset"]
 ApprovalMode = Literal["ask", "accept_edits", "approve_for_me", "plan", "full_access"]
@@ -26,10 +26,22 @@ class ConnectedAppGrant(BaseModel):
 
 
 class AppEventQuiet(BaseModel):
-    """Hours during which new mail does not start a run; the mail waits for the end of the window."""
+    """Hours during which new events do not start a run; delivery waits until the window ends."""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     from_: str = Field(alias="from", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     to: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_start_end_alias(cls, data):
+        if isinstance(data, dict) and "from" not in data and "from_" not in data and ("start" in data or "end" in data):
+            mapped = dict(data)
+            if "start" in mapped:
+                mapped["from"] = mapped.pop("start")
+            if "end" in mapped:
+                mapped["to"] = mapped.pop("end")
+            return mapped
+        return data
 
     @field_validator("to")
     @classmethod
@@ -130,6 +142,8 @@ class RoutineCreateRequest(BaseModel):
     retry_delay_minutes: int = 5
     duration_minutes: int = Field(default=30, ge=5, le=240)
     computer: ComputerOverride | None = None
+    model_override: str | None = Field(default=None, max_length=200)
+    effort_override: str | None = Field(default=None, max_length=64)
     same_conversation: bool = False
     results_thread_id: int | None = None
     delivery_mode: DeliveryMode = "run"
@@ -163,6 +177,8 @@ class RoutineUpdateRequest(BaseModel):
     retry_delay_minutes: int | None = None
     duration_minutes: int | None = Field(default=None, ge=5, le=240)
     computer: ComputerOverride | None = None
+    model_override: str | None = Field(default=None, max_length=200)
+    effort_override: str | None = Field(default=None, max_length=64)
     same_conversation: bool | None = None
     results_thread_id: int | None = None
     delivery_mode: DeliveryMode | None = None
@@ -211,6 +227,7 @@ class RoutineRunResponse(BaseModel):
     trigger: str
     state: str
     scheduled_for: datetime | None
+    prompt: str | None = None
     thread_id: int | None
     turn_id: int | None
     outcome: str | None = None
@@ -252,6 +269,8 @@ class RoutineResponse(BaseModel):
     retry_delay_minutes: int = 5
     duration_minutes: int = 30
     computer: str | None = None
+    model_override: str | None = None
+    effort_override: str | None = None
     same_conversation: bool = False
     results_thread_id: int | None = None
     delivery_mode: str = "run"
@@ -276,6 +295,7 @@ class RoutineResponse(BaseModel):
     status: Literal["on", "off", "done"] = "on"
     next_dates: list[datetime] = Field(default_factory=list)
     webhook_enabled: bool = False
+    webhook_hmac_enabled: bool = False
     webhook_path: str | None = None
     latest_run: RoutineRunResponse | None = None
     # The app-event trigger: its setting and how it is doing.
@@ -348,6 +368,41 @@ class WebhookSecretResponse(BaseModel):
     # Shown once: only its hash is stored.
     secret: str
     path: str
+
+
+class WebhookHmacResponse(BaseModel):
+    routine: RoutineResponse
+    hmac_secret: str
+
+
+class RoutineRunNowRequest(BaseModel):
+    payload: str | None = Field(default=None, max_length=256_000)
+    content_type: str | None = Field(default=None, max_length=120)
+    event_name: str | None = Field(default=None, max_length=80)
+    override_prompt: str | None = Field(default=None, max_length=20_000)
+
+
+class LimitResetWindowResponse(BaseModel):
+    name: str
+    left_percent: int
+    used_percent: int
+    resets_at: datetime | None = None
+
+
+class LimitResetEngineResponse(BaseModel):
+    engine: str
+    name: str
+    tone: str | None = None
+    primary_left_percent: int | None = None
+    resets_at: datetime | None = None
+    due_before_reset: int = 0
+    windows: list[LimitResetWindowResponse] = Field(default_factory=list)
+
+
+class LimitResetMoveRequest(BaseModel):
+    routine_id: int = Field(ge=1)
+    engine: str | None = Field(default=None, max_length=64)
+    reset_at: datetime | None = None
 
 
 class RoutineImportRequest(BaseModel):

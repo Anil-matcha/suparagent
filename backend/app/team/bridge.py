@@ -40,8 +40,8 @@ async def consume_allowed_approval(db, turn_id, owner_token, tool, arguments):
 
 
 class TeamBridge:
-    def __init__(self, runtime, run):
-        self.runtime, self.run = runtime, run
+    def __init__(self, runtime, run, *, routines_only: bool = False):
+        self.runtime, self.run, self.routines_only = runtime, run, routines_only
         # A fresh private folder outside all agent workspaces. Not backed up.
         self.folder = Path(tempfile.mkdtemp(prefix=f'suparagent-team-{run.turn_id}-'))
         self.task = None
@@ -49,7 +49,9 @@ class TeamBridge:
 
     @property
     def launch(self):
-        extra = ['--escalations'] if notices.escalations_on() else []
+        extra = ['--escalations'] if notices.escalations_on() and not self.routines_only else []
+        if self.routines_only:
+            extra.append('--routines-only')
         if getattr(sys, 'frozen', False):
             return SimpleNamespace(command=sys.executable, args=['--team-mcp', '--mailbox', str(self.folder), *extra], env={})
         root = str(Path(__file__).resolve().parents[2])
@@ -106,6 +108,11 @@ class TeamBridge:
 
     async def execute(self, name, args):
         rt, run = self.runtime, self.run
+        if self.routines_only or run.ctx.team is None:
+            if name in ('routine_report_outcome', 'routine_record_run', 'list_management_capabilities',
+                        'list_routines', 'preview_schedule', 'create_routine', 'manage_routine'):
+                return await management.call(rt, run, name, args)
+            raise service.TeamError('no_team', 'Team tools are only available to team members.')
         if name == 'refresh_today':
             async with rt.session() as db:
                 caller = await service.member(db, rt.owner_id, run.agent_id, team_id=run.ctx.team.team_id)

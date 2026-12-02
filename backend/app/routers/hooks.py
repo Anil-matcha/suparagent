@@ -45,6 +45,7 @@ async def _read_limited(request: Request, limit: int) -> bytes | None:
 
 
 @router.post("/hooks/{routine_id}", status_code=202)
+@router.post("/hooks/{routine_id}/github", status_code=202)
 async def receive(
     routine_id: int, request: Request, scheduler: service.RoutineScheduler = Depends(service.get_scheduler)
 ):
@@ -52,6 +53,7 @@ async def receive(
 
 
 @router.post("/hooks/t/{tenant_hex}/{routine_id}", status_code=202)
+@router.post("/hooks/t/{tenant_hex}/{routine_id}/github", status_code=202)
 async def receive_for_account(
     tenant_hex: str, routine_id: int, request: Request,
     scheduler: service.RoutineScheduler = Depends(service.get_scheduler),
@@ -74,25 +76,48 @@ async def receive_for_account(
 
 async def _deliver(routine_id: int, request: Request, scheduler: service.RoutineScheduler):
     secret = _bearer(request)
-    async with scheduler.session() as db:
-        try:
-            await service.authorize_webhook(db, routine_id, secret)
-        except service.WebhookRejected as exc:
-            return _refuse(exc.status_code, exc.message)
+    hmac_sig = request.headers.get("x-hub-signature-256")
+    if not secret and not hmac_sig:
+        return _refuse(401, "Unknown webhook or wrong secret")
+    if secret is not None:
+        async with scheduler.session() as db:
+            try:
+                await service.authorize_webhook(db, routine_id, secret)
+            except service.WebhookRejected as exc:
+                return _refuse(exc.status_code, exc.message)
     body = await _read_limited(request, settings.ROUTINE_WEBHOOK_MAX_BYTES)
     if body is None:
         return _refuse(413, f"Body larger than {settings.ROUTINE_WEBHOOK_MAX_BYTES} bytes")
+    if secret is None:
+        async with scheduler.session() as db:
+            try:
+                await service.authorize_webhook_hmac(db, routine_id, body, hmac_sig)
+            except service.WebhookRejected as exc:
+                return _refuse(exc.status_code, exc.message)
     try:
         payload = body.decode("utf-8")
     except UnicodeDecodeError:
         return _refuse(415, "The body must be UTF-8 text")
+    delivery_id = (
+        request.headers["idempotency-key"]
+        if "idempotency-key" in request.headers
+        else (request.headers.get("x-github-delivery") or request.headers.get("webhook-id"))
+    )
+    event_name = request.headers.get("x-github-event") or request.headers.get("x-event-type")
     async with scheduler.session() as db:
         try:
-            run = await service.accept_webhook(
-                db, routine_id, secret, payload, request.headers.get("content-type"),
-                delivery_id=request.headers.get("idempotency-key"),
-                event_name=request.headers.get("x-github-event") or request.headers.get("x-event-type"),
-            )
+            if secret is not None:
+                run = await service.accept_webhook(
+                    db, routine_id, secret, payload, request.headers.get("content-type"),
+                    delivery_id=delivery_id,
+                    event_name=event_name,
+                )
+            else:
+                run = await service.accept_webhook_hmac(
+                    db, routine_id, body, hmac_sig, payload, request.headers.get("content-type"),
+                    delivery_id=delivery_id,
+                    event_name=event_name,
+                )
         except service.WebhookRejected as exc:
             return _refuse(exc.status_code, exc.message)
     if run is None:

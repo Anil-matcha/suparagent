@@ -223,6 +223,7 @@ class _GuardedRoutines:
             self.recovered.add(here)
             try:
                 await routine_service.scheduler.recover()
+                await routine_service.scheduler.trigger_startup_runs()
             except Exception:  # noqa: BLE001
                 logger.exception("could not settle routine runs left by the previous process")
         elif not held:

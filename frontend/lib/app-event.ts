@@ -16,10 +16,12 @@ export type AppEventConfig = {
 export type GenericAppEventConfig = {
   app: string;
   account_id?: string | null;
+  slug?: string;
+  event_name?: string | null;
   trigger_slug?: string;
   event_slug?: string;
-  delivery?: "run" | "post" | string;
-  filter?: Record<string, unknown>;
+  delivery?: "instant" | "poll" | "run" | "post" | string | null;
+  filter?: Record<string, string | unknown>;
   config?: Record<string, unknown>;
   query?: string;
   debounce_minutes?: number;
@@ -215,9 +217,19 @@ export function parseAnyAppEvent(raw: unknown): GenericAppEventConfig | null {
   }
   const out: GenericAppEventConfig = { app };
   if (typeof data.account_id === "string" && data.account_id.trim()) out.account_id = data.account_id.trim();
-  const slug = typeof data.trigger_slug === "string" ? data.trigger_slug.trim()
-    : typeof data.event_slug === "string" ? data.event_slug.trim() : "";
-  if (slug) out.trigger_slug = slug;
+  const slug =
+    typeof data.slug === "string"
+      ? data.slug.trim()
+      : typeof data.trigger_slug === "string"
+        ? data.trigger_slug.trim()
+        : typeof data.event_slug === "string"
+          ? data.event_slug.trim()
+          : "";
+  if (slug) {
+    out.slug = slug;
+    out.trigger_slug = slug;
+  }
+  if (typeof data.event_name === "string" && data.event_name.trim()) out.event_name = data.event_name.trim();
   if (typeof data.delivery === "string" && data.delivery) out.delivery = data.delivery;
   if (data.filter && typeof data.filter === "object" && !Array.isArray(data.filter)) {
     out.filter = data.filter as Record<string, unknown>;

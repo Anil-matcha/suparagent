@@ -10,7 +10,8 @@ Errors a client acts on carry a machine-readable code:
 
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime
 
 from app.core.config import settings
@@ -18,6 +19,8 @@ from app.schemas.routine import (
     AppEventStatus,
     BulkPauseRequest,
     BulkPauseResponse,
+    LimitResetEngineResponse,
+    LimitResetMoveRequest,
     NotificationResponse,
     RoutineAppActionResponse,
     RoutineCalendarResponse,
@@ -25,6 +28,7 @@ from app.schemas.routine import (
     RoutineImportRequest,
     RoutineMoveRequest,
     RoutineResponse,
+    RoutineRunNowRequest,
     RoutineRunResponse,
     RoutineUpdateRequest,
     SchedulePreviewRequest,
@@ -33,11 +37,13 @@ from app.schemas.routine import (
     WaitingApproval,
     WaitingRoutineRun,
     WebhookAttemptResponse,
+    WebhookHmacResponse,
     WebhookSecretResponse,
     WebhookTestRequest,
 )
 from app.services import app_events, notification_feed
 from app.services import routine_calendar_service
+from app.services import routine_events
 from app.services import routine_schedule as schedules
 from app.services import routine_service as service
 from app.services.local_access_policy import require_local_access
@@ -138,6 +144,7 @@ def _describe(routine, latest=None, now: datetime | None = None) -> RoutineRespo
         "next_dates": dates,
         "status": _routine_status(routine, now),
         "webhook_enabled": routine.webhook_secret_hash is not None,
+        "webhook_hmac_enabled": bool(getattr(routine, "webhook_hmac_secret_hash", None) and getattr(routine, "webhook_hmac_secret_enc", None)),
         "webhook_path": _hook_path(routine.id) if routine.webhook_secret_hash is not None else None,
         "latest_run": RoutineRunResponse.model_validate(latest) if latest is not None else None,
     })
@@ -351,6 +358,45 @@ async def waiting_runs(agent_id: int = Query(..., ge=1), sch: service.RoutineSch
     ]
 
 
+@router.get("/routines/stream")
+async def stream_routine_events(sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+    """Server-sent events stream for live Automations, Runs, Webhooks, and Calendar Call updates."""
+    return StreamingResponse(
+        routine_events.stream_frames(sch.owner_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/routines/limit-resets", response_model=list[LimitResetEngineResponse])
+async def get_limit_resets(sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+    async with sch.session() as db:
+        rows = await service.list_limit_resets(db, sch.owner_id, getattr(sch, "runtime", None))
+    return [LimitResetEngineResponse(**row) for row in rows]
+
+
+@router.post("/routines/limit-resets/after-reset", response_model=RoutineResponse)
+async def post_move_after_reset(
+    payload: LimitResetMoveRequest,
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
+    async with sch.session() as db:
+        try:
+            updated = await service.move_routine_after_reset(
+                db,
+                sch.owner_id,
+                payload.routine_id,
+                getattr(sch, "runtime", None),
+                engine=payload.engine,
+                reset_at=payload.reset_at,
+            )
+        except service.RoutineNotFound:
+            raise _not_found() from None
+        except service.InvalidRoutine as exc:
+            raise _invalid(exc) from None
+        return await _one(db, updated)
+
+
 @router.get("/routines/{routine_id}", response_model=RoutineResponse)
 async def get_routine(routine_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)):
     async with sch.session() as db:
@@ -452,10 +498,22 @@ async def resume_routine(routine_id: int, sch: service.RoutineScheduler = Depend
 
 
 @router.post("/routines/{routine_id}/run", response_model=RoutineRunResponse, status_code=202)
-async def run_routine_now(routine_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+async def run_routine_now(
+    routine_id: int,
+    payload: RoutineRunNowRequest | None = Body(default=None),
+    sch: service.RoutineScheduler = Depends(service.get_scheduler),
+):
     async with sch.session() as db:
         try:
-            run = await service.run_now(db, sch.owner_id, routine_id)
+            run = await service.run_now(
+                db,
+                sch.owner_id,
+                routine_id,
+                payload=payload.payload if payload else None,
+                content_type=payload.content_type if payload else None,
+                event_name=payload.event_name if payload else None,
+                override_prompt=payload.override_prompt if payload else None,
+            )
         except service.RoutineNotFound:
             raise _not_found() from None
         except service.RoutineBusy:
@@ -572,6 +630,27 @@ async def disable_webhook(routine_id: int, sch: service.RoutineScheduler = Depen
     async with sch.session() as db:
         try:
             routine = await service.disable_webhook(db, sch.owner_id, routine_id)
+        except service.RoutineNotFound:
+            raise _not_found() from None
+        return await _one(db, routine)
+
+
+@router.post("/routines/{routine_id}/webhook/hmac", response_model=WebhookHmacResponse)
+async def enable_webhook_hmac(routine_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+    async with sch.session() as db:
+        try:
+            routine, hmac_secret = await service.enable_hmac_secret(db, sch.owner_id, routine_id)
+        except service.RoutineNotFound:
+            raise _not_found() from None
+        described = await _one(db, routine)
+    return WebhookHmacResponse(routine=described, hmac_secret=hmac_secret)
+
+
+@router.delete("/routines/{routine_id}/webhook/hmac", response_model=RoutineResponse)
+async def disable_webhook_hmac(routine_id: int, sch: service.RoutineScheduler = Depends(service.get_scheduler)):
+    async with sch.session() as db:
+        try:
+            routine = await service.disable_hmac_secret(db, sch.owner_id, routine_id)
         except service.RoutineNotFound:
             raise _not_found() from None
         return await _one(db, routine)

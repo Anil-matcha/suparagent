@@ -33,10 +33,48 @@ export function CalendarCallEditor({
   onDeleted?: (callId: number) => void;
   onOpenRoom?: (roomId: number) => void;
 }) {
+  if (!open) return null;
+  const formKey = `${editing?.id ?? "new"}:${presetAtIso ?? ""}`;
+  return (
+    <CalendarCallForm
+      key={formKey}
+      open={open}
+      onOpenChange={onOpenChange}
+      agents={agents}
+      editing={editing}
+      presetAtIso={presetAtIso}
+      onSaved={onSaved}
+      onDeleted={onDeleted}
+      onOpenRoom={onOpenRoom}
+    />
+  );
+}
+
+function CalendarCallForm({
+  open,
+  onOpenChange,
+  agents,
+  editing,
+  presetAtIso,
+  onSaved,
+  onDeleted,
+  onOpenRoom,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  agents: readonly Agent[];
+  editing: CalendarCall | null;
+  presetAtIso?: string | null;
+  onSaved: (call: CalendarCall) => void;
+  onDeleted?: (callId: number) => void;
+  onOpenRoom?: (roomId: number) => void;
+}) {
   const toast = useToast();
   const selectable = activeAgents(agents);
   const initialTz = editing?.timezone || browserTimezone();
-  const initialKind = editing?.schedule_kind || "once";
+  const rawKind = editing?.schedule_kind;
+  const initialKind: "once" | "daily" | "weekdays" =
+    rawKind === "daily" || rawKind === "weekdays" ? rawKind : "once";
   const initialSpec = editing?.schedule_spec || {};
   const defaultOnceAt =
     typeof initialSpec.at === "string"
@@ -45,11 +83,12 @@ export function CalendarCallEditor({
         ? localInputValue(presetAtIso, initialTz)
         : "";
 
-  const [title, setTitle] = useState(editing?.title ?? "");
+  const [name, setName] = useState(editing?.name ?? "");
+  const [description, setDescription] = useState(editing?.description ?? "");
   const [agentIds, setAgentIds] = useState<number[]>(
     editing?.agent_ids?.length ? editing.agent_ids : selectable.slice(0, 2).map((a) => a.id)
   );
-  const [scheduleKind, setScheduleKind] = useState(initialKind);
+  const [scheduleKind, setScheduleKind] = useState<"once" | "daily" | "weekdays">(initialKind);
   const [onceAt, setOnceAt] = useState(defaultOnceAt);
   const [days, setDays] = useState<number[]>(
     Array.isArray(initialSpec.days)
@@ -69,8 +108,8 @@ export function CalendarCallEditor({
 
   const handleSave = async () => {
     setError(null);
-    if (!title.trim()) {
-      setError("Enter a title for the call.");
+    if (!name.trim()) {
+      setError("Enter a name for the call.");
       return;
     }
     if (agentIds.length === 0) {
@@ -84,14 +123,17 @@ export function CalendarCallEditor({
         return;
       }
       schedule_spec = { at: onceAt };
+    } else if (scheduleKind === "daily") {
+      schedule_spec = { time: time || "10:00" };
     } else if (scheduleKind === "weekdays") {
-      schedule_spec = { days: days.length ? days : [1, 2, 3, 4, 5], time };
+      schedule_spec = { days: days.length ? days : [1, 2, 3, 4, 5], time: time || "10:00" };
     }
 
     setBusy(true);
     try {
       const payload = {
-        title: title.trim(),
+        name: name.trim(),
+        description: description.trim(),
         agent_ids: agentIds,
         schedule_kind: scheduleKind,
         schedule_spec,
@@ -186,9 +228,20 @@ export function CalendarCallEditor({
             <span className="font-medium text-ink">Call title</span>
             <input
               type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder="Weekly sprint sync"
+              className="w-full rounded-field border border-line bg-raised px-3 py-2 text-sm text-ink"
+            />
+          </label>
+
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium text-ink">Agenda / kickoff prompt (optional)</span>
+            <textarea
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Review blockers, align on releases, and capture next owners."
               className="w-full rounded-field border border-line bg-raised px-3 py-2 text-sm text-ink"
             />
           </label>
@@ -222,12 +275,15 @@ export function CalendarCallEditor({
               <span className="font-medium text-ink">Cadence</span>
               <Select
                 value={scheduleKind}
-                onChange={(e) => setScheduleKind(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setScheduleKind(val === "daily" || val === "weekdays" ? val : "once");
+                }}
                 aria-label="Call cadence"
               >
                 <option value="once">One-time call</option>
+                <option value="daily">Daily</option>
                 <option value="weekdays">Recurring weekdays</option>
-                <option value="manual">Ad-hoc (room on demand)</option>
               </Select>
             </label>
 
@@ -255,6 +311,18 @@ export function CalendarCallEditor({
                 value={onceAt}
                 onChange={(e) => setOnceAt(e.target.value)}
                 className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
+              />
+            </label>
+          )}
+
+          {scheduleKind === "daily" && (
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-ink">Daily time ({initialTz})</span>
+              <input
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value || "10:00")}
+                className="w-40 rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
               />
             </label>
           )}

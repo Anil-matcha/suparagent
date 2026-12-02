@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core import crypto
 from app.core.config import settings
 from app.core.logging import get_logger
 from app import gmail_share
@@ -46,7 +47,7 @@ from app.db.models.turn import Turn
 from app.db.models.thread import Thread
 from app.db.models.work_item import WorkItemRun
 from app.db.transactions import begin_write
-from app.services import approval_modes, notification_feed, spend, thread_store
+from app.services import approval_modes, engine_usage_limits, notification_feed, routine_events, spend, thread_store
 from app.services import routine_schedule as schedules
 from app.services import thread_runtime as runtime_module
 from app.services import work_events, work_reminders
@@ -94,12 +95,19 @@ EDITABLE = {
     "agent_id", "name", "prompt", "schedule_kind", "schedule_spec", "timezone",
     "run_limit_minutes", "approval_mode", "approval_timeout_minutes", "catch_up_minutes",
     "retry_limit", "retry_delay_minutes", "quiet_reporting",
-    "duration_minutes", "computer", "same_conversation", "results_thread_id",
+    "duration_minutes", "computer", "model_override", "effort_override",
+    "same_conversation", "results_thread_id",
     "delivery_mode", "group_id", "overlap_policy", "run_on_startup", "max_runs",
     "expires_at", "quiet_window", "webhook_event_types", "webhook_payload_filter",
     "webhook_max_pending",
 }
 COMPUTER_OVERRIDES = ("local", "vm", "cloud", "browser")
+_COMPUTER_TO_WORKS_ON = {
+    "local": "local",
+    "vm": "private",
+    "cloud": "cloud",
+    "browser": "browser",
+}
 
 RETRY_REPLACED = "Skipped: a newer scheduled run of this routine replaced this retry."
 INTERRUPTED_MESSAGE = (
@@ -169,6 +177,7 @@ def compose_prompt(
     payload: str | None = None,
     content_type: str | None = None,
     mail: tuple[list[str], int] | None = None,
+    app_event_note: str | None = None,
 ) -> str:
     """The text a run sends. A webhook payload goes in a delimited block marked
     as untrusted, escaped so it cannot close the block. That is formatting,
@@ -176,15 +185,24 @@ def compose_prompt(
     why unattended runs ask before acting."""
     label = json.dumps(" ".join(name.split()))
     local = when.astimezone(schedules.zone(timezone)).strftime("%Y-%m-%d %H:%M %Z")
+    app_event_head = (
+        f"[Routine {label}, started because new mail arrived at {local}. Do this now:]"
+        if mail is not None
+        else f"[Routine {label}, started because a connected app event arrived at {local}. Do this now:]"
+    )
     head = {
         "schedule": f"[Scheduled routine {label}, due {local}. Do this now:]",
         "manual": f"[Routine {label}, started by hand at {local}. Do this now:]",
         "webhook": f"[Routine {label}, started by its webhook at {local}. Do this now:]",
-        "app_event": f"[Routine {label}, started because new mail arrived at {local}. Do this now:]",
+        "app_event": app_event_head,
+        "startup": f"[Routine {label}, started on app launch at {local}. Do this now:]",
+        "limit_reset": f"[Routine {label}, started after usage limit reset at {local}. Do this now:]",
     }[trigger]
     parts = [head, prompt.strip()]
     if mail is not None:
         parts.append(mail_paragraph(*mail))
+    if app_event_note is not None:
+        parts.append(app_event_note)
     if payload is not None:
         kind = _escape((content_type or "unknown")[:100]).replace('"', "&quot;")
         parts.append(
@@ -426,12 +444,56 @@ def _clean_text(value, field: str, limit: int) -> str:
     return value
 
 
+def _normalize_expires_at(value: object, timezone: str) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            raise InvalidRoutine("Expiration must be a valid ISO date and time.", "invalid_expires_at") from None
+    if not isinstance(value, datetime):
+        raise InvalidRoutine("Expiration must be a valid date and time.", "invalid_expires_at")
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=schedules.zone(timezone))
+    return value.astimezone(UTC)
+
+
+async def _validate_destinations(
+    db: AsyncSession, owner_id: str, agent_id: int, results_thread_id: int | None, group_id: int | None
+) -> None:
+    if results_thread_id is not None:
+        th = await db.get(Thread, results_thread_id)
+        if th is None or th.owner_id != owner_id or th.archived_at is not None:
+            raise InvalidRoutine("Results thread was not found or is archived.", "invalid_results_thread")
+        if th.agent_id != agent_id:
+            raise InvalidRoutine("Results thread must belong to the selected agent.", "invalid_results_thread")
+    if group_id is not None:
+        room = await db.get(Room, group_id)
+        if room is None or room.owner_id != owner_id or room.deleting_at is not None or room.archived_at is not None:
+            raise InvalidRoutine("Target team room was not found or is archived.", "invalid_group")
+
+
 def _apply_extended_fields(routine: Routine, data: dict) -> None:
     if "computer" in data:
         comp = data["computer"]
         if comp is not None and comp not in COMPUTER_OVERRIDES:
             raise InvalidRoutine("Computer must be local, vm, cloud, browser, or default.", "invalid_computer")
         routine.computer = comp
+    if "model_override" in data:
+        mv = data["model_override"]
+        if mv is not None:
+            if not isinstance(mv, str):
+                raise InvalidRoutine("Model override must be text.", "invalid_model")
+            mv = mv.strip()[:200] or None
+        routine.model_override = mv
+    if "effort_override" in data:
+        ev = data["effort_override"]
+        if ev is not None:
+            if not isinstance(ev, str):
+                raise InvalidRoutine("Effort override must be text.", "invalid_effort")
+            ev = ev.strip()[:64] or None
+        routine.effort_override = ev
     if "same_conversation" in data:
         routine.same_conversation = bool(data["same_conversation"])
     if "results_thread_id" in data:
@@ -462,9 +524,11 @@ def _apply_extended_fields(routine: Routine, data: dict) -> None:
             raise InvalidRoutine("Max runs must be between 1 and 10,000.", "invalid_max_runs")
         routine.max_runs = mr
     if "expires_at" in data:
-        routine.expires_at = data["expires_at"]
+        routine.expires_at = _normalize_expires_at(data["expires_at"], routine.timezone or "UTC")
     if "quiet_window" in data:
         qw = data["quiet_window"]
+        if isinstance(qw, dict) and "from" not in qw and ("start" in qw or "end" in qw):
+            qw = {"from": qw.get("start"), "to": qw.get("end")}
         if qw is not None:
             if (not isinstance(qw, dict) or set(qw) != {"from", "to"}
                     or not all(_clock_time(qw[k]) is not None for k in ("from", "to"))
@@ -536,12 +600,15 @@ async def create_routine(
         webhook_max_pending=_bounded("webhook_max_pending", data.get("webhook_max_pending", 3)),
     )
     _apply_extended_fields(routine, data)
+    await _validate_destinations(db, owner_id, routine.agent_id, routine.results_thread_id, routine.group_id)
     _apply(routine, now)
     db.add(routine)
     await db.flush()
     if commit:
         await db.commit()
     await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
     return routine
 
 
@@ -619,7 +686,10 @@ async def update_routine(
             setattr(routine, field, _bounded(field, changes[field]))
     if "quiet_reporting" in changes:
         routine.quiet_reporting = _quiet_setting(changes["quiet_reporting"])
+    if "timezone" in changes:
+        routine.timezone = (changes["timezone"] or "UTC").strip()
     _apply_extended_fields(routine, changes)
+    await _validate_destinations(db, owner_id, routine.agent_id, routine.results_thread_id, routine.group_id)
     schedule_fields = {"schedule_kind", "schedule_spec", "timezone"} & changes.keys()
     if schedule_fields:
         if "schedule_kind" in changes:
@@ -641,6 +711,8 @@ async def update_routine(
     if commit:
         await db.commit()
     await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
     return routine
 
 
@@ -654,6 +726,7 @@ async def delete_routine(db: AsyncSession, owner_id: str, routine_id: int, *, co
     await db.flush()
     if commit:
         await db.commit()
+        routine_events.publish(owner_id, "routine.deleted", {"routine_id": routine_id})
 
 
 async def set_paused(
@@ -690,6 +763,8 @@ async def set_paused(
     if commit:
         await db.commit()
     await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
     return routine
 
 
@@ -735,6 +810,8 @@ async def duplicate_routine(
         "retry_delay_minutes": src.retry_delay_minutes,
         "duration_minutes": src.duration_minutes or 30,
         "computer": src.computer,
+        "model_override": src.model_override,
+        "effort_override": src.effort_override,
         "same_conversation": src.same_conversation,
         "results_thread_id": src.results_thread_id,
         "delivery_mode": src.delivery_mode or "run",
@@ -778,6 +855,7 @@ async def move_routine_schedule(
     _apply(routine, now)
     await db.commit()
     await db.refresh(routine)
+    routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
     return routine
 
 
@@ -813,6 +891,7 @@ async def cancel_run(
         except (runtime_module.NoRunningTurn, runtime_module.TurnNotHere):
             pass
     await db.refresh(run)
+    routine_events.publish(owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": run.state})
     return run
 
 
@@ -826,6 +905,7 @@ async def mark_run_seen(db: AsyncSession, owner_id: str, run_id: int, *, now: da
     if run is not None and run.seen_at is None:
         run.seen_at = now
     await db.commit()
+    routine_events.publish(owner_id, "routine.run", {"run_id": run_id, "seen": True})
 
 
 async def mark_all_runs_seen(
@@ -842,6 +922,7 @@ async def mark_all_runs_seen(
         .values(seen_at=now)
     )
     await db.commit()
+    routine_events.publish(owner_id, "routine.run", {"routine_id": routine_id, "seen_all": True})
 
 
 async def _has_active_run(db: AsyncSession, routine_id: int, trigger: str | None = None) -> bool:
@@ -863,20 +944,45 @@ async def _count_active(db: AsyncSession, routine_id: int, trigger: str) -> int:
 
 
 async def run_now(
-    db: AsyncSession, owner_id: str, routine_id: int, *, now: datetime | None = None, commit: bool = True
+    db: AsyncSession,
+    owner_id: str,
+    routine_id: int,
+    *,
+    payload: str | None = None,
+    content_type: str | None = None,
+    event_name: str | None = None,
+    override_prompt: str | None = None,
+    now: datetime | None = None,
+    commit: bool = True,
 ) -> RoutineRun:
     now = now or utcnow()
     await begin_write(db)
     routine = await get_routine(db, owner_id, routine_id, lock=True)
     if await _has_active_run(db, routine.id):
-        raise RoutineBusy(routine_id)
+        if (routine.overlap_policy or "skip") != "queue" or await _count_active(db, routine.id, "manual") >= 2:
+            raise RoutineBusy(routine_id)
+        queued_already = bool((await db.execute(select(exists().where(
+            RoutineRun.routine_id == routine.id,
+            RoutineRun.state == "queued",
+        )))).scalar())
+        if queued_already:
+            raise RoutineBusy(routine_id)
+    base_prompt = (override_prompt or "").strip() or routine.prompt
+    trigger_payload = {"event_name": event_name} if event_name else None
     run = RoutineRun(
         routine_id=routine.id,
         trigger="manual",
         state="queued",
         scheduled_for=now,
+        trigger_payload=trigger_payload,
         prompt=compose_prompt(
-            name=routine.name, prompt=routine.prompt, trigger="manual", when=now, timezone=routine.timezone
+            name=routine.name,
+            prompt=base_prompt,
+            trigger="manual",
+            when=now,
+            timezone=routine.timezone,
+            payload=payload,
+            content_type=content_type,
         ),
     )
     db.add(run)
@@ -884,6 +990,8 @@ async def run_now(
     if commit:
         await db.commit()
     await db.refresh(run)
+    if commit:
+        routine_events.publish(owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": run.state})
     return run
 
 
@@ -987,6 +1095,19 @@ def export_document(routine: Routine) -> dict:
         "catch_up_minutes": routine.catch_up_minutes,
         "retry_limit": routine.retry_limit,
         "retry_delay_minutes": routine.retry_delay_minutes,
+        "duration_minutes": routine.duration_minutes or 30,
+        "computer": routine.computer,
+        "model_override": routine.model_override,
+        "effort_override": routine.effort_override,
+        "same_conversation": bool(routine.same_conversation),
+        "results_thread_id": routine.results_thread_id,
+        "delivery_mode": routine.delivery_mode or "run",
+        "group_id": routine.group_id,
+        "overlap_policy": routine.overlap_policy or "skip",
+        "run_on_startup": bool(routine.run_on_startup),
+        "max_runs": routine.max_runs,
+        "expires_at": routine.expires_at.isoformat() if routine.expires_at else None,
+        "quiet_window": routine.quiet_window,
     }
 
 
@@ -1021,25 +1142,76 @@ def secret_matches(secret: str | None, expected_hash: str | None) -> bool:
     return hmac.compare_digest(hash_secret(secret), expected_hash)
 
 
-async def enable_webhook(db: AsyncSession, owner_id: str, routine_id: int) -> tuple[Routine, str]:
+async def enable_webhook(db: AsyncSession, owner_id: str, routine_id: int, *, commit: bool = True) -> tuple[Routine, str]:
     """Turn the webhook on, or replace its secret. The secret is returned here
     and never again."""
     await begin_write(db)
     routine = await get_routine(db, owner_id, routine_id, lock=True)
     secret = "rt_" + secrets.token_urlsafe(32)
     routine.webhook_secret_hash = hash_secret(secret)
-    await db.commit()
+    await db.flush()
+    if commit:
+        await db.commit()
     await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
     return routine, secret
 
 
-async def disable_webhook(db: AsyncSession, owner_id: str, routine_id: int) -> Routine:
+async def disable_webhook(db: AsyncSession, owner_id: str, routine_id: int, *, commit: bool = True) -> Routine:
     await begin_write(db)
     routine = await get_routine(db, owner_id, routine_id, lock=True)
     routine.webhook_secret_hash = None
-    await db.commit()
+    await db.flush()
+    if commit:
+        await db.commit()
     await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
     return routine
+
+
+async def enable_hmac_secret(db: AsyncSession, owner_id: str, routine_id: int, *, commit: bool = True) -> tuple[Routine, str]:
+    """Generate/rotate an HMAC-SHA256 signing secret (shown once, stored encrypted + hashed)."""
+    await begin_write(db)
+    routine = await get_routine(db, owner_id, routine_id, lock=True)
+    hmac_secret = "whsec_" + secrets.token_urlsafe(32)
+    routine.webhook_hmac_secret_hash = hash_secret(hmac_secret)
+    routine.webhook_hmac_secret_enc = crypto.encrypt(hmac_secret)
+    await db.flush()
+    if commit:
+        await db.commit()
+    await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
+    return routine, hmac_secret
+
+
+async def disable_hmac_secret(db: AsyncSession, owner_id: str, routine_id: int, *, commit: bool = True) -> Routine:
+    await begin_write(db)
+    routine = await get_routine(db, owner_id, routine_id, lock=True)
+    routine.webhook_hmac_secret_hash = None
+    routine.webhook_hmac_secret_enc = None
+    await db.flush()
+    if commit:
+        await db.commit()
+    await db.refresh(routine)
+    if commit:
+        routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
+    return routine
+
+
+def _hmac_matches(routine: Routine, raw_body: bytes, signature: str | None) -> bool:
+    if not signature or not routine.webhook_hmac_secret_enc or not routine.webhook_hmac_secret_hash:
+        return False
+    try:
+        key = crypto.decrypt(routine.webhook_hmac_secret_enc)
+    except Exception:  # noqa: BLE001
+        return False
+    if not secret_matches(key, routine.webhook_hmac_secret_hash):
+        return False
+    digest = "sha256=" + hmac.new(key.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature.strip().lower(), digest.lower())
 
 
 async def authorize_webhook(
@@ -1054,6 +1226,38 @@ async def authorize_webhook(
     if routine is None or not secret_matches(secret, routine.webhook_secret_hash):
         raise WebhookRejected(401, "Unknown webhook or wrong secret")
     return routine
+
+
+async def authorize_webhook_hmac(
+    db: AsyncSession, routine_id: int, raw_body: bytes, signature: str | None, *, lock: bool = False
+) -> Routine:
+    query = select(Routine).where(Routine.id == routine_id)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    routine = (await db.execute(query)).scalar_one_or_none()
+    if routine is None or not _hmac_matches(routine, raw_body, signature):
+        raise WebhookRejected(401, "Unknown webhook or invalid HMAC signature")
+    return routine
+
+
+async def accept_webhook_hmac(
+    db: AsyncSession,
+    routine_id: int,
+    raw_body: bytes,
+    signature: str | None,
+    payload: str,
+    content_type: str | None,
+    *,
+    now: datetime | None = None,
+    delivery_id: str | None = None,
+    event_name: str | None = None,
+) -> RoutineRun | None:
+    now = now or utcnow()
+    await begin_write(db)
+    routine = await authorize_webhook_hmac(db, routine_id, raw_body, signature, lock=True)
+    return await _process_verified_webhook(
+        db, routine, payload, content_type, now=now, delivery_id=delivery_id, event_name=event_name
+    )
 
 
 async def list_webhook_attempts(
@@ -1178,6 +1382,47 @@ async def test_webhook(
     )
 
 
+async def _deliver_direct_post(
+    db: AsyncSession,
+    routine: Routine,
+    *,
+    raw_text: str,
+    origin: str,
+    author_label: str,
+    now: datetime,
+    reason_fallback: str | None = None,
+) -> tuple[int, int]:
+    """Post directly to a configured Room (`group_id`) or conversation (`results_thread_id`) without starting an AI turn.
+
+    Returns (thread_id, event_seq) or raises WebhookRejected(409, ...) if no valid target exists.
+    """
+    from app.services.agent_memory import redact_secrets
+
+    clean = redact_secrets((raw_text or "").strip() or reason_fallback or routine.prompt[:400] or routine.name)[0][:8000]
+    if routine.group_id is not None:
+        room = await db.get(Room, routine.group_id)
+        if room is None or room.deleting_at is not None or room.archived_at is not None:
+            raise WebhookRejected(409, "Target team room was not found or is archived.")
+        event = await thread_store._add_event(
+            db, room.thread_id, "room.message",
+            {"author": {"kind": author_label, "label": routine.name[:40]}, "text": clean,
+             "mentions": [], "source": {"origin": origin}}, None,
+        )
+        room.updated_at = now
+        return room.thread_id, event.seq
+    if routine.results_thread_id is not None:
+        thread = await db.get(Thread, routine.results_thread_id)
+        if thread is None or thread.owner_id != routine.owner_id or thread.archived_at is not None:
+            raise WebhookRejected(409, "Target results conversation was not found or is archived.")
+        event = await thread_store._add_event(
+            db, thread.id, "assistant.message",
+            {"text": clean, "incomplete": False, "source": {"origin": origin}}, None,
+        )
+        thread.updated_at = now
+        return thread.id, event.seq
+    raise WebhookRejected(409, "Delivery mode 'post' requires a target team room or conversation.")
+
+
 async def _process_verified_webhook(
     db: AsyncSession,
     routine: Routine,
@@ -1214,6 +1459,7 @@ async def _process_verified_webhook(
                     reason="Idempotency-Key was already used with a different body or content type",
                 )
                 await db.commit()
+                routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
                 raise WebhookRejected(409, "Idempotency-Key was already used with a different body or content type")
             run = await db.get(RoutineRun, receipt.run_id)
             _log_webhook_attempt(
@@ -1222,6 +1468,7 @@ async def _process_verified_webhook(
                 run_id=run.id if run else None, thread_id=run.thread_id if run else None,
             )
             await db.commit()
+            routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
             return run
     if routine.paused:
         _log_webhook_attempt(
@@ -1230,6 +1477,7 @@ async def _process_verified_webhook(
             reason="This routine is paused",
         )
         await db.commit()
+        routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
         raise WebhookRejected(409, "This routine is paused")
     matched, resolved_event, ignore_reason = _webhook_matches_filters(routine, payload, content_type, event_name)
     if not matched:
@@ -1239,18 +1487,9 @@ async def _process_verified_webhook(
             reason=ignore_reason,
         )
         await db.commit()
+        routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
         return None
-    if (routine.delivery_mode or "run") == "post" and routine.group_id is not None:
-        room = await db.get(Room, routine.group_id)
-        if room is None or room.deleting_at is not None or room.archived_at is not None:
-            _log_webhook_attempt(
-                db, routine.id, outcome="rejected", status_code=409,
-                event_name=resolved_event, delivery_id=delivery_id, preview=preview,
-                reason="Target team room was not found or is archived.",
-            )
-            await db.commit()
-            raise WebhookRejected(409, "Target team room was not found or is archived.")
-        from app.services.agent_memory import redact_secrets
+    if (routine.delivery_mode or "run") == "post":
         raw_text = payload.strip()
         if "json" in (content_type or "json").lower():
             try:
@@ -1259,21 +1498,33 @@ async def _process_verified_webhook(
                     raw_text = parsed_body["text"].strip()
             except ValueError:
                 pass
-        clean = redact_secrets(raw_text or f"Webhook event: {resolved_event or routine.name}")[0][:8000]
-        event = await thread_store._add_event(
-            db, room.thread_id, "room.message",
-            {"author": {"kind": "webhook", "label": routine.name[:40]}, "text": clean,
-             "mentions": [], "source": {"origin": "webhook"}}, None,
-        )
-        room.updated_at = now
+        try:
+            posted_tid, seq = await _deliver_direct_post(
+                db, routine, raw_text=raw_text, origin="webhook", author_label="webhook",
+                now=now, reason_fallback=f"Webhook event: {resolved_event or routine.name}",
+            )
+        except WebhookRejected as exc:
+            _log_webhook_attempt(
+                db, routine.id, outcome="rejected", status_code=exc.status_code,
+                event_name=resolved_event, delivery_id=delivery_id, preview=preview,
+                reason=exc.message,
+            )
+            await db.commit()
+            routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
+            raise
         routine.last_run_at = now
         routine.webhook_delivery_count = (routine.webhook_delivery_count or 0) + 1
         _log_webhook_attempt(
             db, routine.id, outcome="accepted", status_code=202,
             event_name=resolved_event, delivery_id=delivery_id, preview=preview,
-            thread_id=room.thread_id, reason=f"Posted message #{event.seq} directly to room.",
+            thread_id=posted_tid, reason=f"Posted message #{seq} directly.",
         )
         await db.commit()
+        try:
+            runtime_module.runtime.hub.notify(posted_tid)
+        except Exception:  # noqa: BLE001
+            pass
+        routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
         return None
     max_pending = routine.webhook_max_pending or MAX_PENDING_WEBHOOK_RUNS
     if await _count_active(db, routine.id, "webhook") >= max_pending:
@@ -1283,6 +1534,7 @@ async def _process_verified_webhook(
             reason=f"Already has {max_pending} unfinished webhook runs",
         )
         await db.commit()
+        routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
         raise WebhookRejected(
             429, f"This routine already has {max_pending} unfinished webhook runs"
         )
@@ -1291,7 +1543,7 @@ async def _process_verified_webhook(
         trigger="webhook",
         state="queued",
         scheduled_for=now,
-        trigger_payload={"event_name": resolved_event} if resolved_event else None,
+        trigger_payload={"event_name": resolved_event, "payload": payload[:20_000], "content_type": content_type} if resolved_event or payload else None,
         prompt=compose_prompt(
             name=routine.name,
             prompt=routine.prompt,
@@ -1317,6 +1569,7 @@ async def _process_verified_webhook(
     )
     await db.commit()
     await db.refresh(run)
+    routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id, "run_id": run.id})
     return run
 
 
@@ -1450,34 +1703,85 @@ async def _accept_mail_event(db: AsyncSession, event: dict, now: datetime, owner
         await db.commit()
         return done("duplicate")
     db.add(AppEventReceipt(trigger_id=trigger.id, event_hash=digest, received_at=now))
-    # 3. Id hygiene: an id that is present but not shaped like a Gmail id refuses the event.
+    # 3. Id hygiene & mailbox share (strict for Gmail triggers; filter_spec match for non-Gmail triggers).
     thread_id = event.get("thread_id") if isinstance(event.get("thread_id"), str) else None
-    if event.get("bad_ids"):
-        _count(day, "rejected")
-        await db.commit()
-        return done("rejected")
-    # 4. The share of the mailbox, with no Gmail call: a thread outside it, an unreadable rule, or no thread id while
-    # a rule applies, all stop the event here (fail closed). No rule means the whole mailbox.
-    try:
-        rule = gmail_share.rule_for(agent.connector_shares, gmail_share.APP, trigger.composio_account_id)
-    except gmail_share.ShareInvalid:
-        rule, thread_id = gmail_share.ShareRule(1, b"\0" * 16, frozenset()), None  # deny everything
-    if rule is not None and not gmail_share.in_share(rule, thread_id):
-        _count(day, "outside_share")
-        await db.commit()
-        return done("outside_share")
+    is_gmail = (trigger.app or "gmail") == "gmail"
+    if is_gmail:
+        if event.get("bad_ids"):
+            _count(day, "rejected")
+            await db.commit()
+            return done("rejected")
+        try:
+            rule = gmail_share.rule_for(agent.connector_shares, gmail_share.APP, trigger.composio_account_id)
+        except gmail_share.ShareInvalid:
+            rule, thread_id = gmail_share.ShareRule(1, b"\0" * 16, frozenset()), None  # deny everything
+        if rule is not None and not gmail_share.in_share(rule, thread_id):
+            _count(day, "outside_share")
+            await db.commit()
+            return done("outside_share")
+    else:
+        filter_spec = trigger.filter_spec if isinstance(trigger.filter_spec, dict) else {}
+        if filter_spec:
+            fields = event.get("filter_fields") if isinstance(event.get("filter_fields"), dict) else {}
+            low_fields = {str(k).lower(): str(v).lower() for k, v in fields.items()}
+            text_blob = " ".join(low_fields.values())
+            for fk, fv in filter_spec.items():
+                expected = str(fv).strip().lower()
+                if not expected:
+                    continue
+                key_low = str(fk).strip().lower()
+                if key_low == "text":
+                    if expected not in text_blob:
+                        _count(day, "rejected")
+                        await db.commit()
+                        return done("rejected")
+                else:
+                    actual = low_fields.get(key_low, "")
+                    if expected not in actual:
+                        _count(day, "rejected")
+                        await db.commit()
+                        return done("rejected")
     # 5. Caps: events a day, and runs a day. Past either, answer normally and only count.
     if (day.received or 0) > APP_EVENT_MAX_PER_DAY:
         _count(day, "dropped_cap")
         await db.commit()
         return done("dropped_cap")
     trigger.last_event_at = now
+    # Direct post mode for app events (when group_id or results_thread_id is set)
+    if (routine.delivery_mode or "run") == "post" and (routine.group_id is not None or routine.results_thread_id is not None):
+        limit = _int_setting(config, "max_runs_per_day", APP_EVENT_DEFAULT_RUNS_PER_DAY, 1, 200)
+        if (day.started or 0) >= limit:
+            _count(day, "dropped_cap")
+            await db.commit()
+            return done("dropped_cap")
+        fields = event.get("filter_fields") if isinstance(event.get("filter_fields"), dict) else {}
+        summary_line = f"{trigger.app} event ({trigger.slug})" + (f" [thread {thread_id}]" if thread_id else "")
+        if fields:
+            kv = ", ".join(f"{k}: {v}" for k, v in list(fields.items())[:5])
+            summary_line = f"{summary_line}: {kv}"
+        try:
+            posted_tid, _seq = await _deliver_direct_post(
+                db, routine, raw_text=summary_line, origin="app_event", author_label="app_event", now=now,
+            )
+            _count(day, "started")
+            routine.last_run_at = now
+            await db.commit()
+            try:
+                runtime_module.runtime.hub.notify(posted_tid)
+            except Exception:  # noqa: BLE001
+                pass
+            routine_events.publish(routine.owner_id, "routine.changed", {"routine_id": routine.id})
+            return done("queued", None)
+        except WebhookRejected:
+            _count(day, "rejected")
+            await db.commit()
+            return done("rejected")
     # 6. At most one queued wake per routine: merge into it, else queue one after the debounce and the quiet hours.
     queued = (await db.execute(
         select(RoutineRun).where(RoutineRun.routine_id == routine.id, RoutineRun.trigger == "app_event", RoutineRun.state == "queued")
         .order_by(RoutineRun.id.desc()).limit(1).with_for_update().execution_options(populate_existing=True)
     )).scalars().first()
-    if queued is not None:
+    if queued is not None and is_gmail:
         ids, more = parse_mail_paragraph(queued.prompt) or ([], 0)
         if thread_id is None:
             more += 1
@@ -1487,6 +1791,11 @@ async def _accept_mail_event(db: AsyncSession, event: dict, now: datetime, owner
             else:
                 more += 1
         queued.prompt = _MAIL_PARAGRAPH.sub(lambda _m: mail_paragraph(ids, more), queued.prompt or "", count=1)
+        _count(day, "merged")
+        await db.commit()
+        routine_events.publish(routine.owner_id, "routine.run", {"routine_id": routine.id, "run_id": queued.id, "state": queued.state})
+        return done("merged", queued.id)
+    if queued is not None and not is_gmail:
         _count(day, "merged")
         await db.commit()
         return done("merged", queued.id)
@@ -1505,15 +1814,27 @@ async def _accept_mail_event(db: AsyncSession, event: dict, now: datetime, owner
     taken_plain = {plain(moment) for moment in taken if moment is not None}
     while plain(wake) in taken_plain:
         wake += timedelta(seconds=1)  # one wake per time slot (the unique index)
+    generic_note = (
+        f"Triggered by {trigger.app} event {trigger.slug} (id: {event.get('message_id') or event.get('event_id')})."
+        if not is_gmail else None
+    )
     run = RoutineRun(
         routine_id=routine.id, trigger="app_event", state="queued", scheduled_for=wake,
-        prompt=compose_prompt(name=routine.name, prompt=routine.prompt, trigger="app_event", when=now, timezone=routine.timezone,
-                              mail=([thread_id] if thread_id else [], 0 if thread_id else 1)),
+        prompt=compose_prompt(
+            name=routine.name,
+            prompt=routine.prompt,
+            trigger="app_event",
+            when=now,
+            timezone=routine.timezone,
+            mail=([thread_id] if thread_id else [], 0 if thread_id else 1) if is_gmail else None,
+            app_event_note=generic_note,
+        ),
     )
     db.add(run)
     _count(day, "started")
     await db.flush()
     await db.commit()
+    routine_events.publish(routine.owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": run.state})
     return done("queued", run.id)
 
 
@@ -1562,6 +1883,130 @@ def _local(moment: datetime | None, timezone: str) -> str:
     return moment.astimezone(schedules.zone(timezone)).strftime("%a %d %b %H:%M %Z")
 
 
+def _parse_iso_dt(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+async def _engine_limit_snapshot(rt, engine_id: str) -> dict | None:
+    """Gather normalized usage/rate limit info for one engine id."""
+    mem_limit = rt.engine_limit(engine_id) if rt is not None else None
+    usage = None
+    try:
+        usage = await engine_usage_limits.get_engine_usage_limits(engine_id)
+    except Exception:  # noqa: BLE001
+        usage = None
+    if mem_limit is None and usage is None:
+        return None
+    resets_at: datetime | None = None
+    tone = "fine"
+    primary_left: int | None = None
+    windows: list[dict] = []
+    name = engine_id.capitalize()
+    if usage is not None:
+        name = str(usage.get("name") or name)
+        tone = str(usage.get("tone") or "fine")
+        primary_left = usage.get("primary_left_percent")
+        for w in usage.get("windows") or []:
+            w_reset = _parse_iso_dt(w.get("resets_at"))
+            windows.append({
+                "name": str(w.get("name") or "Quota"),
+                "left_percent": int(w.get("left_percent") or 0),
+                "used_percent": int(w.get("used_percent") or 0),
+                "resets_at": w_reset,
+            })
+            if w_reset is not None and (resets_at is None or w_reset < resets_at):
+                resets_at = w_reset
+    if mem_limit is not None:
+        mem_reset = _parse_iso_dt(mem_limit.get("resets_at"))
+        tone = "out"
+        primary_left = 0 if primary_left is None else min(primary_left, 0)
+        if mem_reset is not None:
+            resets_at = mem_reset
+    return {
+        "engine": engine_id,
+        "name": name,
+        "tone": tone,
+        "primary_left_percent": primary_left,
+        "resets_at": resets_at,
+        "windows": windows,
+    }
+
+
+async def list_limit_resets(db: AsyncSession, owner_id: str, rt, *, now: datetime | None = None) -> list[dict]:
+    """Return engine quota windows plus how many scheduled routines fall before each reset."""
+    now = now or utcnow()
+    providers = list((await db.scalars(select(Agent.provider).where(
+        Agent.owner_id == owner_id, Agent.archived_at.is_(None)
+    ).distinct())).all())
+    candidates: list[str] = []
+    for p in [*providers, "antigravity", "claude", "codex", "gemini"]:
+        if p and p not in candidates:
+            candidates.append(p)
+    routines = list((await db.execute(select(Routine, Agent.provider).join(Agent, Agent.id == Routine.agent_id).where(
+        Routine.owner_id == owner_id,
+        Routine.paused.is_(False),
+        Routine.next_run_at.is_not(None),
+        Routine.schedule_kind.notin_(("manual", "limit_reset")),
+    ))).all())
+    out: list[dict] = []
+    for eng in candidates:
+        snap = await _engine_limit_snapshot(rt, eng)
+        if snap is None:
+            continue
+        r_at = snap["resets_at"]
+        due_before = 0
+        if r_at is not None and r_at > now:
+            due_before = sum(1 for r, prov in routines if prov == eng and r.next_run_at and r.next_run_at <= r_at)
+        out.append({**snap, "due_before_reset": due_before})
+    return out
+
+
+async def move_routine_after_reset(
+    db: AsyncSession,
+    owner_id: str,
+    routine_id: int,
+    rt,
+    *,
+    engine: str | None = None,
+    reset_at: datetime | None = None,
+    now: datetime | None = None,
+) -> Routine:
+    """Shift a routine's next run past the specified (or engine's active) reset window."""
+    now = now or utcnow()
+    await begin_write(db)
+    routine = await get_routine(db, owner_id, routine_id, lock=True)
+    target_reset = reset_at
+    if target_reset is None:
+        agent = await db.get(Agent, routine.agent_id)
+        eng = engine or (agent.provider if agent is not None else "claude")
+        snap = await _engine_limit_snapshot(rt, eng)
+        if snap is not None and snap.get("resets_at") is not None:
+            target_reset = snap["resets_at"]
+    if target_reset is None:
+        target_reset = now + timedelta(minutes=5)
+    after = max(now + timedelta(seconds=60), target_reset + timedelta(seconds=60))
+    if routine.schedule_kind == "once":
+        routine.schedule_spec = {"at": after.astimezone(UTC).isoformat()}
+        _apply(routine, now)
+    elif routine.schedule_kind == "interval":
+        spec = dict(routine.schedule_spec or {})
+        spec["anchor"] = after.astimezone(UTC).isoformat()
+        routine.schedule_spec = spec
+        _apply(routine, now)
+    else:
+        routine.next_run_at = after
+    await db.commit()
+    await db.refresh(routine)
+    routine_events.publish(owner_id, "routine.changed", {"routine_id": routine.id})
+    return routine
+
+
 class RoutineScheduler:
     """Runs routines for one runtime owner. `tick` does one pass; `recover`
     runs once at startup. Passes never overlap (a lock), so an API call may
@@ -1580,6 +2025,8 @@ class RoutineScheduler:
         # PostgreSQL database runs routines (app/core/scheduler_lock.py): a
         # Run now or a webhook there only queues, and the holder starts it.
         self.enabled = True
+        self._armed_resets: dict[int, datetime] = {}
+        self._saw_limited: dict[int, str] = {}
 
     @property
     def runtime(self) -> runtime_module.ThreadRuntime:
@@ -1605,16 +2052,176 @@ class RoutineScheduler:
         except Exception:  # noqa: BLE001
             logger.exception("routine pass failed")
 
+    async def trigger_startup_runs(self) -> int:
+        """Queue one startup run for each active routine configured with `run_on_startup=True`."""
+        now = self.clock()
+        queued = 0
+        async with self.session() as db:
+            await begin_write(db)
+            rows = (
+                await db.execute(
+                    select(Routine).where(
+                        Routine.owner_id == self.owner_id,
+                        Routine.paused.is_(False),
+                        Routine.run_on_startup.is_(True),
+                        ~exists().where(WorkItemRun.routine_id == Routine.id),
+                    ).order_by(Routine.id)
+                )
+            ).scalars().all()
+            recent_cutoff = now - timedelta(seconds=120)
+            for routine in rows:
+                if routine.expires_at is not None and now > routine.expires_at:
+                    routine.paused, routine.next_run_at = True, None
+                    routine.paused_reason = "Reached its scheduled end date."
+                    continue
+                if routine.max_runs is not None:
+                    done_count = len((await db.execute(select(RoutineRun.id).where(
+                        RoutineRun.routine_id == routine.id,
+                        RoutineRun.state.in_(("completed", "running", "queued", "needs_input")),
+                    ))).all())
+                    if done_count >= routine.max_runs:
+                        routine.paused, routine.next_run_at = True, None
+                        routine.paused_reason = f"Completed all {routine.max_runs} scheduled runs."
+                        continue
+                if await _has_active_run(db, routine.id):
+                    continue
+                recent_startup = await db.scalar(
+                    select(RoutineRun.id).where(
+                        RoutineRun.routine_id == routine.id,
+                        RoutineRun.trigger == "startup",
+                        RoutineRun.created_at >= recent_cutoff,
+                    ).limit(1)
+                )
+                if recent_startup is not None:
+                    continue
+                run = RoutineRun(
+                    routine_id=routine.id,
+                    trigger="startup",
+                    state="queued",
+                    scheduled_for=now,
+                    prompt=compose_prompt(
+                        name=routine.name,
+                        prompt=routine.prompt,
+                        trigger="startup",
+                        when=now,
+                        timezone=routine.timezone,
+                    ),
+                )
+                if await self._record(db, run):
+                    queued += 1
+            await db.commit()
+        if queued:
+            self.kick()
+        return queued
+
+    async def _check_limit_resets(self) -> None:
+        now = self.clock()
+        async with self.session() as db:
+            rows = (
+                await db.execute(
+                    select(Routine).where(
+                        Routine.owner_id == self.owner_id,
+                        Routine.paused.is_(False),
+                        Routine.schedule_kind == "limit_reset",
+                        ~exists().where(WorkItemRun.routine_id == Routine.id),
+                    ).order_by(Routine.id)
+                )
+            ).scalars().all()
+        if not rows:
+            return
+        engines = {(r.schedule_spec or {}).get("engine") or "claude" for r in rows}
+        snapshots: dict[str, dict | None] = {}
+        for eng in engines:
+            snapshots[eng] = await _engine_limit_snapshot(self.runtime, eng)
+        async with self.session() as db:
+            await begin_write(db)
+            changed = False
+            for r in rows:
+                routine = await db.get(Routine, r.id, with_for_update=True, populate_existing=True)
+                if routine is None or routine.paused or routine.schedule_kind != "limit_reset":
+                    continue
+                if routine.expires_at is not None and now > routine.expires_at:
+                    routine.paused, routine.next_run_at = True, None
+                    routine.paused_reason = "Reached its scheduled end date."
+                    changed = True
+                    continue
+                if routine.max_runs is not None:
+                    done_count = len((await db.execute(select(RoutineRun.id).where(
+                        RoutineRun.routine_id == routine.id,
+                        RoutineRun.state.in_(("completed", "running", "queued", "needs_input")),
+                    ))).all())
+                    if done_count >= routine.max_runs:
+                        routine.paused, routine.next_run_at = True, None
+                        routine.paused_reason = f"Completed all {routine.max_runs} scheduled runs."
+                        changed = True
+                        continue
+                spec = dict(routine.schedule_spec or {})
+                eng = spec.get("engine") or "claude"
+                repeat = spec.get("repeat") or "once"
+                snap = snapshots.get(eng)
+                armed_at = self._armed_resets.get(routine.id) or _parse_iso_dt(spec.get("armed_reset_at"))
+                last_fired = _parse_iso_dt(spec.get("last_reset_at"))
+                should_fire = False
+                if snap is None:
+                    if self._saw_limited.get(routine.id) in ("out", "near"):
+                        should_fire = True
+                        self._saw_limited.pop(routine.id, None)
+                else:
+                    tone = snap["tone"]
+                    resets_at = snap["resets_at"]
+                    prev_tone = self._saw_limited.get(routine.id)
+                    if tone in ("out", "near") and resets_at is not None:
+                        if armed_at is None:
+                            self._armed_resets[routine.id] = resets_at
+                            spec["armed_reset_at"] = resets_at.isoformat()
+                            routine.schedule_spec = spec
+                            changed = True
+                        elif now >= armed_at or (resets_at > armed_at and (last_fired is None or armed_at > last_fired)):
+                            should_fire = True
+                    elif armed_at is not None and now >= armed_at and (last_fired is None or armed_at > last_fired):
+                        should_fire = True
+                    elif prev_tone in ("out", "near") and tone == "fine":
+                        should_fire = True
+                    self._saw_limited[routine.id] = tone
+                if should_fire and not await _has_active_run(db, routine.id):
+                    run = RoutineRun(
+                        routine_id=routine.id,
+                        trigger="limit_reset",
+                        state="queued",
+                        scheduled_for=now,
+                        prompt=compose_prompt(
+                            name=routine.name,
+                            prompt=routine.prompt,
+                            trigger="limit_reset",
+                            when=now,
+                            timezone=routine.timezone,
+                        ),
+                    )
+                    if await self._record(db, run):
+                        spec.pop("armed_reset_at", None)
+                        spec["last_reset_at"] = now.isoformat()
+                        routine.schedule_spec = spec
+                        self._armed_resets.pop(routine.id, None)
+                        if repeat == "once":
+                            routine.paused = True
+                            routine.paused_reason = "Triggered after usage limit reset."
+                        changed = True
+            if changed:
+                await db.commit()
+            else:
+                await db.rollback()
+
     async def tick(self) -> None:
         from app.services import calendar_call_service
         async with self._lock:
             await self._deliver(await work_reminders.remind_due(self.session, self.owner_id, self.clock()))
+            await self._follow_active()
+            await self._check_limit_resets()
             await self._enqueue_due()
             await self._start_queued()
-            await self._follow_active()
             try:
                 async with self.session() as db:
-                    await calendar_call_service.process_due_calls(db, self.owner_id, now=self.clock())
+                    await calendar_call_service.process_due_calls(db, self.owner_id, rt=self.runtime, now=self.clock())
             except Exception:  # noqa: BLE001
                 logger.exception("could not process due calendar calls")
 
@@ -1769,6 +2376,7 @@ class RoutineScheduler:
         except IntegrityError:
             return False  # this occurrence was already recorded
         await work_events.execution(db, run, run.state)
+        routine_events.publish(self.owner_id, "routine.run", {"routine_id": run.routine_id, "run_id": run.id, "state": run.state})
         return True
 
     async def _enqueue_occurrence(self, db: AsyncSession, routine: Routine, now: datetime) -> list:
@@ -1856,6 +2464,7 @@ class RoutineScheduler:
 
     async def _start_queued(self) -> None:
         other = aliased(RoutineRun)
+        busy_target_thread = select(Turn.thread_id).where(Turn.status == "running").correlate(None)
         async with self.session() as db:
             busy_threads = select(Thread.agent_id).join(Turn, Turn.thread_id == Thread.id).where(
                 Thread.owner_id == self.owner_id, Thread.agent_id.is_not(None), Turn.status == "running"
@@ -1876,11 +2485,14 @@ class RoutineScheduler:
                             Routine.agent_id.not_in(busy_threads), Routine.agent_id.not_in(busy_runs))),
                         # A retry waits for its delay, and a new-mail wake for its debounce (scheduled_for).
                         or_(RoutineRun.trigger.not_in(("retry", "app_event")), RoutineRun.scheduled_for <= self.clock()),
-                        # A new-mail wake never starts beside a run of its own routine, and is not lost: it stays
-                        # queued and starts when that run ends.
-                        or_(RoutineRun.trigger != "app_event", ~exists().where(
-                            other.routine_id == RoutineRun.routine_id, other.id != RoutineRun.id,
-                            other.state.in_(("running", "needs_input")))),
+                        # One active run per routine at a time: a queued overlap or wake waits for its turn.
+                        ~exists().where(
+                            other.routine_id == RoutineRun.routine_id,
+                            other.id != RoutineRun.id,
+                            other.state.in_(("running", "needs_input")),
+                        ),
+                        # Do not start into a shared target conversation while a turn is already running on it.
+                        or_(Routine.results_thread_id.is_(None), Routine.results_thread_id.not_in(busy_target_thread)),
                     )
                     .order_by(RoutineRun.id)
                     .limit(START_BATCH)
@@ -1960,6 +2572,7 @@ class RoutineScheduler:
                 body += await self._queue_retry(db, routine, run, now)
             staged = [self._notify(db, routine, run, kind, f"Routine “{routine.name}” failed", body)]
             await db.commit()
+        routine_events.publish(self.owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": "failed"})
         await self._deliver(staged)
 
     async def _queue_retry(self, db: AsyncSession, routine: Routine, run: RoutineRun, now: datetime) -> str:
@@ -1994,11 +2607,14 @@ class RoutineScheduler:
         async with self.session() as db:
             await begin_write(db)
             await db.execute(update(RoutineRun).where(RoutineRun.id == run_id).values(**values))
+            routine_id = None
             if "thread_id" in values or "turn_id" in values or "state" in values:
                 run = await db.get(RoutineRun, run_id)
+                routine_id = run.routine_id if run else None
                 kind = "thread_linked" if "thread_id" in values else "started" if "turn_id" in values else values["state"]
                 await work_events.execution(db, run, kind)
             await db.commit()
+        routine_events.publish(self.owner_id, "routine.run", {"run_id": run_id, **({"routine_id": routine_id} if routine_id else {}), **({"state": values["state"]} if "state" in values else {})})
 
     async def _start(self, run_id: int) -> None:
         rt = self.runtime
@@ -2013,7 +2629,45 @@ class RoutineScheduler:
             return
         if run.trigger == "app_event" and routine.paused:
             await self._set(run.id, state="skipped", finished_at=now,
-                            error="Skipped: the routine was paused before this new-mail run started.")
+                            error="Skipped: the routine was paused before this app-event run started.")
+            return
+        if (routine.delivery_mode or "run") == "post" and (routine.group_id is not None or routine.results_thread_id is not None):
+            async with self.session() as db:
+                await begin_write(db)
+                db_run = await db.get(RoutineRun, run.id, with_for_update=True)
+                db_routine = await db.get(Routine, routine.id, with_for_update=True)
+                try:
+                    posted_tid, _seq = await _deliver_direct_post(
+                        db,
+                        db_routine,
+                        raw_text=(db_run.prompt or db_routine.prompt),
+                        origin=db_run.trigger or "routine",
+                        author_label=db_run.trigger or "routine",
+                        now=now,
+                    )
+                    db_run.thread_id = posted_tid
+                    db_run.state = "completed"
+                    db_run.outcome = "report"
+                    db_run.result = "Posted directly without an AI turn."
+                    db_run.finished_at = now
+                    db_routine.last_run_at = now
+                    db_routine.failure_streak = 0
+                    await work_events.execution(db, db_run, "completed")
+                    await db.commit()
+                except WebhookRejected as exc:
+                    db_run.state = "failed"
+                    db_run.error = exc.message
+                    db_run.finished_at = now
+                    db_routine.failure_streak = (db_routine.failure_streak or 0) + 1
+                    await work_events.execution(db, db_run, "failed")
+                    await db.commit()
+                    routine_events.publish(self.owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": "failed"})
+                    return
+            try:
+                rt.hub.notify(posted_tid)
+            except Exception:  # noqa: BLE001
+                pass
+            routine_events.publish(self.owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": "completed"})
             return
         if not settings.LOCAL_EXECUTION_ENABLED:
             await self._fail(
@@ -2045,7 +2699,7 @@ class RoutineScheduler:
                 reuse_thread_id: int | None = None
                 if current and current.results_thread_id:
                     cand = await db.get(Thread, current.results_thread_id)
-                    if cand is not None and cand.owner_id == routine.owner_id and cand.archived_at is None:
+                    if cand is not None and cand.owner_id == routine.owner_id and cand.agent_id == agent.id and cand.archived_at is None:
                         reuse_thread_id = cand.id
                 elif current and current.same_conversation:
                     prev_tid = await db.scalar(
@@ -2056,15 +2710,23 @@ class RoutineScheduler:
                     )
                     if prev_tid is not None:
                         cand = await db.get(Thread, prev_tid)
-                        if cand is not None and cand.owner_id == routine.owner_id and cand.archived_at is None:
+                        if cand is not None and cand.owner_id == routine.owner_id and cand.agent_id == agent.id and cand.archived_at is None:
                             reuse_thread_id = cand.id
+            model_override = current.model_override if current else None
+            effort_override = current.effort_override if current else None
+            works_on_override = _COMPUTER_TO_WORKS_ON.get(current.computer) if current and current.computer else None
             if reuse_thread_id is not None:
                 class _ReusedThread:
                     def __init__(self, tid: int) -> None:
                         self.id = tid
                 thread = _ReusedThread(reuse_thread_id)
             else:
-                thread = await rt.create_thread(agent_id=agent.id, title=title)
+                thread = await rt.create_thread(
+                    agent_id=agent.id,
+                    title=title,
+                    model=model_override,
+                    effort=effort_override,
+                )
             await self._set(run.id, thread_id=thread.id, prompt=prompt_text, connected_app_grants=(
                 routine.connected_app_grants if not uninterrupted and run.trigger in SCHEDULED_TRIGGERS else []
             ), uninterrupted_access=uninterrupted, capability_snapshot=capabilities)
@@ -2075,7 +2737,13 @@ class RoutineScheduler:
                 approval_timeout=float(routine.approval_timeout_minutes * MINUTE_SECONDS),
                 team_origin="outside" if run.trigger == "webhook" else "routine",
                 routine_run_id=run.id,
+                model_override=model_override,
+                effort_override=effort_override,
+                works_on_override=works_on_override,
             )
+        except runtime_module.store.ThreadBusy:
+            await self._set(run.id, state="queued", started_at=None)
+            return
         except runtime_module.ProviderUnavailable as exc:
             await self._fail(run.id, f"The engine is not available: {exc}")
             return
@@ -2192,6 +2860,11 @@ class RoutineScheduler:
             if run.state != previous_state:
                 await work_events.execution(db, run, run.state)
             await db.commit()
+            changed = run.state != previous_state
+            settled_state = run.state
+            routine_id_ev = routine.id
+        if changed:
+            routine_events.publish(self.owner_id, "routine.run", {"routine_id": routine_id_ev, "run_id": run_id, "state": settled_state})
         if stop_thread is not None:
             try:
                 await self.runtime.stop_turn(stop_thread)

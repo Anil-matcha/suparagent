@@ -180,6 +180,7 @@ const TRIGGER_LABEL: Record<RoutineRun["trigger"], string> = {
   webhook: "Webhook",
   app_event: "App event",
   startup: "On startup",
+  limit_reset: "Limit reset",
   retry: "Retry",
 };
 
@@ -259,6 +260,10 @@ export function webhookUrl(
 
 export function curlExample(url: string, secret: string): string {
   return `curl -X POST '${url}' \\\n  -H 'Authorization: Bearer ${secret}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"event": "test"}'`;
+}
+
+export function hmacCurlExample(url: string, hmacSecret: string): string {
+  return `BODY='{"event":"test"}'\nSIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac '${hmacSecret}' | awk '{print $2}')"\ncurl -X POST '${url}/github' \\\n  -H "X-Hub-Signature-256: $SIG" \\\n  -H 'X-GitHub-Event: push' \\\n  -H 'Content-Type: application/json' \\\n  -d "$BODY"`;
 }
 
 export function badgeText(unread: number): string | null {

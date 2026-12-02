@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -13,6 +15,7 @@ import {
   Play,
   RotateCcw,
   Send,
+  ShieldCheck,
   Square,
   Trash2,
   X,
@@ -33,6 +36,7 @@ import {
   type RoutineAppAction,
   type RoutineRun,
   type WebhookAttempt,
+  type WebhookHmacSecret,
   type WebhookSecret,
 } from "@/lib/api";
 import { lastEventText, stateLabel, todayLines } from "@/lib/app-event";
@@ -46,6 +50,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import {
   curlExample,
   formatWhen,
+  hmacCurlExample,
   isActiveRun,
   nextRunText,
   runStateLabel,
@@ -85,14 +90,61 @@ export function AutomationDetailsPanel({
   onOpenThread?: (threadId: number) => void;
   onOpenRoom?: (roomId: number) => void;
 }) {
+  if (!routine && !call) return null;
+  const key = routine ? `routine:${routine.id}` : `call:${call?.id ?? "none"}`;
+  return (
+    <AutomationDetailsInner
+      key={key}
+      routine={routine}
+      call={call}
+      agents={agents}
+      onClose={onClose}
+      onEditRoutine={onEditRoutine}
+      onEditCall={onEditCall}
+      onRefresh={onRefresh}
+      onDeletedRoutine={onDeletedRoutine}
+      onOpenThread={onOpenThread}
+      onOpenRoom={onOpenRoom}
+    />
+  );
+}
+
+function AutomationDetailsInner({
+  routine,
+  call,
+  agents,
+  onClose,
+  onEditRoutine,
+  onEditCall,
+  onRefresh,
+  onDeletedRoutine,
+  onOpenThread,
+  onOpenRoom,
+}: {
+  routine: Routine | null;
+  call: CalendarCall | null;
+  agents: readonly Agent[];
+  onClose: () => void;
+  onEditRoutine: (routine: Routine) => void;
+  onEditCall: (call: CalendarCall) => void;
+  onRefresh: () => Promise<void> | void;
+  onDeletedRoutine: (routineId: number) => void;
+  onOpenThread?: (threadId: number) => void;
+  onOpenRoom?: (roomId: number) => void;
+}) {
   const router = useRouter();
   const toast = useToast();
   const [runs, setRuns] = useState<RoutineRun[]>([]);
   const [attempts, setAttempts] = useState<WebhookAttempt[]>([]);
   const [actionsByRun, setActionsByRun] = useState<Record<number, RoutineAppAction[]>>({});
   const [secretInfo, setSecretInfo] = useState<WebhookSecret | null>(null);
+  const [hmacInfo, setHmacInfo] = useState<WebhookHmacSecret | null>(null);
   const [testEvent, setTestEvent] = useState("test");
   const [testPayload, setTestPayload] = useState('{\n  "event": "test",\n  "source": "console"\n}');
+  const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
+  const [rerunEditRunId, setRerunEditRunId] = useState<number | null>(null);
+  const [rerunPromptDraft, setRerunPromptDraft] = useState("");
+  const [rerunPayloadDraft, setRerunPayloadDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -140,7 +192,7 @@ export function AutomationDetailsPanel({
           <div className="flex w-full items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <PhoneCall size={16} aria-hidden="true" className="shrink-0 text-accent" />
-              <h2 className="truncate text-sm font-semibold text-ink">{call.title}</h2>
+              <h2 className="truncate text-sm font-semibold text-ink">{call.name}</h2>
             </div>
             <button
               type="button"
@@ -179,6 +231,9 @@ export function AutomationDetailsPanel({
           </div>
 
           <div className="space-y-2 rounded-field border border-line bg-inset/40 p-3 text-xs">
+            {call.description && (
+              <div className="whitespace-pre-wrap text-ink">{call.description}</div>
+            )}
             <div>
               <span className="text-muted">Duration:</span> {call.duration_minutes} minutes
             </div>
@@ -186,6 +241,11 @@ export function AutomationDetailsPanel({
               <span className="text-muted">Next scheduled:</span>{" "}
               {call.next_run_at ? formatWhen(call.next_run_at, call.timezone) : "On demand / Paused"}
             </div>
+            {call.last_run_at && (
+              <div>
+                <span className="text-muted">Last run:</span> {formatWhen(call.last_run_at, call.timezone)}
+              </div>
+            )}
             <div>
               <span className="text-muted">Status:</span> {call.paused ? "Paused" : "Active"}
             </div>
@@ -372,11 +432,31 @@ export function AutomationDetailsPanel({
               <Badge tone="accent">{automationTriggerLabel(trigKind)}</Badge>
               {routine.overlap_policy && <Badge>{routine.overlap_policy}</Badge>}
               {routine.same_conversation && <Badge>Same thread</Badge>}
+              {routine.run_on_startup && <Badge>Startup</Badge>}
+              {(routine.failure_streak ?? 0) > 0 && (
+                <Badge tone="danger">{routine.failure_streak}× failed</Badge>
+              )}
+              {(routine.webhook_delivery_count ?? 0) > 0 && (
+                <Badge>{routine.webhook_delivery_count} deliveries</Badge>
+              )}
             </div>
             <div className="text-ink">{routine.summary}</div>
             <div className="text-muted">{nextRunText(routine)}</div>
+            {(routine.model_override || routine.effort_override) && (
+              <div className="text-muted">
+                Model override: {routine.model_override || "Agent default"}
+                {routine.effort_override ? ` · Effort: ${routine.effort_override}` : ""}
+              </div>
+            )}
             {routine.computer && (
-              <div className="text-muted">Computer: {routine.computer}</div>
+              <div className="text-muted">Environment: {routine.computer}</div>
+            )}
+            {(routine.results_thread_id || routine.group_id) && (
+              <div className="text-muted">
+                Destination:{" "}
+                {routine.group_id ? `Room #${routine.group_id}` : `Thread #${routine.results_thread_id}`}
+                {routine.delivery_mode === "post" ? " (direct post)" : ""}
+              </div>
             )}
           </div>
 
@@ -456,7 +536,7 @@ export function AutomationDetailsPanel({
 
                 {secretInfo && (
                   <div className="space-y-1.5 rounded border border-warning/40 bg-warning/10 p-2">
-                    <div className="font-medium text-warning">One-time signing secret (copy now):</div>
+                    <div className="font-medium text-warning">One-time Bearer secret (copy now):</div>
                     <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-ink">
                       <span className="truncate">{secretInfo.secret}</span>
                       <button
@@ -477,11 +557,79 @@ export function AutomationDetailsPanel({
                         }
                         className="cursor-pointer text-[11px] text-accent hover:underline"
                       >
-                        Copy curl example
+                        Copy Bearer curl example
                       </button>
                     )}
                   </div>
                 )}
+
+                <div className="space-y-1.5 rounded border border-line/70 bg-raised/70 p-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 font-medium text-ink">
+                      <ShieldCheck size={12} className="text-accent" aria-hidden="true" />
+                      GitHub HMAC signing (X-Hub-Signature-256)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(async () => {
+                            const res = await api.enableRoutineWebhookHmac(routine.id);
+                            setHmacInfo(res);
+                            toast(routine.webhook_hmac_enabled ? "HMAC secret rotated" : "HMAC signing enabled");
+                          })
+                        }
+                      >
+                        {routine.webhook_hmac_enabled ? "Rotate HMAC" : "Enable HMAC"}
+                      </Button>
+                      {routine.webhook_hmac_enabled && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() =>
+                            runAction(async () => {
+                              await api.disableRoutineWebhookHmac(routine.id);
+                              setHmacInfo(null);
+                              toast("HMAC signing disabled");
+                            })
+                          }
+                        >
+                          Disable HMAC
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {hmacInfo && (
+                    <div className="space-y-1 rounded border border-warning/40 bg-warning/10 p-2">
+                      <div className="font-medium text-warning">One-time HMAC secret (copy now):</div>
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-ink">
+                        <span className="truncate">{hmacInfo.hmac_secret}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(hmacInfo.hmac_secret).then(() => toast("Copied HMAC secret"))}
+                          className="cursor-pointer text-accent hover:underline"
+                        >
+                          Copy
+                        </button>
+                      </div>
+                      {fullWebhookUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyToClipboard(hmacCurlExample(fullWebhookUrl, hmacInfo.hmac_secret)).then(() =>
+                              toast("Copied HMAC curl command")
+                            )
+                          }
+                          className="cursor-pointer text-[11px] text-accent hover:underline"
+                        >
+                          Copy GitHub HMAC curl example
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <div className="space-y-1.5 border-t border-line/60 pt-2">
                   <div className="font-medium text-ink">Test fire webhook</div>
@@ -504,17 +652,16 @@ export function AutomationDetailsPanel({
                     disabled={busy}
                     onClick={() =>
                       runAction(async () => {
-                        let parsed: Record<string, unknown> | string = testPayload;
-                        try {
-                          parsed = JSON.parse(testPayload);
-                        } catch {
-                          // Send raw text if not JSON.
-                        }
                         const res = await api.testRoutineWebhook(routine.id, {
-                          payload: parsed,
+                          payload: testPayload,
                           event_name: testEvent.trim() || "test",
                         });
-                        toast(res.accepted ? "Webhook test accepted" : `Rejected: ${res.reason ?? "filtered"}`, res.accepted ? "success" : "danger");
+                        toast(
+                          res.accepted
+                            ? `Webhook test accepted${res.run_id ? ` (Run #${res.run_id})` : ""}`
+                            : "Webhook test rejected",
+                          res.accepted ? "success" : "danger"
+                        );
                         const [latestRuns, latestAttempts] = await Promise.all([
                           api.listRoutineRuns(routine.id, 25),
                           api.listWebhookAttempts(routine.id, 20),
@@ -536,12 +683,18 @@ export function AutomationDetailsPanel({
                         <div key={attempt.id} className="rounded border border-line bg-raised px-2 py-1 text-[11px]">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium text-ink">
-                              {attempt.status}
-                              {attempt.event_type ? ` · ${attempt.event_type}` : ""}
+                              {attempt.outcome} ({attempt.status_code})
+                              {attempt.event_name ? ` · ${attempt.event_name}` : ""}
                             </span>
                             <span className="text-muted">{formatWhen(attempt.created_at, routine.timezone)}</span>
                           </div>
+                          {attempt.delivery_id && (
+                            <div className="font-mono text-[10px] text-muted">ID: {attempt.delivery_id}</div>
+                          )}
                           {attempt.reason && <div className="text-muted">{attempt.reason}</div>}
+                          {attempt.preview && (
+                            <div className="line-clamp-1 font-mono text-[10px] text-muted">{attempt.preview}</div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -594,12 +747,15 @@ export function AutomationDetailsPanel({
                   const tone = runStateTone(run.state);
                   const active = isActiveRun(run);
                   const actions = actionsByRun[run.id];
+                  const expanded = expandedRunId === run.id;
+                  const editingRerun = rerunEditRunId === run.id;
                   return (
                     <div key={run.id} className="space-y-1.5 rounded-field border border-line bg-raised p-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
                           <Badge tone={RUN_BADGE[tone]}>{runStateLabel(run.state)}</Badge>
                           <span className="text-muted">{triggerLabel(run.trigger)}</span>
+                          {run.outcome && <Badge>{run.outcome}</Badge>}
                           {isUnseenRun(run) && <span className="size-2 rounded-full bg-accent" title="Unseen" />}
                         </div>
                         <span className="text-[11px] text-muted">
@@ -609,10 +765,57 @@ export function AutomationDetailsPanel({
 
                       {run.error && <div className="text-danger">{run.error}</div>}
                       {run.result && (
-                        <div className="line-clamp-3 whitespace-pre-wrap text-ink">{run.result}</div>
+                        <div className={expanded ? "whitespace-pre-wrap text-ink" : "line-clamp-3 whitespace-pre-wrap text-ink"}>
+                          {run.result}
+                        </div>
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedRunId(expanded ? null : run.id)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-accent hover:underline"
+                        >
+                          {expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                          {expanded ? "Hide inspector" : "Inspect"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            runAction(async () => {
+                              await api.runRoutineNow(routine.id, {
+                                ...(run.trigger_payload
+                                  ? { payload: JSON.stringify(run.trigger_payload) }
+                                  : {}),
+                              });
+                              const updated = await api.listRoutineRuns(routine.id, 25);
+                              setRuns(updated);
+                              toast("Rerun started");
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted hover:text-ink"
+                        >
+                          <RotateCcw size={10} />
+                          Rerun
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingRerun) {
+                              setRerunEditRunId(null);
+                            } else {
+                              setRerunEditRunId(run.id);
+                              setRerunPromptDraft(run.prompt || routine.prompt);
+                              setRerunPayloadDraft(
+                                run.trigger_payload ? JSON.stringify(run.trigger_payload, null, 2) : ""
+                              );
+                            }
+                          }}
+                          className="cursor-pointer text-[11px] text-muted hover:text-ink"
+                        >
+                          Edit &amp; rerun
+                        </button>
                         {run.thread_id && (
                           <button
                             type="button"
@@ -654,6 +857,83 @@ export function AutomationDetailsPanel({
                           {actions ? `${actions.length} app action(s)` : "App actions"}
                         </button>
                       </div>
+
+                      {expanded && (
+                        <div className="space-y-2 border-t border-line/60 pt-2 text-[11px]">
+                          {run.prompt && (
+                            <div className="space-y-0.5">
+                              <div className="font-medium text-muted">Effective prompt</div>
+                              <pre className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-line bg-inset/40 p-2 font-sans text-ink">
+                                {run.prompt}
+                              </pre>
+                            </div>
+                          )}
+                          {run.trigger_payload && (
+                            <div className="space-y-0.5">
+                              <div className="font-medium text-muted">Trigger payload</div>
+                              <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded border border-line bg-inset/40 p-2 font-mono text-[10px] text-ink">
+                                {JSON.stringify(run.trigger_payload, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+                          {run.outcome_details && (
+                            <div className="space-y-0.5">
+                              <div className="font-medium text-muted">Outcome details</div>
+                              <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap rounded border border-line bg-inset/40 p-2 font-mono text-[10px] text-ink">
+                                {JSON.stringify(run.outcome_details, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {editingRerun && (
+                        <div className="space-y-2 border-t border-line/60 pt-2 text-[11px]">
+                          <label className="block space-y-1">
+                            <span className="font-medium text-muted">Override prompt</span>
+                            <textarea
+                              rows={2}
+                              value={rerunPromptDraft}
+                              onChange={(e) => setRerunPromptDraft(e.target.value)}
+                              className="w-full rounded border border-line bg-canvas p-1.5 text-xs text-ink"
+                            />
+                          </label>
+                          <label className="block space-y-1">
+                            <span className="font-medium text-muted">Payload override (optional)</span>
+                            <textarea
+                              rows={2}
+                              value={rerunPayloadDraft}
+                              onChange={(e) => setRerunPayloadDraft(e.target.value)}
+                              placeholder='{"key": "value"}'
+                              className="w-full rounded border border-line bg-canvas p-1.5 font-mono text-[11px] text-ink"
+                            />
+                          </label>
+                          <div className="flex justify-end gap-1.5">
+                            <Button size="sm" variant="ghost" onClick={() => setRerunEditRunId(null)}>
+                              Cancel
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={busy}
+                              onClick={() =>
+                                runAction(async () => {
+                                  await api.runRoutineNow(routine.id, {
+                                    override_prompt: rerunPromptDraft.trim() || undefined,
+                                    payload: rerunPayloadDraft.trim() || undefined,
+                                  });
+                                  setRerunEditRunId(null);
+                                  const updated = await api.listRoutineRuns(routine.id, 25);
+                                  setRuns(updated);
+                                  toast("Custom rerun started");
+                                })
+                              }
+                            >
+                              Run now
+                            </Button>
+                          </div>
+                        </div>
+                      )}
 
                       {actions && actions.length > 0 && (
                         <div className="space-y-1 border-t border-line/60 pt-1">

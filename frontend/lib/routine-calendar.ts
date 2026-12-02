@@ -155,7 +155,7 @@ export function isDraggableCalendarEvent(event: RoutineCalendarEvent): boolean {
 }
 
 export function isResizableCalendarEvent(event: RoutineCalendarEvent): boolean {
-  return event.kind === "call";
+  return event.kind === "call" || (event.kind === "routine" && Boolean(event.routine_id));
 }
 
 export type PlacedCalendarEvent = {

@@ -525,6 +525,23 @@ export function Sidebar({
               </Link>
             );
           })()}
+          {onOpenRoutines && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenRoutines();
+                onNavigate?.();
+              }}
+              aria-label={automationsAttentionCount > 0 ? `Automations (${automationsAttentionCount})` : "Automations"}
+              title={automationsAttentionCount > 0 ? `Automations (${automationsAttentionCount})` : "Automations"}
+              className="relative flex size-10 cursor-pointer items-center justify-center rounded-xl text-muted hover:bg-hover/60 hover:text-ink"
+            >
+              <CalendarClock size={16} />
+              {automationsAttentionCount > 0 && (
+                <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger ring-2 ring-surface" />
+              )}
+            </button>
+          )}
         </div>
 
         <div className="my-2 h-px w-8 bg-line/60" />

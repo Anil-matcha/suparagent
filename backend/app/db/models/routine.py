@@ -14,9 +14,10 @@ ROUTINE_RUN_STATES = (
 )
 ACTIVE_RUN_STATES = ("queued", "running", "needs_input")
 # "retry" is a new attempt of a failed run (Routine.retry_limit).
-ROUTINE_TRIGGERS = ("schedule", "manual", "webhook", "retry", "app_event")
+ROUTINE_TRIGGERS = ("schedule", "manual", "webhook", "retry", "app_event", "startup", "limit_reset")
 # The triggers whose runs read connected apps like a scheduled run (BL-177). A webhook run does not: its text is outside text.
 SCHEDULED_TRIGGERS = ("schedule", "manual", "app_event")
+ROUTINE_APP_TRIGGERS = ("schedule", "manual", "app_event", "startup", "limit_reset")
 ROUTINE_DELIVERY_MODES = ("run", "post")
 OVERLAP_POLICIES = ("skip", "queue")
 WEBHOOK_ATTEMPT_OUTCOMES = ("accepted", "captured", "duplicate", "ignored", "rejected")
@@ -78,6 +79,8 @@ class Routine(Base):
     webhook_secret_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
     computer: Mapped[str | None] = mapped_column(String, nullable=True)
+    model_override: Mapped[str | None] = mapped_column(String, nullable=True)
+    effort_override: Mapped[str | None] = mapped_column(String, nullable=True)
     same_conversation: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=expression.false()
     )
@@ -94,6 +97,7 @@ class Routine(Base):
     webhook_event_types: Mapped[list] = mapped_column(JSONValue, nullable=False, default=list, server_default="[]")
     webhook_payload_filter: Mapped[dict] = mapped_column(JSONValue, nullable=False, default=dict, server_default="{}")
     webhook_hmac_secret_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    webhook_hmac_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     webhook_max_pending: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
     webhook_delivery_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     failure_streak: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -263,6 +267,8 @@ class CalendarCall(Base):
     timezone: Mapped[str] = mapped_column(String, nullable=False, default="UTC", server_default="UTC")
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=30, server_default="30")
     room_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=expression.false())
+    last_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     next_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime, server_default=func.now(), nullable=False

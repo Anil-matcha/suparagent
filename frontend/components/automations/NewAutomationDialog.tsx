@@ -19,12 +19,15 @@ import {
   type Agent,
   type ApprovalMode,
   type ConnectedAppGrant,
+  type Engine,
+  type LimitResetEngine,
   type Routine,
   type RoutineInput,
   type ScheduleKind,
   type SchedulePreview,
   type Thread,
 } from "@/lib/api";
+import { collaboration, type Room } from "@/lib/collaboration";
 import {
   appEventDraftOf,
   appEventInput,
@@ -39,6 +42,7 @@ import {
   browserTimezone,
   emptySchedule,
   formatSchedulePreviewWhen,
+  formatWhen,
   localInputValue,
   scheduleDraftOf,
   schedulePreviewKey,
@@ -53,6 +57,7 @@ export type AutomationPreset = {
   atIso?: string | null;
   scheduleTime?: string | null;
   scheduleDays?: number[];
+  durationMinutes?: number;
 };
 
 type TriggerCategory = "schedule" | "webhook" | "app_event" | "limit_reset";
@@ -172,7 +177,9 @@ function NewAutomationForm({
   const [agentId, setAgentId] = useState<number | null>(firstAgentId);
   const [prompt, setPrompt] = useState(editing?.prompt ?? "");
   const [schedule, setSchedule] = useState<ScheduleDraft>(() => initialSchedule(editing, preset));
-  const [durationMinutes, setDurationMinutes] = useState(String(editing?.duration_minutes ?? 30));
+  const [durationMinutes, setDurationMinutes] = useState(
+    String(editing?.duration_minutes ?? preset?.durationMinutes ?? 30)
+  );
 
   // Interval window extras
   const [windowEnabled, setWindowEnabled] = useState(
@@ -187,7 +194,8 @@ function NewAutomationForm({
       : "",
     deliveryMode: editing?.delivery_mode === "post" ? "post" : "run",
     resultsThreadId: editing?.results_thread_id ?? null,
-    maxPending: String(editing?.webhook_max_pending ?? 20),
+    groupId: editing?.group_id ?? null,
+    maxPending: String(editing?.webhook_max_pending ?? 3),
   }));
 
   // App event draft (Gmail + generic Composio)
@@ -199,20 +207,41 @@ function NewAutomationForm({
     multiAppDraftOf(editing?.app_event as Record<string, unknown> | null | undefined)
   );
 
+  // Limit-reset draft & live runtime options
+  const [limitResetEngine, setLimitResetEngine] = useState<string>(() =>
+    typeof editing?.schedule_spec?.engine === "string"
+      ? editing.schedule_spec.engine
+      : selectable.find((a) => a.id === firstAgentId)?.provider || "claude"
+  );
+  const [limitResetRepeat, setLimitResetRepeat] = useState<"once" | "every">(
+    editing?.schedule_spec?.repeat === "every" ? "every" : "once"
+  );
+  const [engines, setEngines] = useState<Engine[]>([]);
+  const [limitResets, setLimitResets] = useState<LimitResetEngine[]>([]);
+  const [rooms, setRooms] = useState<Room[]>([]);
+
   // Advanced execution options
-  const [computer, setComputer] = useState(editing?.computer ?? "");
-  const [overlapPolicy, setOverlapPolicy] = useState<"skip" | "queue" | "allow">(
-    editing?.overlap_policy === "queue" || editing?.overlap_policy === "allow"
-      ? editing.overlap_policy
-      : "skip"
+  const [computer, setComputer] = useState<string>(editing?.computer ?? "");
+  const [modelOverride, setModelOverride] = useState<string>(editing?.model_override ?? "");
+  const [effortOverride, setEffortOverride] = useState<string>(editing?.effort_override ?? "");
+  const [overlapPolicy, setOverlapPolicy] = useState<"skip" | "queue">(
+    editing?.overlap_policy === "queue" ? "queue" : "skip"
   );
   const [runOnStartup, setRunOnStartup] = useState(Boolean(editing?.run_on_startup));
+  const [deliveryMode, setDeliveryMode] = useState<"run" | "post">(
+    editing?.delivery_mode === "post" ? "post" : "run"
+  );
   const [sameConversation, setSameConversation] = useState(Boolean(editing?.same_conversation));
   const [resultsThreadId, setResultsThreadId] = useState<number | null>(editing?.results_thread_id ?? null);
+  const [groupId, setGroupId] = useState<number | null>(editing?.group_id ?? null);
   const [quietReporting, setQuietReporting] = useState(Boolean(editing?.quiet_reporting));
   const [quietWindowOn, setQuietWindowOn] = useState(Boolean(editing?.quiet_window));
-  const [quietStart, setQuietStart] = useState(editing?.quiet_window?.start ?? "22:00");
-  const [quietEnd, setQuietEnd] = useState(editing?.quiet_window?.end ?? "07:00");
+  const [quietStart, setQuietStart] = useState(
+    editing?.quiet_window?.from ?? editing?.quiet_window?.start ?? "22:00"
+  );
+  const [quietEnd, setQuietEnd] = useState(
+    editing?.quiet_window?.to ?? editing?.quiet_window?.end ?? "07:00"
+  );
   const [maxRuns, setMaxRuns] = useState(editing?.max_runs ? String(editing.max_runs) : "");
   const [expiresAt, setExpiresAt] = useState(
     editing?.expires_at ? localInputValue(editing.expires_at, editing.timezone) : ""
@@ -231,7 +260,26 @@ function NewAutomationForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    let cancelled = false;
+    api.getEngines()
+      .then((res) => { if (!cancelled) setEngines(res); })
+      .catch(() => {});
+    api.getRoutineLimitResets()
+      .then((res) => { if (!cancelled) setLimitResets(res); })
+      .catch(() => {});
+    collaboration.rooms()
+      .then((res) => { if (!cancelled) setRooms(res); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   const selectedAgent = selectable.find((a) => a.id === agentId);
+  const selectedEngine = engines.find((e) => e.id === selectedAgent?.provider);
+  const selectedModelMeta = selectedEngine?.models.find((m) => m.id === (modelOverride || selectedAgent?.model));
+  const effortChoices = selectedModelMeta?.supported_reasoning_efforts?.length
+    ? selectedModelMeta.supported_reasoning_efforts
+    : ["low", "medium", "high"];
   const agentThreads = threads.filter((t) => !agentId || t.agent_id === agentId);
   const effectiveScheduleKind: ScheduleKind =
     triggerCategory === "limit_reset"
@@ -245,7 +293,7 @@ function NewAutomationForm({
   const effectiveScheduleDraft: ScheduleDraft = { ...schedule, kind: effectiveScheduleKind };
   const resolvedSpec: Record<string, unknown> =
     effectiveScheduleKind === "limit_reset"
-      ? { engine: selectedAgent?.provider || "claude", repeat: "once" }
+      ? { engine: limitResetEngine || selectedAgent?.provider || "claude", repeat: limitResetRepeat }
       : scheduleSpec(effectiveScheduleDraft);
   const previewKey = schedulePreviewKey(effectiveScheduleDraft);
 
@@ -311,9 +359,6 @@ function NewAutomationForm({
     setError(null);
     if (!agentId) return setError("Choose an agent.");
     if (!name.trim()) return setError("Enter a name for this automation.");
-    if (!prompt.trim() && !(triggerCategory === "webhook" && webhookDraft.deliveryMode === "post")) {
-      return setError("Write the instruction prompt for the agent.");
-    }
 
     const filterParsed = parseWebhookFilterJson(webhookDraft.payloadFilterText);
     if (triggerCategory === "webhook" && filterParsed.error) {
@@ -340,6 +385,22 @@ function NewAutomationForm({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const effectiveDelivery = triggerCategory === "webhook" ? webhookDraft.deliveryMode : deliveryMode;
+    const effectiveThreadId =
+      triggerCategory === "webhook" ? (webhookDraft.resultsThreadId ?? resultsThreadId) : resultsThreadId;
+    const effectiveGroupId =
+      triggerCategory === "webhook" ? (webhookDraft.groupId ?? groupId) : groupId;
+    const clampedRetry = Math.max(0, Math.min(3, Number(retryLimit) || 0));
+    const clampedPending = Math.max(1, Math.min(50, Number(webhookDraft.maxPending) || 3));
+    const computerValue =
+      computer === "local" || computer === "vm" || computer === "cloud" || computer === "browser"
+        ? computer
+        : null;
+
+    if (!prompt.trim() && effectiveDelivery !== "post") {
+      return setError("Write the instruction prompt for the agent.");
+    }
+
     const payload: RoutineInput = {
       agent_id: agentId,
       name: name.trim(),
@@ -348,15 +409,18 @@ function NewAutomationForm({
       schedule_spec: resolvedSpec,
       timezone: schedule.timezone.trim() || "UTC",
       duration_minutes: Math.max(5, Math.min(240, Number(durationMinutes) || 30)),
-      computer: computer.trim() || null,
+      computer: computerValue,
+      model_override: modelOverride.trim() || null,
+      effort_override: effortOverride.trim() || null,
       same_conversation: sameConversation,
-      results_thread_id: resultsThreadId ?? webhookDraft.resultsThreadId ?? null,
-      delivery_mode: triggerCategory === "webhook" ? webhookDraft.deliveryMode : "run",
+      results_thread_id: effectiveGroupId ? null : effectiveThreadId,
+      group_id: effectiveGroupId,
+      delivery_mode: effectiveDelivery,
       overlap_policy: overlapPolicy,
       run_on_startup: runOnStartup,
       max_runs: maxRuns.trim() ? Number(maxRuns) : null,
       expires_at: expiresAt.trim() ? expiresAt.trim() : null,
-      quiet_window: quietWindowOn ? { start: quietStart, end: quietEnd } : null,
+      quiet_window: quietWindowOn ? { from: quietStart, to: quietEnd } : null,
       run_limit_minutes: Math.max(1, Number(runLimit) || 30),
       approval_mode: approvalModesForProvider(selectedAgent?.provider).some((m) => m.value === approvalMode)
         ? approvalMode
@@ -364,13 +428,13 @@ function NewAutomationForm({
       approval_timeout_minutes: Math.max(1, Number(approvalWait) || 30),
       catch_up_minutes: Math.max(0, Number(catchUp) || 0),
       quiet_reporting: quietReporting,
-      retry_limit: Math.max(0, Number(retryLimit) || 0),
+      retry_limit: clampedRetry,
       retry_delay_minutes: Math.max(1, Number(retryDelay) || 5),
       connected_app_grants: grants,
       uninterrupted_access: uninterruptedAccess,
       webhook_event_types: eventTypes,
       webhook_payload_filter: filterParsed.value,
-      webhook_max_pending: Math.max(1, Number(webhookDraft.maxPending) || 20),
+      webhook_max_pending: clampedPending,
       ...(appEventPayload !== undefined ? { app_event: appEventPayload } : {}),
     };
 
@@ -382,6 +446,8 @@ function NewAutomationForm({
         if (triggerCategory === "webhook" && !saved.webhook_enabled) {
           const wh = await api.enableRoutineWebhook(saved.id);
           saved = wh.routine;
+        } else if (triggerCategory !== "webhook" && editing.webhook_enabled && saved.webhook_enabled) {
+          saved = await api.disableRoutineWebhook(saved.id);
         }
       } else {
         saved = await api.createRoutine(payload);
@@ -510,27 +576,63 @@ function NewAutomationForm({
           </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-ink">Trigger type</div>
+            <div className="text-xs font-medium text-ink">Recurrence &amp; trigger</div>
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  ["schedule", "Schedule"],
-                  ["webhook", "Webhook"],
-                  ["app_event", "App trigger"],
-                  ["limit_reset", "Limit reset"],
+                  { id: "once", label: "Once", isActive: triggerCategory === "schedule" && schedule.kind === "once" },
+                  {
+                    id: "daily",
+                    label: "Daily",
+                    isActive:
+                      triggerCategory === "schedule" &&
+                      schedule.kind === "weekdays" &&
+                      schedule.days.length === 7,
+                  },
+                  {
+                    id: "weekdays",
+                    label: "Weekdays",
+                    isActive:
+                      triggerCategory === "schedule" &&
+                      schedule.kind === "weekdays" &&
+                      schedule.days.length !== 7,
+                  },
+                  { id: "interval", label: "Interval", isActive: triggerCategory === "schedule" && schedule.kind === "interval" },
+                  { id: "cron", label: "Cron", isActive: triggerCategory === "schedule" && schedule.kind === "cron" },
+                  { id: "limit_reset", label: "Limit reset", isActive: triggerCategory === "limit_reset" },
+                  { id: "webhook", label: "Webhook", isActive: triggerCategory === "webhook" },
+                  { id: "app_event", label: "App trigger", isActive: triggerCategory === "app_event" },
+                  { id: "manual", label: "Manual", isActive: triggerCategory === "schedule" && schedule.kind === "manual" },
                 ] as const
-              ).map(([cat, label]) => (
+              ).map((pill) => (
                 <button
-                  key={cat}
+                  key={pill.id}
                   type="button"
-                  onClick={() => setTriggerCategory(cat)}
-                  className={`cursor-pointer rounded-field border px-3 py-1.5 text-xs font-medium ${
-                    triggerCategory === cat
+                  onClick={() => {
+                    if (pill.id === "limit_reset" || pill.id === "webhook" || pill.id === "app_event") {
+                      setTriggerCategory(pill.id);
+                      return;
+                    }
+                    setTriggerCategory("schedule");
+                    if (pill.id === "daily") {
+                      setSchedule((prev) => ({ ...prev, kind: "weekdays", days: [0, 1, 2, 3, 4, 5, 6] }));
+                    } else if (pill.id === "weekdays") {
+                      setSchedule((prev) => ({
+                        ...prev,
+                        kind: "weekdays",
+                        days: prev.days.length === 7 || prev.days.length === 0 ? [1, 2, 3, 4, 5] : prev.days,
+                      }));
+                    } else {
+                      setSchedule((prev) => ({ ...prev, kind: pill.id }));
+                    }
+                  }}
+                  className={`cursor-pointer rounded-field border px-2.5 py-1 text-xs font-medium ${
+                    pill.isActive
                       ? "border-accent bg-accent/15 text-accent"
                       : "border-line bg-raised text-muted hover:text-ink"
                   }`}
                 >
-                  {label}
+                  {pill.label}
                 </button>
               ))}
             </div>
@@ -732,13 +834,80 @@ function NewAutomationForm({
           )}
 
           {triggerCategory === "limit_reset" && (
-            <Banner tone="info">
-              Automatically runs once whenever a rate-limited engine quota resets, without needing a fixed clock time.
-            </Banner>
+            <div className="space-y-3 rounded-field border border-line bg-inset/40 p-3">
+              <div className="text-xs text-muted">
+                Runs automatically when an AI engine&apos;s rate-limit window resets, without picking a fixed clock time.
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-ink">Engine to watch</span>
+                  <Select
+                    value={limitResetEngine}
+                    onChange={(e) => setLimitResetEngine(e.target.value)}
+                    aria-label="Limit reset engine"
+                  >
+                    {[
+                      ...new Set([
+                        selectedAgent?.provider || "claude",
+                        limitResetEngine,
+                        ...limitResets.map((l) => l.engine),
+                        ...engines.map((e) => e.id),
+                      ].filter(Boolean)),
+                    ].map((engId) => {
+                      const limitInfo = limitResets.find((l) => l.engine === engId);
+                      const engMeta = engines.find((e) => e.id === engId);
+                      const label = engMeta?.label || limitInfo?.name || engId;
+                      const suffix =
+                        limitInfo && limitInfo.primary_left_percent !== null
+                          ? ` (${limitInfo.primary_left_percent}% left)`
+                          : "";
+                      return (
+                        <option key={engId} value={engId}>
+                          {label}
+                          {suffix}
+                        </option>
+                      );
+                    })}
+                  </Select>
+                </label>
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-ink">Repeat behavior</span>
+                  <Select
+                    value={limitResetRepeat}
+                    onChange={(e) => setLimitResetRepeat(e.target.value === "every" ? "every" : "once")}
+                    aria-label="Limit reset repeat behavior"
+                  >
+                    <option value="once">Run once on next reset (then pause)</option>
+                    <option value="every">Keep armed across every reset</option>
+                  </Select>
+                </label>
+              </div>
+              {(() => {
+                const info = limitResets.find((l) => l.engine === limitResetEngine);
+                if (!info) return null;
+                return (
+                  <div className="rounded-field border border-line/70 bg-raised px-2.5 py-1.5 text-xs text-muted">
+                    Current quota: <span className="font-medium text-ink">{info.primary_left_percent ?? "—"}% left</span>
+                    {info.resets_at ? ` · Resets ${formatWhen(info.resets_at, schedule.timezone)}` : ""}
+                  </div>
+                );
+              })()}
+            </div>
           )}
 
           {triggerCategory === "webhook" && (
-            <WebhookTriggerEditor value={webhookDraft} onChange={setWebhookDraft} threads={agentThreads} />
+            <WebhookTriggerEditor
+              value={webhookDraft}
+              onChange={(next) => {
+                setWebhookDraft(next);
+                setDeliveryMode(next.deliveryMode);
+                if (next.resultsThreadId !== webhookDraft.resultsThreadId) setResultsThreadId(next.resultsThreadId);
+                if (next.groupId !== webhookDraft.groupId) setGroupId(next.groupId);
+              }}
+              threads={agentThreads}
+              rooms={rooms}
+            />
           )}
 
           {triggerCategory === "app_event" && (
@@ -795,12 +964,11 @@ function NewAutomationForm({
                   <span className="text-muted">Overlap policy</span>
                   <Select
                     value={overlapPolicy}
-                    onChange={(e) => setOverlapPolicy(e.target.value as "skip" | "queue" | "allow")}
+                    onChange={(e) => setOverlapPolicy(e.target.value === "queue" ? "queue" : "skip")}
                     aria-label="Overlap policy"
                   >
                     <option value="skip">Skip if still running</option>
                     <option value="queue">Queue next run</option>
-                    <option value="allow">Allow parallel runs</option>
                   </Select>
                 </label>
 
@@ -820,14 +988,56 @@ function NewAutomationForm({
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-muted">Computer label (optional)</span>
-                  <input
-                    type="text"
+                  <span className="text-muted">Execution environment</span>
+                  <Select
                     value={computer}
                     onChange={(e) => setComputer(e.target.value)}
-                    placeholder="This computer"
-                    className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
-                  />
+                    aria-label="Execution environment"
+                  >
+                    <option value="">Auto (agent default)</option>
+                    <option value="local">Local computer</option>
+                    <option value="vm">Isolated VM</option>
+                    <option value="cloud">Cloud sandbox</option>
+                    <option value="browser">Built-in browser</option>
+                  </Select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block space-y-1">
+                  <span className="text-muted">Model override</span>
+                  <Select
+                    value={modelOverride}
+                    onChange={(e) => setModelOverride(e.target.value)}
+                    aria-label="Model override"
+                  >
+                    <option value="">Agent default ({selectedAgent?.model || selectedEngine?.default_model || "auto"})</option>
+                    {(selectedEngine?.models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label} ({m.id})
+                      </option>
+                    ))}
+                    {modelOverride &&
+                      !(selectedEngine?.models ?? []).some((m) => m.id === modelOverride) && (
+                        <option value={modelOverride}>{modelOverride}</option>
+                      )}
+                  </Select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-muted">Reasoning effort override</span>
+                  <Select
+                    value={effortOverride}
+                    onChange={(e) => setEffortOverride(e.target.value)}
+                    aria-label="Reasoning effort override"
+                  >
+                    <option value="">Default</option>
+                    {effortChoices.map((eff) => (
+                      <option key={eff} value={eff}>
+                        {eff}
+                      </option>
+                    ))}
+                  </Select>
                 </label>
               </div>
 
@@ -880,11 +1090,11 @@ function NewAutomationForm({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="block space-y-1">
-                  <span className="text-muted">Retries on failure</span>
+                  <span className="text-muted">Retries on failure (0–3)</span>
                   <input
                     type="number"
                     min={0}
-                    max={10}
+                    max={3}
                     value={retryLimit}
                     onChange={(e) => setRetryLimit(e.target.value)}
                     className="w-full rounded-field border border-line bg-raised px-2 py-1 text-sm text-ink"
@@ -965,15 +1175,37 @@ function NewAutomationForm({
                 </div>
               )}
 
-              {sameConversation && (
+              <div className="grid grid-cols-1 gap-3 border-t border-line pt-2 sm:grid-cols-3">
                 <label className="block space-y-1">
-                  <span className="text-muted">Target thread (optional)</span>
+                  <span className="text-muted">Execution behavior</span>
+                  <Select
+                    value={deliveryMode}
+                    onChange={(e) => {
+                      const mode = e.target.value === "post" ? "post" : "run";
+                      setDeliveryMode(mode);
+                      setWebhookDraft((prev) => ({ ...prev, deliveryMode: mode }));
+                    }}
+                    aria-label="Execution behavior"
+                  >
+                    <option value="run">Run agent with prompt</option>
+                    <option value="post">Post message directly (no turn)</option>
+                  </Select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-muted">Destination conversation</span>
                   <Select
                     value={resultsThreadId ? String(resultsThreadId) : ""}
-                    onChange={(e) => setResultsThreadId(e.target.value ? Number(e.target.value) : null)}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : null;
+                      setResultsThreadId(val);
+                      if (val) setGroupId(null);
+                    }}
                     aria-label="Automation conversation thread"
                   >
-                    <option value="">Reuse latest run thread</option>
+                    <option value="">
+                      {sameConversation ? "Reuse latest run thread" : "Create fresh thread per run"}
+                    </option>
                     {agentThreads.map((t) => (
                       <option key={t.id} value={String(t.id)}>
                         {t.title} (#{t.id})
@@ -981,7 +1213,27 @@ function NewAutomationForm({
                     ))}
                   </Select>
                 </label>
-              )}
+
+                <label className="block space-y-1">
+                  <span className="text-muted">Or destination room</span>
+                  <Select
+                    value={groupId ? String(groupId) : ""}
+                    onChange={(e) => {
+                      const val = e.target.value ? Number(e.target.value) : null;
+                      setGroupId(val);
+                      if (val) setResultsThreadId(null);
+                    }}
+                    aria-label="Automation destination room"
+                  >
+                    <option value="">None (use conversation)</option>
+                    {rooms.map((room) => (
+                      <option key={room.id} value={String(room.id)}>
+                        {room.name} (#{room.id})
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              </div>
 
               <div className="space-y-2 border-t border-line pt-2">
                 <div className="flex items-center justify-between">

@@ -40,11 +40,13 @@ export function NotificationBell({
   }, []);
 
   useEffect(() => {
-    const bridge = (window as unknown as { suparagent?: { onNotificationClicked?: (cb: (data: { thread_id?: number }) => void) => () => void } }).suparagent;
+    const bridge = (window as unknown as { suparagent?: { onNotificationClicked?: (cb: (data: { thread_id?: number; routine_id?: number }) => void) => () => void } }).suparagent;
     if (!bridge?.onNotificationClicked) return;
     return bridge.onNotificationClicked((data) => {
       if (data?.thread_id != null) {
         router.push(`/chat?thread=${data.thread_id}`);
+      } else if (data?.routine_id != null) {
+        router.push(`/automations?routine=${data.routine_id}`);
       }
     });
   }, [router]);
@@ -98,6 +100,7 @@ export function NotificationBell({
     setOpen(false);
     refresh();
     if (item.thread_id !== null) router.push(`/chat?thread=${item.thread_id}`);
+    else if (item.routine_id !== null) router.push(`/automations?routine=${item.routine_id}`);
   };
 
   const readAll = async () => {

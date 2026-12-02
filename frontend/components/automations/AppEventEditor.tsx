@@ -23,26 +23,28 @@ export type MultiAppEventDraft = {
   app: string;
   accountId: string;
   triggerSlug: string;
-  delivery: "run" | "post";
+  delivery: "instant" | "poll";
   filterJson: string;
   configJson: string;
 };
 
 export function multiAppDraftOf(config: Record<string, unknown> | null | undefined): MultiAppEventDraft {
   if (!config) {
-    return { app: "gmail", accountId: "", triggerSlug: "", delivery: "run", filterJson: "", configJson: "" };
+    return { app: "gmail", accountId: "", triggerSlug: "", delivery: "instant", filterJson: "", configJson: "" };
   }
   const app = typeof config.app === "string" && config.app ? config.app.toLowerCase() : "gmail";
   return {
     app,
     accountId: typeof config.account_id === "string" ? config.account_id : "",
     triggerSlug:
-      typeof config.trigger_slug === "string"
-        ? config.trigger_slug
-        : typeof config.event_slug === "string"
-          ? config.event_slug
-          : "",
-    delivery: config.delivery === "post" ? "post" : "run",
+      typeof config.slug === "string"
+        ? config.slug
+        : typeof config.trigger_slug === "string"
+          ? config.trigger_slug
+          : typeof config.event_slug === "string"
+            ? config.event_slug
+            : "",
+    delivery: config.delivery === "poll" ? "poll" : "instant",
     filterJson: config.filter && typeof config.filter === "object" ? JSON.stringify(config.filter, null, 2) : "",
     configJson: config.config && typeof config.config === "object" ? JSON.stringify(config.config, null, 2) : "",
   };
@@ -78,14 +80,16 @@ export function AppEventEditor({
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .listAppEventCatalog(agent?.id ?? null)
-      .then((res) => {
-        if (!cancelled) setCatalog(res.events ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setCatalog([]);
-      });
+    if (agent?.id) {
+      api
+        .listAppEventCatalog(agent.id)
+        .then((res) => {
+          if (!cancelled) setCatalog(res.events ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setCatalog([]);
+        });
+    }
     api
       .getAppEventReadiness()
       .then((res) => {
@@ -100,7 +104,37 @@ export function AppEventEditor({
   const availableToolkits = connectedAppToolkits(agent, accounts);
   const toolkitChoices = [...new Set(["gmail", ...availableToolkits, multiDraft.app].filter(Boolean))];
   const toolkitAccounts = choicesForToolkit(multiDraft.app, agent, accounts);
-  const toolkitEvents = catalog.filter((item) => item.toolkit.toLowerCase() === multiDraft.app.toLowerCase());
+  const toolkitEvents = catalog.filter(
+    (item) => (item.toolkit || item.app || "").toLowerCase() === multiDraft.app.toLowerCase()
+  );
+  const selectedEvent = toolkitEvents.find(
+    (item) => item.slug.toUpperCase() === multiDraft.triggerSlug.trim().toUpperCase()
+  );
+
+  let parsedConfigObj: Record<string, unknown> = {};
+  if (multiDraft.configJson.trim()) {
+    try {
+      const candidate = JSON.parse(multiDraft.configJson);
+      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+        parsedConfigObj = candidate as Record<string, unknown>;
+      }
+    } catch {
+      // keep raw JSON intact until valid
+    }
+  }
+
+  const updateConfigField = (fieldName: string, rawVal: unknown) => {
+    const next = { ...parsedConfigObj };
+    if (rawVal === "" || rawVal === undefined || rawVal === null) {
+      delete next[fieldName];
+    } else {
+      next[fieldName] = rawVal;
+    }
+    onChangeMultiDraft({
+      ...multiDraft,
+      configJson: Object.keys(next).length > 0 ? JSON.stringify(next, null, 2) : "",
+    });
+  };
 
   return (
     <div className="space-y-3 rounded-field border border-line bg-inset/40 p-3">
@@ -179,7 +213,23 @@ export function AppEventEditor({
               <Select
                 value={multiDraft.triggerSlug}
                 disabled={disabled}
-                onChange={(e) => onChangeMultiDraft({ ...multiDraft, triggerSlug: e.target.value })}
+                onChange={(e) => {
+                  const nextSlug = e.target.value;
+                  const ev = toolkitEvents.find((item) => item.slug === nextSlug);
+                  const defaults: Record<string, unknown> = {};
+                  for (const field of ev?.config_fields ?? []) {
+                    if (field.default !== undefined && field.default !== null && field.default !== "") {
+                      defaults[field.name] = field.default;
+                    }
+                  }
+                  onChangeMultiDraft({
+                    ...multiDraft,
+                    triggerSlug: nextSlug,
+                    delivery: ev?.delivery === "poll" ? "poll" : "instant",
+                    configJson:
+                      Object.keys(defaults).length > 0 ? JSON.stringify(defaults, null, 2) : multiDraft.configJson,
+                  });
+                }}
                 aria-label="App event trigger slug"
               >
                 <option value="">Choose an event…</option>
@@ -199,20 +249,93 @@ export function AppEventEditor({
                 className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 font-mono text-xs text-ink"
               />
             )}
+            {selectedEvent?.description && (
+              <span className="text-[11px] text-muted">{selectedEvent.description}</span>
+            )}
           </label>
 
+          {selectedEvent?.config_fields && selectedEvent.config_fields.length > 0 && (
+            <div className="space-y-2 rounded-field border border-line bg-raised/70 p-2.5">
+              <div className="text-[11px] font-medium text-ink">Trigger settings</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {selectedEvent.config_fields.map((field) => {
+                  const currentVal = parsedConfigObj[field.name];
+                  const labelText = `${field.label || field.name}${field.required ? " *" : ""}`;
+                  if (field.options && field.options.length > 0) {
+                    return (
+                      <label key={field.name} className="block space-y-1 text-xs">
+                        <span className="text-muted">{labelText}</span>
+                        <Select
+                          value={currentVal !== undefined ? String(currentVal) : ""}
+                          disabled={disabled}
+                          onChange={(e) => updateConfigField(field.name, e.target.value)}
+                          aria-label={field.label || field.name}
+                        >
+                          <option value="">Select…</option>
+                          {field.options.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                    );
+                  }
+                  if (field.type === "boolean") {
+                    return (
+                      <label key={field.name} className="flex cursor-pointer items-center gap-2 pt-4 text-xs text-ink">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(currentVal)}
+                          disabled={disabled}
+                          onChange={(e) => updateConfigField(field.name, e.target.checked)}
+                        />
+                        <span>{labelText}</span>
+                      </label>
+                    );
+                  }
+                  return (
+                    <label key={field.name} className="block space-y-1 text-xs">
+                      <span className="text-muted">{labelText}</span>
+                      <input
+                        type={field.type === "number" || field.type === "integer" ? "number" : "text"}
+                        value={currentVal !== undefined ? String(currentVal) : ""}
+                        disabled={disabled}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (!raw) return updateConfigField(field.name, "");
+                          if (field.type === "integer") {
+                            const n = Number.parseInt(raw, 10);
+                            return updateConfigField(field.name, Number.isNaN(n) ? raw : n);
+                          }
+                          if (field.type === "number") {
+                            const n = Number(raw);
+                            return updateConfigField(field.name, Number.isNaN(n) ? raw : n);
+                          }
+                          return updateConfigField(field.name, raw);
+                        }}
+                        placeholder={field.description || field.name}
+                        className="w-full rounded-field border border-line bg-raised px-2 py-1 text-xs text-ink"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <label className="block space-y-1 text-xs">
-            <span className="font-medium text-ink">Delivery behavior</span>
+            <span className="font-medium text-ink">Trigger transport</span>
             <Select
               value={multiDraft.delivery}
               disabled={disabled}
               onChange={(e) =>
-                onChangeMultiDraft({ ...multiDraft, delivery: e.target.value === "post" ? "post" : "run" })
+                onChangeMultiDraft({ ...multiDraft, delivery: e.target.value === "poll" ? "poll" : "instant" })
               }
-              aria-label="App event delivery"
+              aria-label="App event transport"
             >
-              <option value="run">Run automation with event context</option>
-              <option value="post">Post notification directly to thread</option>
+              <option value="instant">Instant push webhook (recommended)</option>
+              <option value="poll">Scheduled poll check</option>
             </Select>
           </label>
 
@@ -251,8 +374,12 @@ export function buildMultiAppPayload(
 ): { config: GenericAppEventConfig | null; error: string | null } {
   const app = multiDraft.app.trim().toLowerCase();
   if (!app) return { config: null, error: "Choose a connected app." };
-  if (!multiDraft.triggerSlug.trim()) {
-    return { config: null, error: "Select or enter an event trigger slug." };
+  if (!multiDraft.accountId.trim()) {
+    return { config: null, error: `Choose an active ${app} account.` };
+  }
+  const slug = multiDraft.triggerSlug.trim().toUpperCase();
+  if (!slug || !/^[A-Z0-9_]{3,80}$/.test(slug)) {
+    return { config: null, error: "Select or enter a valid event trigger slug (letters, numbers, underscores)." };
   }
   const parseObj = (raw: string, label: string): { obj?: Record<string, unknown>; err?: string } => {
     const t = raw.trim();
@@ -270,14 +397,25 @@ export function buildMultiAppPayload(
   const flt = parseObj(multiDraft.filterJson, "Event filter");
   if (flt.err) return { config: null, error: flt.err };
 
+  let stringFilter: Record<string, string> | undefined;
+  if (flt.obj) {
+    stringFilter = {};
+    for (const [k, v] of Object.entries(flt.obj)) {
+      if (v !== null && typeof v === "object") {
+        return { config: null, error: `Event filter value for "${k}" must be a primitive string/number/boolean.` };
+      }
+      stringFilter[k] = v === undefined ? "" : String(v);
+    }
+  }
+
   return {
     config: {
       app,
-      ...(multiDraft.accountId ? { account_id: multiDraft.accountId } : {}),
-      trigger_slug: multiDraft.triggerSlug.trim(),
-      delivery: multiDraft.delivery,
+      account_id: multiDraft.accountId.trim(),
+      slug,
+      delivery: multiDraft.delivery === "poll" ? "poll" : "instant",
       ...(cfg.obj ? { config: cfg.obj } : {}),
-      ...(flt.obj ? { filter: flt.obj } : {}),
+      ...(stringFilter ? { filter: stringFilter } : {}),
     },
     error: null,
   };

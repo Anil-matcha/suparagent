@@ -52,6 +52,7 @@ test("automation trigger kind, status normalization, and attention count match r
   assert.equal(automationTriggerKind(appEv), "app_event");
   assert.equal(automationTriggerKind(reset), "limit_reset");
   assert.equal(automationNeedsAttention(failing), true);
+  assert.equal(automationNeedsAttention(makeRoutine({ id: 6, failure_streak: 2 })), true);
   assert.equal(automationNormalizedStatus(failing), "error");
   assert.equal(attentionCountForRoutines([webhook, appEv, failing]), 1);
 });

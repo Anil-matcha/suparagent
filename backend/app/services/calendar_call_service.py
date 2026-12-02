@@ -9,9 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.agent import Agent
 from app.db.models.routine import CalendarCall
-from app.db.models.team import Room, RoomMember
+from app.db.models.team import Room, RoomDispatch, RoomMember
 from app.db.models.thread import Thread
 from app.db.transactions import begin_write
+from app.services import routine_events
 from app.services import routine_schedule as schedules
 from app.services import thread_store
 
@@ -62,13 +63,15 @@ def _normalize_call_schedule(kind: str, spec: dict, timezone: str, now: datetime
     return mapped, normalized, next_at
 
 
-async def _create_room_rows(db: AsyncSession, owner_id: str, title: str, agent_ids: list[int]) -> Room:
-    clean_title = " ".join(title.split())[:80] or "Scheduled Call"
+async def _create_room_rows(db: AsyncSession, owner_id: str, title: str, agent_ids: list[int], *, call_id: int | None = None) -> Room:
+    base_title = " ".join(title.split())[:72] or "Scheduled Call"
+    clean_title = base_title
     existing = await db.scalar(
-        select(Room).where(Room.owner_id == owner_id, Room.name == clean_title, Room.archived_at.is_(None)).limit(1)
+        select(Room.id).where(Room.owner_id == owner_id, Room.name == clean_title, Room.archived_at.is_(None)).limit(1)
     )
     if existing is not None:
-        return existing
+        suffix = f" ({call_id})" if call_id is not None else " (Call)"
+        clean_title = f"{base_title[:80 - len(suffix)]}{suffix}"
     thread = Thread(
         owner_id=owner_id,
         title=clean_title,
@@ -124,6 +127,7 @@ async def create_call(db: AsyncSession, owner_id: str, data: dict, *, now: datet
     if not (5 <= duration <= 240):
         raise CalendarCallError("invalid_duration", "Duration must be between 5 and 240 minutes.", 422)
     tz = (data.get("timezone") or "UTC").strip()
+    paused = bool(data.get("paused", False))
     kind, spec, next_at = _normalize_call_schedule(data.get("schedule_kind") or "once", data.get("schedule_spec") or {}, tz, now)
     call = CalendarCall(
         owner_id=owner_id,
@@ -134,11 +138,13 @@ async def create_call(db: AsyncSession, owner_id: str, data: dict, *, now: datet
         schedule_spec=spec,
         timezone=tz,
         duration_minutes=duration,
-        next_run_at=next_at,
+        paused=paused,
+        next_run_at=None if paused else next_at,
     )
     db.add(call)
     await db.commit()
     await db.refresh(call)
+    routine_events.publish(owner_id, "calendar_call.changed", {"call_id": call.id})
     return call
 
 
@@ -163,14 +169,18 @@ async def update_call(db: AsyncSession, owner_id: str, call_id: int, changes: di
         if not (5 <= dur <= 240):
             raise CalendarCallError("invalid_duration", "Duration must be between 5 and 240 minutes.", 422)
         call.duration_minutes = dur
-    if any(k in changes for k in ("schedule_kind", "schedule_spec", "timezone")):
+    if "paused" in changes and changes["paused"] is not None:
+        call.paused = bool(changes["paused"])
+    if any(k in changes for k in ("schedule_kind", "schedule_spec", "timezone", "paused")):
         kind = changes.get("schedule_kind") or call.schedule_kind
         spec = changes.get("schedule_spec") if "schedule_spec" in changes else call.schedule_spec
         tz = (changes.get("timezone") or call.timezone).strip()
         norm_kind, norm_spec, next_at = _normalize_call_schedule(kind, spec, tz, now)
-        call.schedule_kind, call.schedule_spec, call.timezone, call.next_run_at = norm_kind, norm_spec, tz, next_at
+        call.schedule_kind, call.schedule_spec, call.timezone = norm_kind, norm_spec, tz
+        call.next_run_at = None if call.paused else next_at
     await db.commit()
     await db.refresh(call)
+    routine_events.publish(owner_id, "calendar_call.changed", {"call_id": call.id})
     return call
 
 
@@ -179,6 +189,7 @@ async def delete_call(db: AsyncSession, owner_id: str, call_id: int) -> None:
     call = await get_call(db, owner_id, call_id, lock=True)
     await db.delete(call)
     await db.commit()
+    routine_events.publish(owner_id, "calendar_call.deleted", {"call_id": call_id})
 
 
 async def ensure_call_room(db: AsyncSession, owner_id: str, call_id: int) -> CalendarCall:
@@ -186,15 +197,16 @@ async def ensure_call_room(db: AsyncSession, owner_id: str, call_id: int) -> Cal
     await begin_write(db)
     call = await get_call(db, owner_id, call_id, lock=True)
     if call.room_id is None:
-        room = await _create_room_rows(db, owner_id, call.name, list(call.agent_ids or []))
+        room = await _create_room_rows(db, owner_id, call.name, list(call.agent_ids or []), call_id=call.id)
         call.room_id = room.id
     await db.commit()
     await db.refresh(call)
+    routine_events.publish(owner_id, "calendar_call.changed", {"call_id": call.id})
     return call
 
 
-async def process_due_calls(db: AsyncSession, owner_id: str, *, now: datetime | None = None) -> int:
-    """Advance due calls, provisioning a group room and posting the kickoff prompt when due."""
+async def process_due_calls(db: AsyncSession, owner_id: str, *, rt=None, now: datetime | None = None) -> int:
+    """Advance due calls, provisioning a group room, posting the kickoff prompt, and dispatching participating agents."""
     now = now or utcnow()
     due = list(
         (
@@ -202,6 +214,7 @@ async def process_due_calls(db: AsyncSession, owner_id: str, *, now: datetime | 
                 select(CalendarCall)
                 .where(
                     CalendarCall.owner_id == owner_id,
+                    CalendarCall.paused.is_(False),
                     CalendarCall.next_run_at.is_not(None),
                     CalendarCall.next_run_at <= now,
                 )
@@ -216,30 +229,62 @@ async def process_due_calls(db: AsyncSession, owner_id: str, *, now: datetime | 
         return 0
     await begin_write(db)
     count = 0
+    notify_threads: list[int] = []
+    dispatched = False
     for item in due:
         call = await db.get(CalendarCall, item.id, with_for_update=True, populate_existing=True)
-        if call is None or call.next_run_at is None or call.next_run_at > now:
+        if call is None or call.paused or call.next_run_at is None or call.next_run_at > now:
             continue
         if call.room_id is None and call.agent_ids:
-            room = await _create_room_rows(db, owner_id, call.name, list(call.agent_ids))
+            room = await _create_room_rows(db, owner_id, call.name, list(call.agent_ids), call_id=call.id)
             call.room_id = room.id
         if call.room_id is not None:
             room = await db.get(Room, call.room_id)
-            if room is not None and call.description.strip():
-                await thread_store._add_event(
+            if room is not None and room.deleting_at is None and room.archived_at is None:
+                prompt = (call.description or "").strip() or f"Scheduled call: {call.name}"
+                kickoff = f"@everyone {prompt}" if call.agent_ids and len(call.agent_ids) > 1 else prompt
+                event = await thread_store._add_event(
                     db,
                     room.thread_id,
                     "room.message",
                     {
                         "author": {"kind": "system", "label": "Scheduled Call"},
-                        "text": call.description.strip(),
-                        "mentions": [],
+                        "text": kickoff,
+                        "mentions": list(call.agent_ids or []),
                         "source": {"origin": "calendar_call"},
                     },
                     None,
                 )
+                for aid in list(call.agent_ids or []):
+                    member = await db.scalar(
+                        select(RoomMember).where(
+                            RoomMember.room_id == room.id,
+                            RoomMember.agent_id == aid,
+                            RoomMember.removed_at.is_(None),
+                            RoomMember.held_at.is_(None),
+                        )
+                    )
+                    agent = await db.get(Agent, aid)
+                    if member is not None and agent is not None and agent.archived_at is None and agent.owner_id == owner_id:
+                        db.add(RoomDispatch(
+                            room_id=room.id,
+                            message_seq=event.seq,
+                            agent_id=aid,
+                            reason="default",
+                            chain_depth=0,
+                        ))
+                        dispatched = True
                 room.updated_at = now
+                notify_threads.append(room.thread_id)
+        call.last_run_at = now
         call.next_run_at = schedules.next_after(call.schedule_kind, call.schedule_spec, call.timezone, now)
         count += 1
     await db.commit()
+    if rt is not None:
+        for tid in notify_threads:
+            rt.hub.notify(tid)
+        if dispatched:
+            await rt.rooms.tick()
+    if count:
+        routine_events.publish(owner_id, "calendar_call.changed", {"count": count})
     return count

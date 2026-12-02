@@ -10,11 +10,13 @@ import {
 import type { AutomationPreset } from "@/components/automations/NewAutomationDialog";
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
 import {
   ApiError,
   api,
   type Agent,
+  type LimitResetEngine,
   type RoutineCalendarEvent,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -34,18 +36,28 @@ type CalendarViewMode = "day" | "week" | "month";
 
 export function AutomationsCalendar({
   agents,
+  limitResets = [],
   refreshVersion,
   selectedEventId,
   onSelectEvent,
   onOpenNewAutomation,
   onOpenNewCall,
+  onRefreshParent,
+  onRunNow,
+  onTogglePause,
+  onOpenThread,
 }: {
   agents: readonly Agent[];
+  limitResets?: readonly LimitResetEngine[];
   refreshVersion: number;
   selectedEventId?: string | null;
   onSelectEvent: (event: RoutineCalendarEvent) => void;
   onOpenNewAutomation: (preset: AutomationPreset) => void;
   onOpenNewCall: (presetAtIso?: string | null) => void;
+  onRefreshParent?: () => Promise<void> | void;
+  onRunNow?: (routineId: number) => Promise<void> | void;
+  onTogglePause?: (routineId: number, currentlyPaused: boolean) => Promise<void> | void;
+  onOpenThread?: (threadId: number) => void;
 }) {
   const toast = useToast();
   const timeZone = browserTimezone();
@@ -54,6 +66,11 @@ export function AutomationsCalendar({
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [monthCursor, setMonthCursor] = useState<Date>(() => new Date());
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [pendingSeriesMove, setPendingSeriesMove] = useState<{
+    event: RoutineCalendarEvent;
+    targetIso: string;
+  } | null>(null);
+  const [movingBusy, setMovingBusy] = useState(false);
   const [filter, setFilter] = useState<CalendarVisibilityFilter>({
     showRoutines: true,
     showRuns: true,
@@ -172,11 +189,7 @@ export function AutomationsCalendar({
     });
   };
 
-  const handleDropCalendarEvent = async (event: RoutineCalendarEvent, targetIso: string) => {
-    if (isTimeRangeInPast(targetIso)) {
-      toast("Cannot reschedule into the past.", "danger");
-      return;
-    }
+  const performMoveEvent = async (event: RoutineCalendarEvent, targetIso: string) => {
     try {
       if (event.kind === "call" && event.call_id) {
         await api.updateCalendarCall(event.call_id, {
@@ -190,9 +203,27 @@ export function AutomationsCalendar({
         toast(`Rescheduled “${event.title}”`);
       }
       await fetchCalendar();
+      await onRefreshParent?.();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not reschedule item.", "danger");
     }
+  };
+
+  const handleDropCalendarEvent = async (event: RoutineCalendarEvent, targetIso: string) => {
+    if (isTimeRangeInPast(targetIso)) {
+      toast("Cannot reschedule into the past.", "danger");
+      return;
+    }
+    if (
+      event.kind === "routine" &&
+      event.routine_id &&
+      event.schedule_kind &&
+      event.schedule_kind !== "once"
+    ) {
+      setPendingSeriesMove({ event, targetIso });
+      return;
+    }
+    await performMoveEvent(event, targetIso);
   };
 
   const handleResizeCall = async (callId: number, durationMinutes: number) => {
@@ -200,8 +231,35 @@ export function AutomationsCalendar({
       await api.updateCalendarCall(callId, { duration_minutes: durationMinutes });
       toast(`Call duration updated to ${durationMinutes}m`);
       await fetchCalendar();
+      await onRefreshParent?.();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not update duration.", "danger");
+    }
+  };
+
+  const handleResizeRoutine = async (routineId: number, durationMinutes: number) => {
+    try {
+      await api.updateRoutine(routineId, { duration_minutes: durationMinutes });
+      toast(`Automation duration updated to ${durationMinutes}m`);
+      await fetchCalendar();
+      await onRefreshParent?.();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not update duration.", "danger");
+    }
+  };
+
+  const handleDropRoutineAtLimitReset = async (routineId: number, engine: LimitResetEngine) => {
+    try {
+      await api.moveRoutineAfterReset({
+        routine_id: routineId,
+        engine: engine.engine,
+        reset_at: engine.resets_at,
+      });
+      toast(`Scheduled after ${engine.name} quota reset`);
+      await fetchCalendar();
+      await onRefreshParent?.();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not move routine after reset.", "danger");
     }
   };
 
@@ -361,16 +419,18 @@ export function AutomationsCalendar({
             days={visibleDays}
             events={filteredEvents}
             agents={agents}
+            limitResets={limitResets}
             timeZone={timeZone}
             selectedEventId={selectedEventId}
             onSelectEvent={onSelectEvent}
-            onClickSlot={(utcIso, _key, hhmm, weekday) =>
+            onClickSlot={(utcIso, _key, hhmm, weekday, durationMinutes) =>
               onOpenNewAutomation({
                 triggerCategory: "schedule",
-                scheduleKind: "weekdays",
+                scheduleKind: durationMinutes && durationMinutes !== 30 ? "once" : "weekdays",
                 atIso: utcIso,
                 scheduleTime: hhmm,
                 scheduleDays: [weekday],
+                durationMinutes,
                 agentId: filter.agentId !== "all" ? filter.agentId : undefined,
               })
             }
@@ -392,10 +452,40 @@ export function AutomationsCalendar({
                 scheduleKind: "limit_reset",
               })
             }
+            onDropRoutineAtLimitReset={handleDropRoutineAtLimitReset}
             onResizeCall={handleResizeCall}
+            onResizeRoutine={handleResizeRoutine}
+            onRunNow={onRunNow}
+            onTogglePause={onTogglePause}
+            onOpenThread={onOpenThread}
           />
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingSeriesMove)}
+        onOpenChange={(open) => {
+          if (!open) setPendingSeriesMove(null);
+        }}
+        title={pendingSeriesMove ? `Move recurring schedule “${pendingSeriesMove.event.title}”?` : "Move schedule?"}
+        description={
+          pendingSeriesMove
+            ? `This updates its recurring schedule to run around ${formatTimeDisplay(pendingSeriesMove.targetIso, timeZone)} in ${timeZone}.`
+            : ""
+        }
+        confirmLabel="Move schedule"
+        loading={movingBusy}
+        onConfirm={async () => {
+          if (!pendingSeriesMove) return;
+          setMovingBusy(true);
+          try {
+            await performMoveEvent(pendingSeriesMove.event, pendingSeriesMove.targetIso);
+            setPendingSeriesMove(null);
+          } finally {
+            setMovingBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

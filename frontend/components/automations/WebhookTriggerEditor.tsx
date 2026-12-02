@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Thread } from "@/lib/api";
+import type { Room } from "@/lib/collaboration";
 import { Select } from "@/components/ui/Select";
 
 export type WebhookDraft = {
@@ -9,11 +10,12 @@ export type WebhookDraft = {
   payloadFilterText: string;
   deliveryMode: "run" | "post";
   resultsThreadId: number | null;
+  groupId: number | null;
   maxPending: string;
 };
 
 export function parseWebhookFilterJson(raw: string): {
-  value: Record<string, unknown> | null;
+  value: Record<string, string> | null;
   error: string | null;
 } {
   const trimmed = raw.trim();
@@ -23,7 +25,14 @@ export function parseWebhookFilterJson(raw: string): {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { value: null, error: "Payload filter must be a JSON object." };
     }
-    return { value: parsed as Record<string, unknown>, error: null };
+    const normalized: Record<string, string> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (val !== null && typeof val === "object") {
+        return { value: null, error: `Filter value for "${key}" must be a string, number, or boolean.` };
+      }
+      normalized[key] = val === undefined ? "" : String(val);
+    }
+    return { value: normalized, error: null };
   } catch {
     return { value: null, error: "Payload filter must be valid JSON." };
   }
@@ -33,10 +42,12 @@ export function WebhookTriggerEditor({
   value,
   onChange,
   threads,
+  rooms = [],
 }: {
   value: WebhookDraft;
   onChange: (next: WebhookDraft) => void;
   threads: readonly Thread[];
+  rooms?: readonly Room[];
 }) {
   const [filterTouched, setFilterTouched] = useState(false);
   const filterCheck = parseWebhookFilterJson(value.payloadFilterText);
@@ -44,7 +55,7 @@ export function WebhookTriggerEditor({
   return (
     <div className="space-y-3 rounded-field border border-line bg-inset/40 p-3">
       <div className="text-xs text-muted">
-        External services can POST JSON to this automation&apos;s signed webhook URL. After saving, generate and test the signing secret in the automation details panel.
+        External services can POST JSON to this automation&apos;s Bearer or GitHub HMAC (`X-Hub-Signature-256`) webhook URL. Manage &amp; test secrets in the automation details panel after saving.
       </div>
 
       <label className="block space-y-1 text-xs">
@@ -67,16 +78,16 @@ export function WebhookTriggerEditor({
             aria-label="Webhook delivery behavior"
           >
             <option value="run">Run automation with payload</option>
-            <option value="post">Post event summary to thread only</option>
+            <option value="post">Post event summary directly</option>
           </Select>
         </label>
 
         <label className="block space-y-1 text-xs">
-          <span className="font-medium text-ink">Max queued requests</span>
+          <span className="font-medium text-ink">Max queued requests (1–50)</span>
           <input
             type="number"
             min={1}
-            max={500}
+            max={50}
             value={value.maxPending}
             onChange={(e) => onChange({ ...value, maxPending: e.target.value })}
             className="w-full rounded-field border border-line bg-raised px-2.5 py-1.5 text-sm text-ink"
@@ -85,26 +96,53 @@ export function WebhookTriggerEditor({
       </div>
 
       {value.deliveryMode === "post" && (
-        <label className="block space-y-1 text-xs">
-          <span className="font-medium text-ink">Destination thread (optional)</span>
-          <Select
-            value={value.resultsThreadId ? String(value.resultsThreadId) : ""}
-            onChange={(e) =>
-              onChange({
-                ...value,
-                resultsThreadId: e.target.value ? Number(e.target.value) : null,
-              })
-            }
-            aria-label="Destination conversation"
-          >
-            <option value="">Create or reuse automation thread automatically</option>
-            {threads.map((thread) => (
-              <option key={thread.id} value={String(thread.id)}>
-                {thread.title} (#{thread.id})
-              </option>
-            ))}
-          </Select>
-        </label>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium text-ink">Destination thread (optional)</span>
+            <Select
+              value={value.resultsThreadId ? String(value.resultsThreadId) : ""}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  resultsThreadId: e.target.value ? Number(e.target.value) : null,
+                  ...(e.target.value ? { groupId: null } : {}),
+                })
+              }
+              aria-label="Destination conversation"
+            >
+              <option value="">Create or reuse automation thread automatically</option>
+              {threads.map((thread) => (
+                <option key={thread.id} value={String(thread.id)}>
+                  {thread.title} (#{thread.id})
+                </option>
+              ))}
+            </Select>
+          </label>
+
+          {rooms.length > 0 && (
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-ink">Or destination room</span>
+              <Select
+                value={value.groupId ? String(value.groupId) : ""}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    groupId: e.target.value ? Number(e.target.value) : null,
+                    ...(e.target.value ? { resultsThreadId: null } : {}),
+                  })
+                }
+                aria-label="Destination room"
+              >
+                <option value="">None (use conversation thread)</option>
+                {rooms.map((room) => (
+                  <option key={room.id} value={String(room.id)}>
+                    {room.name} (#{room.id})
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
+        </div>
       )}
 
       <label className="block space-y-1 text-xs">

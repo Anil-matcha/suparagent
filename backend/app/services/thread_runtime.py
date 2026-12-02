@@ -763,6 +763,9 @@ class ThreadRuntime:
         person_id: int | None = None,
         person_label: str | None = None,
         person_is_owner: bool = True,
+        model_override: str | None = None,
+        effort_override: str | None = None,
+        works_on_override: str | None = None,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -906,6 +909,11 @@ class ThreadRuntime:
                 await run.recorder.emit("context.compacted", plan.record)
             return plan.items
 
+        if agent is not None:
+            if model_override is not None:
+                self.check_engine_model(thread.provider, model_override)
+        elif model_override is not None:
+            self.check_engine_model(thread.provider, model_override)
         explicit_memory = memory_explicit.prepare(agent, thread, turn, internal=internal)
         # With several people in the workspace the engine is told whose message this is. The stored
         # prompt stays exactly what they typed.
@@ -924,12 +932,13 @@ class ThreadRuntime:
                 if a.kind == "image"
             ],
             workspace=Path(thread.workspace_path) if thread.workspace_path else None,
-            # A model chosen for this conversation wins over its agent's. An
+            # A model chosen for this conversation (or routine override) wins over its agent's. An
             # agent's model is for the agent's engine: a conversation on another
             # engine (the agent changed engine since) uses that engine's default.
-            model=thread.model
+            model=model_override
+            or thread.model
             or (agent.model if agent is not None and agent.provider == thread.provider else None),
-            effort=(thread.provider_state or {}).get("effort") if isinstance(thread.provider_state, dict) else None,
+            effort=effort_override or ((thread.provider_state or {}).get("effort") if isinstance(thread.provider_state, dict) else None),
             provider_session_id=thread.provider_session_id,
             provider_state=thread.provider_state,
             resume=thread.session_state == "active",
@@ -963,6 +972,8 @@ class ThreadRuntime:
             else (agent.approval_mode if agent is not None else None),
             engine_config=config,
             claude_account=agent.claude_account if agent is not None else None,
+            routine_origin=team_origin,
+            routine_config_allowed=configuration_allowed,
         )
         ctx.draft_only = draft_only
         ctx.media_review_only = any(a.kind == "audio" for a, _ in attached)
@@ -994,7 +1005,7 @@ class ThreadRuntime:
             ),
             tool_scope=getattr(agent, "tool_scope", None) if agent is not None else None,
             tools_off=agent_tools_off,
-            works_on=getattr(agent, "works_on", "auto") if agent is not None else "auto",
+            works_on=works_on_override if works_on_override is not None else (getattr(agent, "works_on", "auto") if agent is not None else "auto"),
             outbound_policy=getattr(agent, "outbound_policy", "ask") if agent is not None else "ask",
             check_work=getattr(agent, "check_work", None) if agent is not None else None,
             internal=internal,
@@ -1397,6 +1408,15 @@ class ThreadRuntime:
                     team_bridge = TeamBridge(self, run)
                     run.ctx.team_launch = team_bridge.launch
                     team_bridge.start()
+                elif (
+                    not getattr(run.ctx, "draft_only", False)
+                    and not run.internal
+                    and run.agent_id is not None
+                    and capabilities_of(adapter).mcp
+                ):
+                    team_bridge = TeamBridge(self, run, routines_only=True)
+                    run.ctx.team_launch = team_bridge.launch
+                    team_bridge.start()
                 if run.agent_id is not None and run.log_memory:
                     try:
                         run.memory_before = memory_journal.snapshot(run.agent_id)
@@ -1667,6 +1687,7 @@ class ThreadRuntime:
             computer=old.computer,
             browser=old.browser, host_motion=old.host_motion,
             team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch,
+            routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed,
             community_launch=old.community_launch, community_tools=list(old.community_tools),
             community_prompt_note=old.community_prompt_note,
             community_bridge=old.community_bridge,

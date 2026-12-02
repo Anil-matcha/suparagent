@@ -157,6 +157,17 @@ def automatic(tool, mode, run, arguments):
         # Read-only search of the agent's own history (memory_bridge.py).
         return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read') else ('denied', 'unknown_memory_tool')
     if tool.startswith('mcp__team__'):
+        if run.ctx.team is None and getattr(run.ctx, 'team_launch', None) is not None:
+            solo = teams.TurnTeam(
+                0,
+                run.agent_id or 0,
+                False,
+                False,
+                origin=getattr(run.ctx, 'routine_origin', 'person'),
+                delegation_enabled=False,
+                configuration_allowed=getattr(run.ctx, 'routine_config_allowed', True),
+            )
+            return teams.automatic(tool, mode, solo, arguments)
         return teams.automatic(tool, mode, run.ctx.team, arguments)
     if tool.startswith('mcp__community__'):
         # Marketplace tools have unknown effects. They are never automatically
