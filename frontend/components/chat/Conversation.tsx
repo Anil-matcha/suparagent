@@ -44,6 +44,7 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { RoutineChangeCard } from "./RoutineChangeCard";
 import { SkillChangeCard } from "./SkillChangeCard";
 import { AppConnectionCard } from "./AppConnectionCard";
+import { CheckBackCard } from "./CheckBackCard";
 import { PageCard } from "./PageCard";
 import { useToast } from "@/components/ui/Toast";
 import { listSavedApps, saveApp, saveErrorMessage, type SavedApp } from "@/lib/saved-apps";
@@ -317,6 +318,9 @@ export function Conversation({
               switch (item.kind) {
                 case "needs_you":
                   node = <NeedsYouCard key={item.key} item={item} />;
+                  break;
+                case "check_back":
+                  node = <CheckBackCard key={item.key} item={item} />;
                   break;
                 case "page":
                   node = <PageCard key={item.key} item={item} onSend={sendingReactionReplyDisabled ? undefined : onReactionReply} onSave={threadId === null ? undefined : (page) => savePage(page.pageId)} saved={savedPages[item.pageId] ?? null} saving={savingPages.includes(item.pageId)} threadId={threadId} />;

@@ -444,3 +444,23 @@ test('page.shown clamps small heights, separates pages by id and ignores malform
   assert.equal(t.items[0].height, 80);
   assert.equal(t.items[0].title, 'Page');
 });
+
+
+test('a check-back is one card that later events with the same id replace where it stands', () => {
+  let t = emptyTranscript();
+  const card = (id, status, extra = {}) => ev('card.check_back', { id, status, due_at: '2026-12-03T09:00:00+00:00', note: 'see the build', detail: null, ...extra }, null);
+  t = applyEvent(t, card('cb_1', 'pending'));
+  t = applyEvent(t, card('cb_2', 'pending', { note: 'other' }));
+  assert.deepEqual(t.items.map((i) => [i.kind, i.id, i.status]), [['check_back', 'cb_1', 'pending'], ['check_back', 'cb_2', 'pending']]);
+  const firstKey = t.items[0].key;
+  t = applyEvent(t, card('cb_1', 'fired'));
+  assert.equal(t.items.length, 2);
+  assert.equal(t.items[0].key, firstKey);
+  assert.equal(t.items[0].status, 'fired');
+  assert.equal(t.items[0].note, 'see the build');
+  t = applyEvent(t, card('cb_2', 'missed', { detail: 'It was more than an hour late, so it did not run.' }));
+  assert.equal(t.items[1].status, 'missed');
+  assert.match(t.items[1].detail, /more than an hour late/);
+  // A card with no id is ignored, never shown half-empty.
+  assert.equal(applyEvent(t, ev('card.check_back', { status: 'pending' }, null)).items.length, 2);
+});
