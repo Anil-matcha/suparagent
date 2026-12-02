@@ -58,6 +58,8 @@ async def test_limits_are_refused_in_words_an_agent_can_read(room):
     rt, engine, lead, thread = room
     with pytest.raises(check_backs.Refused, match="at least a minute"):
         await check_backs.create(rt, thread_id=thread.id, when=soon(0), note="x")
+    with pytest.raises(check_backs.Refused, match="at least a minute"):
+        await check_backs.create(rt, thread_id=thread.id, when=thread_store.utcnow() + timedelta(seconds=30), note="x")
     with pytest.raises(check_backs.Refused, match="7 days"):
         await check_backs.create(rt, thread_id=thread.id, when=soon(60 * 24 * 8), note="x")
     with pytest.raises(check_backs.Refused, match="what to check"):
@@ -174,3 +176,15 @@ async def test_a_chain_of_check_backs_stops_until_the_person_replies(room, sessi
     await finished(sessions, thread.id, count=2)
     again = await check_backs.create(rt, thread_id=thread.id, when=soon(), note="again")
     assert again.status == "pending"
+
+
+async def test_exactly_the_minimum_passes_even_when_the_time_was_worked_out_a_moment_earlier(room, sessions):
+    """The live check found that "in 1 minute" was refused: the tool works out now + 1 minute, and the service then
+    checks it a few milliseconds later. The tool's own description allows 1 minute, so it must pass."""
+    from app.services import checkback_bridge
+
+    rt, engine, lead, thread = room
+    when = checkback_bridge.resolve_time({"in_minutes": 1}, thread_store.utcnow())
+    await asyncio.sleep(0.05)
+    made = await check_backs.create(rt, thread_id=thread.id, when=when, note="the exact minimum")
+    assert made.status == "pending"

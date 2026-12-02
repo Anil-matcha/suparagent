@@ -30,6 +30,8 @@ ORIGIN = "check_back"
 CARD_EVENT = "card.check_back"
 MAX_PENDING = 3
 MIN_AHEAD = timedelta(minutes=1)
+# "In 1 minute" is worked out a moment before it is checked, so exactly the minimum must still pass.
+MIN_AHEAD_GRACE = timedelta(seconds=15)
 MAX_AHEAD = timedelta(days=7)
 NOTE_MAX = 500
 CHAIN_MAX = 10
@@ -92,7 +94,7 @@ async def create(rt, *, thread_id: int, when, note, turn_id: int | None = None, 
     """Save a check-back for this conversation and show its card. Raises Refused."""
     now = now or store.utcnow()
     text = clean_note(note)
-    if when < now + MIN_AHEAD:
+    if when < now + MIN_AHEAD - MIN_AHEAD_GRACE:
         raise Refused("Pick a time at least a minute from now.")
     if when > now + MAX_AHEAD:
         raise Refused("A check-back can be at most 7 days ahead.")
