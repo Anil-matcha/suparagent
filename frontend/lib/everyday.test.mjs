@@ -201,3 +201,11 @@ test('Continue shows only on the last line of a conversation that is not running
   assert.equal(continuableTurnEndKey([{ ...stalled, errorCode: 'engine_signed_out' }], false), null);
   assert.equal(continuableTurnEndKey([], false), null);
 });
+
+test('a note about continuing by itself does not hide the Continue button it points to', () => {
+  const stalled = { kind: 'turn_end', key: 'end-4', status: 'failed', errorCode: 'timeout' };
+  const note = { kind: 'auto_continue', key: 'ac-1', status: 'stopped' };
+  assert.equal(continuableTurnEndKey([stalled, note], false), 'end-4');
+  assert.equal(continuableTurnEndKey([stalled, note], true), null);
+  assert.equal(continuableTurnEndKey([note], false), null);
+});

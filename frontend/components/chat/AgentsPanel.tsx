@@ -90,6 +90,7 @@ type Draft = {
   reply_style: ReplyStyle;
   check_work: CheckWorkConfig;
   cache_keep_warm: boolean | null;
+  auto_continue: boolean;
   // Create only: the first contents of the agent's notes.
   starter_notes: string;
 };
@@ -118,6 +119,7 @@ const EMPTY: Draft = {
   reply_style: "default",
   check_work: null,
   cache_keep_warm: null,
+  auto_continue: false,
   starter_notes: "",
 };
 
@@ -146,6 +148,7 @@ function toDraft(agent: Agent): Draft {
     reply_style: agent.reply_style ?? "default",
     check_work: agent.check_work ?? null,
     cache_keep_warm: agent.cache_keep_warm ?? null,
+    auto_continue: agent.auto_continue ?? false,
     starter_notes: "",
   };
 }
@@ -165,6 +168,7 @@ function toInput(draft: Draft, admin = false): AgentInput {
     tools_off: draft.tools_off,
     reply_style: draft.reply_style,
     cache_keep_warm: draft.cache_keep_warm,
+    auto_continue: draft.auto_continue,
     // The agent's own engine cannot be its fallback.
     fallback_provider: draft.fallback_provider && draft.fallback_provider !== draft.provider ? draft.fallback_provider : null,
     fallback_model: draft.fallback_provider && draft.fallback_provider !== draft.provider ? draft.fallback_model?.trim() || null : null,
@@ -1145,6 +1149,23 @@ export function AgentsPanel({
                   </TabPanel>
 
                   <TabPanel value="advanced" className="space-y-4">
+                    <label className="flex items-start gap-2 rounded-field border border-line p-3 text-xs">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={draft.auto_continue}
+                        disabled={busy}
+                        onChange={() => setDraft({ ...draft, auto_continue: !draft.auto_continue })}
+                      />
+                      <span>
+                        <span className="block text-sm font-medium text-ink">Continue by itself when a reply stops</span>
+                        <span className="block text-muted">
+                          If the engine goes quiet, runs out of time or hits its length limit, this agent tries again up to 3
+                          times without you, only after it made some progress. Nobody is watching those tries, so anything
+                          that needs permission waits for an Allow and is denied if nobody answers. Off by default.
+                        </span>
+                      </span>
+                    </label>
                     <fieldset className="space-y-2 rounded-field border border-line p-3 text-xs">
                       <legend className="px-1 text-sm font-medium text-ink">Cache keep-warm</legend>
                       <p className="text-muted">

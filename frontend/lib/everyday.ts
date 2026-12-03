@@ -191,7 +191,10 @@ export function continuableTurnEndKey(
   running: boolean,
 ): string | null {
   if (running) return null;
-  const last = items[items.length - 1];
+  // An automatic-continue note after the stop ("press Continue to go on") must not hide the button it points to.
+  let end = items.length - 1;
+  while (end >= 0 && items[end].kind === "auto_continue") end -= 1;
+  const last = items[end];
   if (!last || last.kind !== "turn_end" || !canContinueTurn(last.status ?? "", last.errorCode ?? "")) return null;
   return last.key;
 }

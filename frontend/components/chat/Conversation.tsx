@@ -44,6 +44,7 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { RoutineChangeCard } from "./RoutineChangeCard";
 import { SkillChangeCard } from "./SkillChangeCard";
 import { AppConnectionCard } from "./AppConnectionCard";
+import { AutoContinueNote } from "./AutoContinueNote";
 import { CheckBackCard } from "./CheckBackCard";
 import { PageCard } from "./PageCard";
 import { DataResultChip } from "./DataResultChip";
@@ -324,6 +325,9 @@ export function Conversation({
                   break;
                 case "check_back":
                   node = <CheckBackCard key={item.key} item={item} />;
+                  break;
+                case "auto_continue":
+                  node = <AutoContinueNote key={item.key} item={item} />;
                   break;
                 case "page":
                   node = <PageCard key={item.key} item={item} onSend={sendingReactionReplyDisabled ? undefined : onReactionReply} onSave={threadId === null ? undefined : (page) => savePage(page.pageId)} saved={savedPages[item.pageId] ?? null} saving={savingPages.includes(item.pageId)} threadId={threadId} />;

@@ -55,6 +55,7 @@ _EDITABLE = (
     "reply_style",
     "check_work",
     "cache_keep_warm",
+    "auto_continue",
 )
 
 
@@ -124,6 +125,7 @@ async def create_agent(
     reply_style: str = "default",
     check_work: dict | None = None,
     cache_keep_warm: bool | None = None,
+    auto_continue: bool = False,
 ) -> Agent:
     """Raises ValueError (blank name, unknown approval mode) or AgentNameTaken."""
     name = name.strip()
@@ -163,6 +165,7 @@ async def create_agent(
         reply_style=reply_style,
         check_work=check_work,
         cache_keep_warm=cache_keep_warm,
+        auto_continue=bool(auto_continue),
         created_at=now,
         updated_at=now,
     )
@@ -304,6 +307,7 @@ async def duplicate_agent(db: AsyncSession, agent_id: int, *, safe: bool = False
         reply_style=source.reply_style,
         check_work=source.check_work,
         cache_keep_warm=source.cache_keep_warm,
+        auto_continue=False if safe else bool(source.auto_continue),
     )
 
 
