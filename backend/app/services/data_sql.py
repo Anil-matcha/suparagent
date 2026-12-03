@@ -25,6 +25,7 @@ SAFE_TABLE_REFS = frozenset(
     {"BASE_TABLE", "SUBQUERY", "JOIN", "EXPRESSION_LIST", "TABLE_FUNCTION", "EMPTY", "EMPTY_FROM", "PIVOT"}
 )
 PAGE_QUERY_HINT = "A page may run one read-only SELECT on this agent's own tables and views."
+EXTERNAL_READ_HINT = "Queries may only read this agent's own tables and views. Use data_load to import files or URLs, then query the table."
 
 
 @dataclass(frozen=True)
@@ -366,25 +367,39 @@ def _page_refuse(message: str, sql: str) -> DataFailure:
     return DataFailure(code="write_refused", message=message, sql=sql, hint=PAGE_QUERY_HINT)
 
 
-def check_page_query_ast(conn, sql: str) -> None:
-    """Verify a saved page / inline page query via DuckDB's parser before binding."""
-    cls = gate_sql(sql, allow_create=False)
-    if not cls.materialisable:
-        raise _page_refuse("EXPLAIN and catalog commands cannot run from a page.", sql)
+def check_page_query_ast(conn, sql: str, *, page: bool = True) -> None:
+    """Verify a query via DuckDB's parser before binding. Allow-list based: only this agent's own
+    tables, views and CTEs, and pure table functions. With page=False (the agent's own tools) every
+    schema of the agent's database is readable, but files, URLs and external readers still are not."""
+
+    def _refuse(message: str, _sql: str) -> DataFailure:
+        if page:
+            return _page_refuse(message, sql)
+        return DataFailure(
+            code="write_refused",
+            message=message.replace("from a page", "from this tool").replace("A page cannot", "This tool cannot"),
+            sql=sql,
+            hint=EXTERNAL_READ_HINT,
+        )
+
+    if page:
+        cls = gate_sql(sql, allow_create=False)
+        if not cls.materialisable:
+            raise _refuse("EXPLAIN and catalog commands cannot run from a page.", sql)
 
     catalog_rows = conn.execute(
-        "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name = current_database() AND NOT internal "
-        "UNION ALL SELECT schema_name, view_name FROM duckdb_views() WHERE database_name = current_database() AND NOT internal"
+        "SELECT schema_name, table_name FROM duckdb_tables() WHERE database_name IN (current_database(), 'temp') AND NOT internal "
+        "UNION ALL SELECT schema_name, view_name FROM duckdb_views() WHERE database_name IN (current_database(), 'temp') AND NOT internal"
     ).fetchall()
     allowed_tables: set[str] = set()
     unqualified: set[str] = set()
     for schema, name in catalog_rows:
         s = str(schema).lower()
-        if s not in READABLE_SCHEMAS:
+        if page and s not in READABLE_SCHEMAS:
             continue
         n = str(name).lower()
         allowed_tables.add(f"{s}.{n}")
-        if s == "main":
+        if s in ("main", "temp") if not page else s == "main":
             unqualified.add(n)
 
     db_name_row = conn.execute("SELECT current_database()").fetchone()
@@ -392,14 +407,14 @@ def check_page_query_ast(conn, sql: str) -> None:
 
     serialized_row = conn.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
     if not serialized_row or not serialized_row[0]:
-        raise _page_refuse("The query could not be inspected by the parser.", sql)
+        raise _refuse("The query could not be inspected by the parser.", sql)
     tree = json.loads(serialized_row[0])
     if tree.get("error"):
         raise DataFailure(code="sql_error", message=str(tree.get("error_message") or "Invalid SQL"), sql=sql)
 
     statements = tree.get("statements") or []
     if len(statements) != 1 or not isinstance(statements[0], dict):
-        raise _page_refuse(PAGE_QUERY_HINT, sql)
+        raise _refuse(PAGE_QUERY_HINT, sql)
     root = statements[0]
     if root.get("node", {}).get("type") != "SELECT_NODE" and root.get("type") != "SELECT_STATEMENT":
         # DuckDB json_serialize_sql marks top-level SELECT statements via SELECT_NODE/SET_OPERATION_NODE/CTE_NODE
@@ -411,13 +426,13 @@ def check_page_query_ast(conn, sql: str) -> None:
         cname = str(node.get("catalog_name") or "").lower()
         shown = ".".join(p for p in (cname, sname, tname) if p)
         if cname and cname != current_db:
-            raise _page_refuse(f"{shown} is not in this agent's database.", sql)
+            raise _refuse(f"{shown} is not in this agent's database.", sql)
         if not sname:
             if tname in ctes or tname in unqualified:
                 return
-        elif f"{sname}.{tname}" in allowed_tables:
+        elif f"{sname}.{tname}" in allowed_tables or (not page and sname in ("information_schema", "pg_catalog")):
             return
-        raise _page_refuse(f"{shown or tname} is not a table or view in this agent's database.", sql)
+        raise _refuse(f"{shown or tname} is not a table or view in this agent's database.", sql)
 
     def visit(node: Any, ctes: frozenset[str]) -> None:
         if isinstance(node, list):
@@ -447,7 +462,7 @@ def check_page_query_ast(conn, sql: str) -> None:
         if node.get("class") == "FUNCTION" and isinstance(node.get("function_name"), str):
             fname = node["function_name"].lower()
             if fname in SETTINGS_FUNCTIONS:
-                raise _page_refuse(f"{node['function_name']}() cannot run from a page.", sql)
+                raise _refuse(f"{node['function_name']}() cannot run from a page.", sql)
 
         is_table_ref = (
             isinstance(node.get("type"), str)
@@ -458,12 +473,12 @@ def check_page_query_ast(conn, sql: str) -> None:
         if is_table_ref:
             rtype = str(node["type"])
             if rtype not in SAFE_TABLE_REFS:
-                raise _page_refuse(f"A page cannot read {rtype.lower().replace('_', ' ')}.", sql)
+                raise _refuse(f"A page cannot read {rtype.lower().replace('_', ' ')}.", sql)
             if rtype == "TABLE_FUNCTION":
                 fn = node.get("function")
                 fname = fn.get("function_name", "") if isinstance(fn, dict) else ""
                 if not isinstance(fname, str) or fname.lower() not in PURE_TABLE_FUNCTIONS:
-                    raise _page_refuse(
+                    raise _refuse(
                         f"{fname or 'That table function'}() cannot run from a page: external readers are disabled.",
                         sql,
                     )
@@ -475,3 +490,38 @@ def check_page_query_ast(conn, sql: str) -> None:
                 visit(v, frozen_scope)
 
     visit(tree, frozenset())
+
+
+_CREATE_HEAD = re.compile(
+    r'(?is)^\s*create\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?'
+    r'(?:"(?:[^"]|"")+"|[\w$]+)(?:\s*\.\s*(?:"(?:[^"]|"")+"|[\w$]+)){0,2}\s*(?:\([^()]*\)\s*)?as\s+'
+)
+_EXPLAIN_HEAD = re.compile(r"(?is)^\s*explain(?:\s+analyze)?\s+")
+_DESCRIBE_HEAD = re.compile(r"(?is)^\s*(?:describe|summarize)\s+")
+_QUERY_START = re.compile(r"(?is)^\s*(?:select|with|from|values|pivot|unpivot|\()")
+
+
+def inspectable_select(sql: str) -> str | None:
+    """The SELECT inside an agent statement, for the external-read check; None if it reads no relations.
+    Fails closed (write_refused) when a CREATE cannot be taken apart."""
+    tokens, first_semi = single_statement(sql)
+    text = sql[:first_semi]
+    verb = tokens[0].text if tokens else ""
+    if verb == "SHOW":
+        return None
+    if verb == "EXPLAIN":
+        return inspectable_select(_EXPLAIN_HEAD.sub("", text, count=1))
+    if verb in ("DESCRIBE", "SUMMARIZE"):
+        rest = _DESCRIBE_HEAD.sub("", text, count=1)
+        return rest if _QUERY_START.match(rest) else f"SELECT * FROM {rest}"
+    if verb == "CREATE":
+        match = _CREATE_HEAD.match(text)
+        if not match:
+            raise DataFailure(
+                code="write_refused",
+                message="That CREATE statement could not be inspected.",
+                sql=sql,
+                hint="Use CREATE [OR REPLACE] TABLE|VIEW name AS SELECT ...",
+            )
+        return text[match.end():]
+    return text

@@ -554,6 +554,7 @@ async def describe_target(ctx: DataContext, target: str) -> dict[str, Any]:
         cls = gate_sql(target, allow_create=False)
         if cls.kind != "read" or not cls.materialisable:
             raise DataFailure(code="invalid_input", message="data_describe target must be a table name or SELECT.", sql=target)
+        await ctx.database.check_agent_sql(target, connection=ctx.connection)
         sql = target
         rel = query_relation(target)
     described = await ctx.database.describe(rel, connection=ctx.connection, cancel_event=ctx.cancel_event)
@@ -624,6 +625,7 @@ async def run_sql(ctx: DataContext, args: dict[str, Any]) -> dict[str, Any]:
     raw_limit = args.get("limit")
     limit = max(1, min(int(raw_limit) if raw_limit is not None else DATA_LIMITS["sqlRowsDefault"], DATA_LIMITS["sqlRowsMax"]))
     cls = gate_sql(sql, allow_create=True)
+    await ctx.database.check_agent_sql(sql, connection=ctx.connection)
     if cls.kind == "create":
         await ctx.database.run(sql, connection=ctx.connection, cancel_event=ctx.cancel_event)
         described = await ctx.database.describe(cls.target, connection=ctx.connection, cancel_event=ctx.cancel_event)
@@ -721,6 +723,7 @@ async def show_card(ctx: DataContext, args: dict[str, Any], on_card_ready=None) 
             cls = gate_sql(str(args["sql"]), allow_create=False)
             if cls.kind != "read" or not cls.materialisable:
                 raise DataFailure(code="invalid_input", message="A card shows a SELECT query result.", sql=str(args["sql"]))
+            await ctx.database.check_agent_sql(str(args["sql"]), connection=ctx.connection)
             frm = query_relation(str(args["sql"]))
         else:
             frm = await ctx.database.resolve_table(str(args["table"]), ctx.connection)
@@ -976,6 +979,7 @@ async def export_data(ctx: DataContext, args: dict[str, Any]) -> dict[str, Any]:
         cls = gate_sql(str(args["sql"]), allow_create=False)
         if cls.kind != "read" or not cls.materialisable:
             raise DataFailure(code="invalid_input", message="Export requires a SELECT query.", sql=str(args["sql"]))
+        await ctx.database.check_agent_sql(str(args["sql"]), connection=ctx.connection)
         relation = query_relation(str(args["sql"]))
         stem = "query"
 

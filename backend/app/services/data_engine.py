@@ -18,7 +18,7 @@ from typing import Any
 from app.core.logging import get_logger
 from app.services import data_paths
 from app.services.data_sheet import data_sheets
-from app.services.data_sql import check_page_query_ast, gate_sql, quote_ident, quote_literal, single_statement, table_identifier_parts
+from app.services.data_sql import check_page_query_ast, gate_sql, inspectable_select, quote_ident, quote_literal, single_statement, table_identifier_parts
 from app.services.data_types import DATA_LIMITS, DATA_RESULTS_SCHEMA, DataFailure
 
 logger = get_logger(__name__)
@@ -397,6 +397,17 @@ class AgentDatabase:
             "truncated": truncated,
             "elapsedMs": round((time.monotonic() - started) * 1000),
         }
+
+    async def check_agent_sql(self, sql: str, *, connection: str = "bot") -> None:
+        """Refuse agent SQL that reads files, URLs or external readers (allow-list via DuckDB's parser)."""
+        target = inspectable_select(sql)
+        if target is None:
+            return
+
+        def _do(conn: Any) -> None:
+            check_page_query_ast(conn, target, page=False)
+
+        await self._exec(connection, _do)
 
     async def run(
         self,

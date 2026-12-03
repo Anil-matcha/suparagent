@@ -290,3 +290,48 @@ def test_auto_approval_needs_the_exact_data_tool_title():
     assert is_auto_data_call(title="data_sql (data MCP Server)", raw={"sql": "SELECT 1"})
     assert is_auto_data_call(server="data", tool="data_describe", raw={})
     assert not is_auto_data_call(server="data", tool="data_load", raw={})
+
+
+@pytest.mark.asyncio
+async def test_agent_sql_cannot_read_files_urls_or_external_readers(isolated_data_env):
+    secret = isolated_data_env.tmp_path / "secret.csv"
+    secret.write_text("k\nsupersecret\n", encoding="utf-8")
+    work_dir = isolated_data_env.tmp_path / "work2"
+    work_dir.mkdir()
+    eng = engine_mod.DataEngine()
+    sheet = DataSheetStore(77)
+    db = eng.for_agent(77)
+    ctx = data_tools.DataContext(agent_id=77, database=db, sheet=sheet, cwd=work_dir, connection="bot", by="bot")
+    try:
+        await data_tools.run_sql(ctx, {"sql": "CREATE TABLE t AS SELECT 1 AS a"})
+        blocked = [
+            f"SELECT * FROM read_text('{secret}')",
+            f"SELECT * FROM read_csv('{secret}')",
+            f"SELECT * FROM '{secret}'",
+            "SELECT * FROM glob('/*')",
+            "SELECT * FROM read_csv('http://169.254.169.254/latest/meta-data/')",
+            f"WITH x AS (SELECT * FROM read_csv('{secret}')) SELECT * FROM x",
+            f"SELECT * FROM t WHERE a IN (SELECT 1 FROM read_csv('{secret}'))",
+            f"CREATE VIEW v AS SELECT * FROM read_csv('{secret}')",
+            f"CREATE OR REPLACE TABLE s AS SELECT * FROM read_text('{secret}')",
+            f"EXPLAIN SELECT * FROM read_csv('{secret}')",
+            f"DESCRIBE SELECT * FROM read_csv('{secret}')",
+            f"DESCRIBE '{secret}'",
+        ]
+        for sql in blocked:
+            with pytest.raises(DataFailure) as exc:
+                await data_tools.run_sql(ctx, {"sql": sql})
+            assert exc.value.code in ("write_refused", "sql_error", "invalid_input"), sql
+        # Nothing was created by the blocked CREATEs.
+        names = {t["name"] for t in await db.list_tables()}
+        assert "v" not in names and "s" not in names
+
+        # Normal analysis still works, including CTEs, joins, pure table functions and the agent's own tables.
+        ok = await data_tools.run_sql(ctx, {"sql": "WITH x AS (SELECT a FROM t) SELECT x.a, r.i FROM x JOIN range(3) r(i) ON true"})
+        assert ok["rowCount"] == 3
+        assert (await data_tools.run_sql(ctx, {"sql": "SELECT * FROM t -- trailing note"}))["rowCount"] == 1
+        # Control: the same read works when the guard is bypassed, so the refusals above are the guard's doing.
+        raw = await db.run(f"SELECT * FROM read_csv('{secret}')", connection="bot")
+        assert raw["rowCount"] == 1
+    finally:
+        await eng.delete_agent(77)
