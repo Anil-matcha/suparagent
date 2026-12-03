@@ -35,7 +35,7 @@ import { WaitingRoutineQuestions } from "./WaitingRoutineQuestions";
 import { NeedsYouCard } from "./NeedsYouCard";
 import { ChatHeader } from "./ChatHeader";
 import { CommandPalette } from "@/components/shell/CommandPalette";
-import { publishAutomationsAttention } from "@/components/shell/NavRail";
+import { publishAutomationsAttention, RESET_CHAT_VIEWS_EVENT } from "@/components/shell/NavRail";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { ICON_RAIL_WIDTH, SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
 import { NAV_RAIL_WIDTH, clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
@@ -507,6 +507,16 @@ export function ChatApp() {
       cancelled = true;
     };
   }, [fullAccess, routinesOpen]);
+
+  useEffect(() => {
+    const resetViews = () => {
+      showWorkflows(false);
+      showPlanner(false);
+      showRoutines(false);
+    };
+    window.addEventListener(RESET_CHAT_VIEWS_EVENT, resetViews);
+    return () => window.removeEventListener(RESET_CHAT_VIEWS_EVENT, resetViews);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

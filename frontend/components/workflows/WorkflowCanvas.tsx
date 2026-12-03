@@ -2234,10 +2234,10 @@ export function WorkflowCanvas({
   }, [runs, selectedRunId, liveRun]);
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-[#0b0c0e] text-zinc-100 select-none overflow-hidden font-sans">
+    <div className="fixed inset-y-0 left-12 right-0 z-40 flex flex-col bg-[#0b0c0e] text-zinc-100 select-none overflow-hidden font-sans">
       {/* Top Floating Completion Notice */}
       {executionNotice && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-emerald-950/95 border border-emerald-500/80 text-emerald-300 px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl z-50 animate-in fade-in slide-in-from-top duration-200">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-emerald-950/95 border border-emerald-500/80 text-emerald-300 px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl z-50 animate-in fade-in slide-in-from-top duration-200">
           <CheckCircle2 size={15} />
           <span>{executionNotice}</span>
         </div>
@@ -5147,7 +5147,7 @@ export function WorkflowCanvas({
         {/* Interactive Canvas Minimap Panel */}
         {showMinimap && (
           <div
-            className="fixed bottom-20 left-6 w-64 bg-[#14151a]/95 border border-zinc-700/80 rounded-2xl shadow-2xl backdrop-blur-xl p-3 z-40 flex flex-col gap-2 select-none animate-in fade-in zoom-in-95 duration-150"
+            className="absolute bottom-20 left-6 w-64 bg-[#14151a]/95 border border-zinc-700/80 rounded-2xl shadow-2xl backdrop-blur-xl p-3 z-40 flex flex-col gap-2 select-none animate-in fade-in zoom-in-95 duration-150"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between text-xs font-semibold text-zinc-300">
@@ -5280,7 +5280,7 @@ export function WorkflowCanvas({
         {/* Search & Navigation Command Palette */}
         {showSearchPalette && (
           <div
-            className="fixed top-20 left-1/2 -translate-x-1/2 w-[460px] max-w-[92vw] bg-[#14151a]/98 border border-zinc-700/90 rounded-2xl shadow-2xl backdrop-blur-2xl p-3 z-50 flex flex-col gap-2.5 animate-in fade-in zoom-in-95 duration-150 select-none"
+            className="absolute top-6 left-1/2 -translate-x-1/2 w-[460px] max-w-[92vw] bg-[#14151a]/98 border border-zinc-700/90 rounded-2xl shadow-2xl backdrop-blur-2xl p-3 z-50 flex flex-col gap-2.5 animate-in fade-in zoom-in-95 duration-150 select-none"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2 px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-xl">
@@ -5372,7 +5372,7 @@ export function WorkflowCanvas({
 
 
         {/* Left Floating Dock: Zoom Controls, Fit Screen, Minimap */}
-        <div className="ui-dock-left fixed bottom-6 left-6 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/60 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs">
+        <div className="ui-dock-left absolute bottom-6 left-6 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/60 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs">
           <button
             type="button"
             onClick={() => handleZoom(-0.1)}
@@ -5423,7 +5423,7 @@ export function WorkflowCanvas({
 
         {/* Draw Tool Sub-Bar (Matching benchmark pencil toolbar) */}
         {tool === "draw" && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
             <button
               type="button"
               onClick={() => setDrawMode("pen")}
@@ -5488,7 +5488,7 @@ export function WorkflowCanvas({
 
         {/* Shape Tool Sub-Bar (Matching benchmark shape toolbar) */}
         {tool === "shape" && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
             {/* Color picker dropdown */}
             <div className="relative">
               <button
@@ -5581,7 +5581,7 @@ export function WorkflowCanvas({
 
         {/* Note Tool Sub-Bar (Matching benchmark note tones toolbar) */}
         {tool === "note" && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
             <span className="text-[11px] text-zinc-400 font-medium px-1">Note tone:</span>
             {Object.entries(NOTE_TONE_CONFIG).map(([toneKey, cfg]) => (
               <button
@@ -5602,7 +5602,7 @@ export function WorkflowCanvas({
         )}
 
         {/* Main Floating Dock: Tools, Shapes, Search, Add Node */}
-        <div className="ui-dock-main fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/60 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40">
+        <div className="ui-dock-main absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/60 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40">
           <div className="flex items-center gap-1 pr-1.5 border-r border-zinc-800">
             <button
               type="button"
@@ -5850,7 +5850,7 @@ export function WorkflowCanvas({
 
       {/* Slide-over Run History Drawer */}
       {historyDrawerOpen && (
-        <aside className="fixed top-14 right-0 bottom-0 w-[420px] max-w-full bg-[#101116]/98 border-l border-zinc-800 shadow-2xl z-50 flex flex-col backdrop-blur-xl animate-in slide-in-from-right duration-200">
+        <aside className="absolute top-14 right-0 bottom-0 w-[420px] max-w-full bg-[#101116]/98 border-l border-zinc-800 shadow-2xl z-50 flex flex-col backdrop-blur-xl animate-in slide-in-from-right duration-200">
           <div className="h-13 border-b border-zinc-800 px-4 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2 font-semibold text-sm text-zinc-100">
               <History size={16} className="text-zinc-400" />

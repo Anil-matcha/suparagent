@@ -27,15 +27,22 @@ import { useT } from "@/lib/use-i18n";
 import { useVersionUpdate } from "@/lib/use-version-update";
 
 const RAIL_ITEM =
-  "relative flex size-9 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors duration-(--dur-fast) hover:bg-hover/70 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors duration-(--dur-fast) hover:bg-hover/70 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const RAIL_ITEM_ACTIVE =
   "bg-hover text-ink ring-1 ring-inset ring-ink/[0.08] shadow-xs";
 
 const ATTENTION_EVENT = "suparagent:automations-attention";
+export const RESET_CHAT_VIEWS_EVENT = "suparagent:reset-chat-views";
 
 export function publishAutomationsAttention(count: number): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent<number>(ATTENTION_EVENT, { detail: count }));
+  }
+}
+
+export function requestResetChatViews(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(RESET_CHAT_VIEWS_EVENT));
   }
 }
 
@@ -79,7 +86,7 @@ export function NavRail() {
   return (
     <nav
       aria-label="Workspace navigation"
-      className="flex h-full w-12 shrink-0 select-none flex-col items-center justify-between border-r border-line bg-surface py-2.5"
+      className="flex h-full w-12 shrink-0 select-none flex-col items-center justify-between gap-2 overflow-y-auto overflow-x-hidden border-r border-line bg-surface py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       <div className="flex flex-col items-center gap-1.5">
         <Tooltip
@@ -89,6 +96,7 @@ export function NavRail() {
         >
           <Link
             href="/chat/"
+            onClick={requestResetChatViews}
             aria-label={t("sidebar.agents")}
             aria-current={isChat ? "page" : undefined}
             className={cn(RAIL_ITEM, isChat && RAIL_ITEM_ACTIVE)}

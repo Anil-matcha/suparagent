@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { NavRail } from "./NavRail";
 
 const AUTH_PREFIXES = ["/login", "/onboarding", "/pair", "/join"];
@@ -23,14 +23,28 @@ function RailSlot() {
 /** Global persistent chrome wrapping all non-auth routes with the left NavRail. */
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/";
+  const contentScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo(0, 0);
+    }
+    if (contentScrollRef.current && typeof window !== "undefined" && !window.location.hash) {
+      contentScrollRef.current.scrollTop = 0;
+    }
+  }, [pathname]);
+
   if (isAuthRoute(pathname)) {
     return <>{children}</>;
   }
 
   return (
-    <div className="flex h-dvh min-h-0 w-full overflow-hidden bg-app text-ink">
+    <div className="fixed inset-0 flex min-h-0 overflow-hidden bg-app text-ink">
       <RailSlot />
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
+      <div
+        ref={contentScrollRef}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+      >
         {children}
       </div>
     </div>

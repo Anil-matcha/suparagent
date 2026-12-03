@@ -216,7 +216,7 @@ export function WorkflowsPanel({ agents, engines = [], onClose }: WorkflowsPanel
 
   if (loading && !workflows) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b0c0e] text-white">
+      <div className="fixed inset-y-0 left-12 right-0 z-40 flex items-center justify-center bg-[#0b0c0e] text-white">
         <div className="flex flex-col items-center gap-3">
           <span className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
           <span className="text-xs text-zinc-400">Loading visual workflow canvas...</span>
@@ -227,7 +227,7 @@ export function WorkflowsPanel({ agents, engines = [], onClose }: WorkflowsPanel
 
   if (error && !workflows) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b0c0e] text-white p-4">
+      <div className="fixed inset-y-0 left-12 right-0 z-40 flex items-center justify-center bg-[#0b0c0e] text-white p-4">
         <div className="rounded-2xl border border-rose-800 bg-zinc-900 p-6 max-w-md flex flex-col gap-4 text-center">
           <span className="text-rose-400 font-semibold text-sm">Failed to load workflows</span>
           <p className="text-xs text-zinc-400">{error}</p>

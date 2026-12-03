@@ -70,7 +70,7 @@ export function ThemeCycleButton({
         onClick={() => pick(nextChoice)}
         aria-label={label}
         className={cn(
-          "flex size-9 cursor-pointer items-center justify-center rounded-full border border-line/70 bg-inset/60 text-muted transition-colors duration-(--dur-fast) hover:bg-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
+          "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line/70 bg-inset/60 text-muted transition-colors duration-(--dur-fast) hover:bg-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
           className,
         )}
       >
