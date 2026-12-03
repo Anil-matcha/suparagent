@@ -18,17 +18,27 @@ from app.schemas.data import (
 )
 from app.services import agent_store as store
 from app.core.config import settings
-from app.services import data_tools
+from app.services import data_remote, data_tools
 from app.services.data_engine import data_engine
 from app.services.data_sheet import data_sheets
 from app.services.data_types import DataFailure, error_status
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime, runtime as default_runtime
 
+def _hosted() -> bool:
+    return bool(settings.HOST_EXECUTION_DISABLED or settings.HOSTED_SANDBOX)
+
+
+def _remote() -> bool:
+    """Hosted with HOSTED_DATA_VIA_BOAT: every call goes to the data helper in the account's own sandbox."""
+    return _hosted() and bool(settings.HOSTED_DATA_VIA_BOAT)
+
+
 def _not_hosted() -> None:
     """A hosted server runs engines in the account's own sandbox (the Boat executor). The Data workspace would
-    otherwise put every account's DuckDB files on the shared control plane's disk, outside that isolation."""
-    if settings.HOST_EXECUTION_DISABLED or settings.HOSTED_SANDBOX:
+    otherwise put every account's DuckDB files on the shared control plane's disk, outside that isolation, so it is
+    refused unless HOSTED_DATA_VIA_BOAT sends it into the sandbox."""
+    if _hosted() and not settings.HOSTED_DATA_VIA_BOAT:
         raise HTTPException(
             status_code=403,
             detail={"error_code": "hosted_no_data", "message": "The Data workspace is not available on a hosted server yet."},
@@ -80,6 +90,19 @@ def get_runtime() -> ThreadRuntime:
     return default_runtime
 
 
+def _remote_db(agent: store.Agent) -> data_remote.RemoteAgentDatabase:
+    return data_remote.get_client().for_agent(agent.id)
+
+
+_MEDIA = {
+    "csv": "text/csv; charset=utf-8",
+    "parquet": "application/vnd.apache.parquet",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "png": "image/png",
+    "svg": "image/svg+xml",
+}
+
+
 async def _agent_or_404(rt: ThreadRuntime, agent_id: int) -> store.Agent:
     async with rt.session() as db:
         agent = await store.get_agent(db, agent_id)
@@ -118,6 +141,11 @@ async def get_agent_data_sheet(agent_id: int, response: Response, rt: ThreadRunt
     """Return the agent's Data sheet (cards + sources) and live DuckDB table catalog."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return {"agent_id": agent.id, **await _remote_db(agent).sheet()}
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     try:
         db = data_engine.for_agent(agent.id)
@@ -132,6 +160,8 @@ async def import_agent_data(agent_id: int, request: Request, response: Response,
     """Import multipart uploaded file(s) (CSV/TSV/Parquet/JSON/XLSX/SQLite) or legacy JSON CSV payload."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        return await _remote_import(agent, request)
     _ensure_engine()
     ctx = _make_context(agent)
     content_type = (request.headers.get("content-type") or "").lower()
@@ -201,9 +231,23 @@ async def page_agent_data(agent_id: int, body: DataPageRequest, response: Respon
     """Return a sorted/filtered 1024-row page of a loaded table or materialised card result."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
-    _ensure_engine()
+    if not _remote():
+        _ensure_engine()
     if bool(body.table) == bool(body.cardId):
         raise _raise_data_error(DataFailure(code="invalid_input", message="Give exactly one of table or cardId."))
+    if _remote():
+        try:
+            return await _remote_db(agent).page(
+                table=body.table,
+                card_id=body.cardId,
+                offset=body.offset,
+                limit=body.limit,
+                sort=body.sort.model_dump() if body.sort else None,
+                filter_text=body.filter,
+                filter_column=body.filterColumn,
+            )
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     try:
         db = data_engine.for_agent(agent.id)
         sheet = data_sheets.for_agent(agent.id)
@@ -235,6 +279,20 @@ async def run_agent_data_sql(agent_id: int, body: DataRunRequest, response: Resp
     """Execute one SQL statement from the Data panel and create or update a card."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return await _remote_db(agent).run_card(
+                {
+                    "cardId": body.cardId,
+                    "title": body.title,
+                    "sql": body.sql,
+                    "chart": body.chart.model_dump(exclude_none=True) if body.chart else None,
+                    "vegaLite": body.vegaLite,
+                    "live": body.live,
+                }
+            )
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     ctx = _make_context(agent)
     try:
@@ -263,6 +321,11 @@ async def cancel_agent_data_run(agent_id: int, body: DataCancelRequest, response
     """Cancel an in-flight card run."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return await _remote_db(agent).cancel(body.cardId)
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     sheet = data_sheets.for_agent(agent.id)
     card = sheet.card(body.cardId)
@@ -280,6 +343,11 @@ async def patch_agent_data_card(agent_id: int, card_id: str, body: DataCardPatch
     """Update a card's title or pinned state."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return await _remote_db(agent).patch_card(card_id, body.model_dump(exclude_none=True))
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     sheet = data_sheets.for_agent(agent.id)
     try:
         updated = sheet.update_card(card_id, body.model_dump(exclude_none=True))
@@ -293,6 +361,11 @@ async def delete_agent_data_card(agent_id: int, card_id: str, response: Response
     """Delete a card and drop its materialised result table."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return await _remote_db(agent).delete_card(card_id)
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     sheet = data_sheets.for_agent(agent.id)
     if sheet.card(card_id) is None:
@@ -314,6 +387,15 @@ async def get_agent_data_card_image(
 ):
     """Render a chart card as SVG or PNG."""
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        fmt = "svg" if format == "svg" else "png"
+        try:
+            image = await _remote_db(agent).card_image(
+                card_id, format=fmt, theme="dark" if theme == "dark" else "light", width=width, scale=scale
+            )
+            return Response(content=data_remote.decode_content(image), media_type=_MEDIA[fmt], headers=_NO_STORE)
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     ctx = _make_context(agent)
     card = ctx.sheet.card(card_id)
@@ -335,6 +417,11 @@ async def get_agent_table_stats(agent_id: int, table_name: str, response: Respon
     """Profile columns of a loaded table (null %, distinct estimate, min/max, samples)."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return await _remote_db(agent).stats(table_name)
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     try:
         return await data_engine.for_agent(agent.id).stats(table_name)
@@ -354,6 +441,11 @@ async def get_agent_table_histogram(
     """Compute binned counts or top categories for a column."""
     response.headers.update(_NO_STORE)
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        try:
+            return await _remote_db(agent).histogram(table_name, column, bins=bins)
+        except DataFailure as exc:
+            raise _raise_data_error(exc) from None
     _ensure_engine()
     try:
         return await data_engine.for_agent(agent.id).histogram(table_name, column, bins=bins)
@@ -371,6 +463,8 @@ async def export_agent_data(
 ):
     """Export a table or card result as CSV, Parquet, XLSX, PNG, or SVG."""
     agent = await _agent_or_404(rt, agent_id)
+    if _remote():
+        return await _remote_export(agent, body, download, theme)
     _ensure_engine()
     ctx = _make_context(agent)
     try:
@@ -391,3 +485,72 @@ async def export_agent_data(
         return FileResponse(path=str(file_path), filename=file_path.name, media_type=media, headers=_NO_STORE)
     except DataFailure as exc:
         raise _raise_data_error(exc) from None
+
+
+# --- hosted: the Data workspace in the account's own sandbox (HOSTED_DATA_VIA_BOAT) ---------------------------------
+
+
+async def _remote_import(agent: store.Agent, request: Request):
+    """The two import bodies of `import_agent_data`, sent to the box instead of read into a local temp file."""
+    client = data_remote.get_client()
+    content_type = (request.headers.get("content-type") or "").lower()
+    try:
+        if "application/json" in content_type:
+            try:
+                body = await _read_json_capped(request, _MAX_JSON_IMPORT_BYTES)
+            except HTTPException:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise DataFailure(code="invalid_input", message=f"Invalid JSON: {exc}") from None
+            csv_text = body.get("csv_content") if isinstance(body, dict) else None
+            tbl_name = body.get("table_name") if isinstance(body, dict) else None
+            if not isinstance(csv_text, str) or not isinstance(tbl_name, str):
+                raise DataFailure(code="invalid_input", message="Expected table_name and csv_content.")
+            res = await client.upload_text(agent.id, csv_text, filename=f"{tbl_name}.csv", name=tbl_name, replace=True)
+            return {"agent_id": agent.id, **res}
+
+        _check_declared_size(request, _MAX_UPLOAD_BYTES + 1024 * 1024)
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise DataFailure(code="invalid_input", message="A file upload is required.")
+        filename = Path(getattr(upload, "filename", None) or "upload.csv").name
+        name = form.get("name")
+        sheet_name = form.get("sheet")
+        replace_raw = form.get("replace")
+        replace = str(replace_raw).lower() != "false" if replace_raw is not None else True
+
+        async def chunks():
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    return
+                yield chunk
+
+        res = await client.upload(
+            agent.id,
+            chunks(),
+            filename=filename,
+            name=str(name) if name else (Path(filename).stem or "table"),
+            replace=replace,
+            sheet=str(sheet_name) if sheet_name else None,
+            limit=_MAX_UPLOAD_BYTES,
+        )
+        return {"agent_id": agent.id, **res}
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
+
+
+async def _remote_export(agent: store.Agent, body: DataExportRequest, download: bool, theme: str):
+    try:
+        out = await _remote_db(agent).export(
+            {"cardId": body.cardId, "table": body.table, "format": body.format, "theme": "dark" if theme == "dark" else "light"}
+        )
+    except DataFailure as exc:
+        raise _raise_data_error(exc) from None
+    if not download:
+        return {key: value for key, value in out.items() if key != "content_b64"}
+    filename = os.path.basename(str(out.get("filename") or f"export.{body.format}")) or f"export.{body.format}"
+    media = _MEDIA.get(body.format, "application/octet-stream")
+    headers = {**_NO_STORE, "Content-Disposition": f'attachment; filename="{filename}"'}
+    return Response(content=data_remote.decode_content(out), media_type=media, headers=headers)

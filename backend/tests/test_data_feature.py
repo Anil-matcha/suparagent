@@ -456,3 +456,23 @@ async def test_xlsx_fallback_invalidates_the_stats_cache(isolated_data_env):
             assert m["nullPct"] == expected_null_pct, (label, stats)
     finally:
         await eng.delete_agent(85)
+
+
+@pytest.mark.asyncio
+async def test_two_data_sql_calls_in_flight_get_their_own_result_tables(isolated_data_env):
+    import asyncio
+
+    work_dir = isolated_data_env.tmp_path / "work3"
+    work_dir.mkdir()
+    eng = engine_mod.DataEngine()
+    db = eng.for_agent(88)
+    ctx = data_tools.DataContext(agent_id=88, database=db, sheet=DataSheetStore(88), cwd=work_dir, connection="bot", by="bot")
+    try:
+        first, second = await asyncio.gather(
+            data_tools.run_sql(ctx, {"sql": "SELECT 1 AS v"}),
+            data_tools.run_sql(ctx, {"sql": "SELECT 2 AS v"}),
+        )
+        assert first["table"] != second["table"]
+        assert {first["rows"][0][0], second["rows"][0][0]} == {1, 2}
+    finally:
+        await eng.delete_agent(88)
