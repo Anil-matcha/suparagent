@@ -1456,6 +1456,12 @@ class ThreadRuntime:
                     run.ctx.data_launch = data_bridge.launch
                     run.ctx.data_prompt_note = data_prompt_note(run.agent_id, run.thread_id, run.prompt_text)
                     data_bridge.start()
+                elif (run.agent_id is not None and not getattr(run.ctx, "draft_only", False)
+                        and settings.HOST_EXECUTION_DISABLED and settings.HOSTED_DATA_VIA_BOAT
+                        and "data_tools" not in run.tools_off):
+                    # A hosted server runs the Data workspace inside the account's sandbox, not here (boat_adapter.py).
+                    run.ctx.data_agent_id = run.agent_id
+                    run.ctx.data_prompt_note = data_prompt_note(run.agent_id, run.thread_id, run.prompt_text)
                 composio_apps = await self._composio_apps(run, adapter)
                 connect = await self._may_ask_for_apps(run, adapter)
                 if composio_apps or connect:
