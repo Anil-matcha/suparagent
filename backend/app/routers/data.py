@@ -219,8 +219,8 @@ async def cancel_agent_data_run(agent_id: int, body: DataCancelRequest, response
     if card is None:
         raise _raise_data_error(DataFailure(code="card_not_found", message=f"No card {body.cardId} on the sheet."))
     data_tools.cancel_card_run(agent.id, body.cardId)
-    data_engine.for_agent(agent.id).interrupt("panel")
     if card.get("status") == "running":
+        data_engine.for_agent(agent.id).interrupt("panel")
         card = sheet.update_card(card["id"], {"status": "failed", "error": {"code": "cancelled", "message": "Cancelled from the Data tab."}})
     return {"card": card, "sheet": sheet.sheet()}
 

@@ -358,7 +358,8 @@ def gate_sql(sql: str, *, allow_create: bool = False) -> SqlClass:
 def query_relation(sql: str) -> str:
     """Strip comments/trailing semicolons when embedding a statement inside SELECT * FROM (...)."""
     _, first_semi = single_statement(sql)
-    return f"({sql[:first_semi]})"
+    # Newline before ")" so a trailing "-- comment" cannot swallow the closing paren.
+    return f"({sql[:first_semi]}\n)"
 
 
 def _page_refuse(message: str, sql: str) -> DataFailure:
