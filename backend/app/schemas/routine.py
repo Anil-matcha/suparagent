@@ -1,10 +1,13 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-ScheduleKind = Literal["cron", "weekdays", "interval", "once", "manual"]
+ScheduleKind = Literal["cron", "weekdays", "interval", "once", "manual", "limit_reset"]
 ApprovalMode = Literal["ask", "accept_edits", "approve_for_me", "plan", "full_access"]
+ComputerOverride = Literal["local", "vm", "cloud", "browser"]
+DeliveryMode = Literal["run", "post"]
+OverlapPolicy = Literal["skip", "queue"]
 
 
 class ConnectedAppGrant(BaseModel):
@@ -23,10 +26,22 @@ class ConnectedAppGrant(BaseModel):
 
 
 class AppEventQuiet(BaseModel):
-    """Hours during which new mail does not start a run; the mail waits for the end of the window."""
+    """Hours during which new events do not start a run; delivery waits until the window ends."""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     from_: str = Field(alias="from", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     to: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_start_end_alias(cls, data):
+        if isinstance(data, dict) and "from" not in data and "from_" not in data and ("start" in data or "end" in data):
+            mapped = dict(data)
+            if "start" in mapped:
+                mapped["from"] = mapped.pop("start")
+            if "end" in mapped:
+                mapped["to"] = mapped.pop("end")
+            return mapped
+        return data
 
     @field_validator("to")
     @classmethod
@@ -37,25 +52,30 @@ class AppEventQuiet(BaseModel):
 
 
 class AppEventConfig(BaseModel):
-    """A routine's optional new-mail trigger (BL-177): wake the routine when mail arrives in one Gmail account."""
+    """A routine's optional app-event wake trigger (Gmail and connected apps)."""
     model_config = ConfigDict(extra="forbid")
-    app: Literal["gmail"] = "gmail"
+    app: str = Field(default="gmail", min_length=2, max_length=40, pattern=r"^[a-z0-9_-]+$")
+    slug: str | None = Field(default=None, min_length=3, max_length=80, pattern=r"^[A-Z0-9_]+$")
+    event_name: str | None = Field(default=None, max_length=120)
     account_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
-    # The owner's Gmail search (for example `label:support`), applied at the source so other mail never produces an event.
+    # Optional search query (for example Gmail `label:support`).
     query: str = Field(default="", max_length=200)
     debounce_minutes: int = Field(default=5, ge=1, le=60)
     max_runs_per_day: int = Field(default=12, ge=1, le=48)
     quiet: AppEventQuiet | None = None
+    delivery: Literal["instant", "poll"] | None = None
+    config: dict | None = None
+    filter: dict[str, str] | None = None
 
     @field_validator("query")
     @classmethod
     def plain_query(cls, value):
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-            raise ValueError("The mail search must be plain text.")
+            raise ValueError("The filter search must be plain text.")
         return value.strip()
 
     def stored(self) -> dict:
-        return self.model_dump(by_alias=True, exclude_none=True)
+        return self.model_dump(by_alias=True, exclude_none=True, exclude_unset=False)
 
 
 class AppEventStatus(BaseModel):
@@ -120,6 +140,22 @@ class RoutineCreateRequest(BaseModel):
     quiet_reporting: bool = False
     retry_limit: int = 0
     retry_delay_minutes: int = 5
+    duration_minutes: int = Field(default=30, ge=5, le=240)
+    computer: ComputerOverride | None = None
+    model_override: str | None = Field(default=None, max_length=200)
+    effort_override: str | None = Field(default=None, max_length=64)
+    same_conversation: bool = False
+    results_thread_id: int | None = None
+    delivery_mode: DeliveryMode = "run"
+    group_id: int | None = None
+    overlap_policy: OverlapPolicy = "skip"
+    run_on_startup: bool = False
+    max_runs: int | None = Field(default=None, ge=1, le=10_000)
+    expires_at: datetime | None = None
+    quiet_window: AppEventQuiet | None = None
+    webhook_event_types: list[str] = Field(default_factory=list, max_length=20)
+    webhook_payload_filter: dict[str, str] = Field(default_factory=dict)
+    webhook_max_pending: int = Field(default=3, ge=1, le=50)
     app_event: AppEventConfig | None = None
 
 
@@ -139,7 +175,23 @@ class RoutineUpdateRequest(BaseModel):
     quiet_reporting: bool | None = None
     retry_limit: int | None = None
     retry_delay_minutes: int | None = None
-    # Present and null switches the new-mail wake off; absent leaves it alone.
+    duration_minutes: int | None = Field(default=None, ge=5, le=240)
+    computer: ComputerOverride | None = None
+    model_override: str | None = Field(default=None, max_length=200)
+    effort_override: str | None = Field(default=None, max_length=64)
+    same_conversation: bool | None = None
+    results_thread_id: int | None = None
+    delivery_mode: DeliveryMode | None = None
+    group_id: int | None = None
+    overlap_policy: OverlapPolicy | None = None
+    run_on_startup: bool | None = None
+    max_runs: int | None = Field(default=None, ge=1, le=10_000)
+    expires_at: datetime | None = None
+    quiet_window: AppEventQuiet | None = None
+    webhook_event_types: list[str] | None = Field(default=None, max_length=20)
+    webhook_payload_filter: dict[str, str] | None = None
+    webhook_max_pending: int | None = Field(default=None, ge=1, le=50)
+    # Present and null switches the app-event wake off; absent leaves it alone.
     app_event: AppEventConfig | None = None
 
 
@@ -175,6 +227,7 @@ class RoutineRunResponse(BaseModel):
     trigger: str
     state: str
     scheduled_for: datetime | None
+    prompt: str | None = None
     thread_id: int | None
     turn_id: int | None
     outcome: str | None = None
@@ -187,6 +240,8 @@ class RoutineRunResponse(BaseModel):
     retry_of: int | None = None
     started_at: datetime | None
     finished_at: datetime | None
+    seen_at: datetime | None = None
+    trigger_payload: dict | None = None
     created_at: datetime
 
 
@@ -212,6 +267,26 @@ class RoutineResponse(BaseModel):
     quiet_reporting: bool = False
     retry_limit: int = 0
     retry_delay_minutes: int = 5
+    duration_minutes: int = 30
+    computer: str | None = None
+    model_override: str | None = None
+    effort_override: str | None = None
+    same_conversation: bool = False
+    results_thread_id: int | None = None
+    delivery_mode: str = "run"
+    group_id: int | None = None
+    overlap_policy: str = "skip"
+    run_on_startup: bool = False
+    max_runs: int | None = None
+    expires_at: datetime | None = None
+    quiet_window: dict | None = None
+    webhook_event_types: list[str] = Field(default_factory=list)
+    webhook_payload_filter: dict[str, str] = Field(default_factory=dict)
+    webhook_max_pending: int = 3
+    webhook_delivery_count: int = 0
+    failure_streak: int = 0
+    skipped_runs: int = 0
+    last_skipped_at: datetime | None = None
     last_run_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -220,10 +295,72 @@ class RoutineResponse(BaseModel):
     status: Literal["on", "off", "done"] = "on"
     next_dates: list[datetime] = Field(default_factory=list)
     webhook_enabled: bool = False
+    webhook_hmac_enabled: bool = False
+    webhook_path: str | None = None
     latest_run: RoutineRunResponse | None = None
-    # The new-mail trigger (BL-177): its setting (the account id is the only id) and how it is doing.
+    # The app-event trigger: its setting and how it is doing.
     app_event: dict | None = None
     app_event_status: AppEventStatus | None = None
+
+
+class WebhookAttemptResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    routine_id: int
+    outcome: str
+    status_code: int
+    event_name: str | None = None
+    delivery_id: str | None = None
+    preview: str | None = None
+    reason: str | None = None
+    run_id: int | None = None
+    thread_id: int | None = None
+    created_at: datetime
+
+
+class BulkPauseRequest(BaseModel):
+    routine_ids: list[int] = Field(min_length=1, max_length=200)
+    paused: bool
+
+
+class BulkPauseResponse(BaseModel):
+    updated: list[RoutineResponse]
+    skipped: list[dict]
+
+
+class RoutineMoveRequest(BaseModel):
+    target_at: datetime
+    original_at: datetime | None = None
+
+
+class WebhookTestRequest(BaseModel):
+    payload: str = "{}"
+    content_type: str = "application/json"
+    event_name: str | None = None
+
+
+class RoutineCalendarEventResponse(BaseModel):
+    id: str
+    kind: Literal["routine", "run", "call"]
+    routine_id: int | None = None
+    call_id: int | None = None
+    agent_id: int | None = None
+    agent_ids: list[int] = Field(default_factory=list)
+    title: str
+    at: datetime
+    duration_minutes: int = 30
+    paused: bool = False
+    schedule_kind: str = "manual"
+    trigger_kind: str = "schedule"
+    state: str
+    thread_id: int | None = None
+    room_id: int | None = None
+    work_item_id: int | None = None
+
+
+class RoutineCalendarResponse(BaseModel):
+    events: list[RoutineCalendarEventResponse]
+    warnings: list[str]
 
 
 class WebhookSecretResponse(BaseModel):
@@ -231,6 +368,41 @@ class WebhookSecretResponse(BaseModel):
     # Shown once: only its hash is stored.
     secret: str
     path: str
+
+
+class WebhookHmacResponse(BaseModel):
+    routine: RoutineResponse
+    hmac_secret: str
+
+
+class RoutineRunNowRequest(BaseModel):
+    payload: str | None = Field(default=None, max_length=256_000)
+    content_type: str | None = Field(default=None, max_length=120)
+    event_name: str | None = Field(default=None, max_length=80)
+    override_prompt: str | None = Field(default=None, max_length=20_000)
+
+
+class LimitResetWindowResponse(BaseModel):
+    name: str
+    left_percent: int
+    used_percent: int
+    resets_at: datetime | None = None
+
+
+class LimitResetEngineResponse(BaseModel):
+    engine: str
+    name: str
+    tone: str | None = None
+    primary_left_percent: int | None = None
+    resets_at: datetime | None = None
+    due_before_reset: int = 0
+    windows: list[LimitResetWindowResponse] = Field(default_factory=list)
+
+
+class LimitResetMoveRequest(BaseModel):
+    routine_id: int = Field(ge=1)
+    engine: str | None = Field(default=None, max_length=64)
+    reset_at: datetime | None = None
 
 
 class RoutineImportRequest(BaseModel):

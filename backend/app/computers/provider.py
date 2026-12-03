@@ -45,6 +45,8 @@ class Health:
     hosted: bool = False
     # True when agents here can use a browser on this machine (settings.LOCAL_BROWSER_ENABLED).
     browser_local: bool = False
+    # True inside a dedicated always-on single-owner cloud-home container.
+    cloud_home: bool = False
 
 
 @dataclass

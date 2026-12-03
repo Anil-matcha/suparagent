@@ -57,9 +57,16 @@ const HELPER_BODY = `
       get: function (key) { return needState() || call("state/get", { key: String(key) }); },
       set: function (key, value) { return needState() || call("state/set", { key: String(key), value: value }); },
       keys: function () { return needState() || call("state/keys", {}); }
+    },
+    data: {
+      query: function (sql, params) {
+        if (!allowed.data) return Promise.reject(new Error("This page did not declare the 'data' capability in 'uses', so it cannot query agent data."));
+        return call("suparagent/data/query", { sql: String(sql), params: params });
+      }
     }
   };
   Object.freeze(api.state);
+  Object.freeze(api.data);
   Object.freeze(api.connectors);
   Object.freeze(api);
   Object.defineProperty(window, "suparagent", { value: api, writable: false, configurable: false, enumerable: true });

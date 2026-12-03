@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, String, Text, text, func
+from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, Text, text, func
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import expression
 
@@ -63,6 +63,10 @@ class Agent(Base):
     approval_mode: Mapped[str] = mapped_column(
         String, nullable=False, default="ask", server_default="ask"
     )
+    # Screen/compute destination preference ("auto" | "cloud" | "private" | "local" | "browser" | "off").
+    works_on: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="auto", server_default="auto"
+    )
     # Off: the agent's notes (MEMORY.md in its own folder) are neither loaded
     # into its conversations nor mentioned to it. The file itself stays.
     memory_enabled: Mapped[bool] = mapped_column(
@@ -106,6 +110,16 @@ class Agent(Base):
     # Pinned agents list first.
     pinned: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=expression.false()
+    )
+    # Custom sidebar section/department name and manual sort order.
+    section: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    sidebar_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # Optional preferred/main conversation id for this agent and per-agent thread folders.
+    main_thread_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    folders: Mapped[list] = mapped_column(
+        JSONValue, nullable=False, default=list, server_default=text("'[]'")
     )
     team_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     delegation_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=expression.true())

@@ -252,7 +252,9 @@ async def test_plan_mode_is_read_only_and_declines_without_a_card(crt, sessions,
     await crt.send_turn(thread.id, "go")
     await finished(sessions, thread.id)
     started = codex.received("thread/start")[0]["params"]
-    assert (started["approvalPolicy"], started["sandbox"]) == ("never", "read-only")
+    # An agent now always has the gated team server attached, and Codex refuses MCP elicitation with
+    # approvalPolicy "never" (codex_adapter, has_gated_mcp), so plan mode asks ("untrusted") but stays read-only.
+    assert (started["approvalPolicy"], started["sandbox"]) == ("untrusted", "read-only")
     assert codex.answers()[0]["result"] == {"decision": "decline"}
     async with sessions() as db:
         assert await store.list_approvals(db, thread.id) == []

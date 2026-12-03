@@ -18,6 +18,7 @@ Line-delimited JSON-RPC 2.0 on stdin/stdout, standard library only. Started as
 import argparse
 import json
 import os
+import secrets
 import stat
 import sys
 import time
@@ -25,7 +26,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from app.computers import browser, docker_cli, grants, screen
+from app.computers import background_jobs, browser, docker_cli, grants, screen
 from app.computers.provider import CLOUD_PROVIDERS
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -53,10 +54,23 @@ TOOLS = [
                 "command": {"type": "string", "minLength": 1, "maxLength": docker_cli.MAX_COMMAND_CHARS},
                 "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": docker_cli.EXEC_MAX_SECONDS},
                 "cwd": {"type": "string", "maxLength": 4096},
+                "background": {"type": "boolean"},
             },
             ["command"],
         ),
         "annotations": {"title": "Run a command in the computer", "destructiveHint": True, "openWorldHint": True},
+    },
+    {
+        "name": "exec_status",
+        "description": "Check a command started with `exec` (`background: true`), optionally waiting up to 60 seconds for it to finish.",
+        "inputSchema": _schema(
+            {
+                "process_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 60},
+            },
+            ["process_id"],
+        ),
+        "annotations": {"title": "Check a background command", "readOnlyHint": True},
     },
     {
         "name": "read_file",
@@ -146,7 +160,7 @@ class Server:
         # turn capability; the child cannot consume one on behalf of itself.
         if self.provider not in CLOUD_PROVIDERS and not grants.consume(self.grants_dir, name, arguments):
             return _text(NOT_APPROVED, error=True)
-        if name not in ("read_file", "list_files") and screen.held(self.state_dir):
+        if name not in ("read_file", "list_files", "exec_status") and screen.held(self.state_dir):
             self.screen.needs_observation = True
             return _text(screen.CONTROL_REFUSAL, error=True)
         if name in screen.DEFINITIONS:
@@ -158,10 +172,25 @@ class Server:
     def _exec(self, args: dict) -> dict:
         if self.provider in CLOUD_PROVIDERS:
             return self._provider_tool("exec", args)
-        seconds = docker_cli.exec_seconds(args.get("timeout_seconds"))
         cwd = args.get("cwd")
         if cwd is not None:
             docker_cli.check_guest_path(cwd)
+        if args.get("background") is True:
+            job_id = secrets.token_hex(6)
+            script = background_jobs.start_shell_script(
+                args["command"], job_id, cwd=cwd, default_cwd=docker_cli.GUEST_WORKSPACE
+            )
+            command = docker_cli.exec_args(self.container, script, 30, self.user, cwd=cwd)
+            if self.kind == "desktop":
+                command[command.index(f"HOME={docker_cli.GUEST_HOME}")] = "HOME=/home/agent"
+                command[1:1] = ["-e", "DISPLAY=:1"]
+            done = docker_cli.run(command, timeout=45, docker=self.docker)
+            if done.code != 0 or done.timed_out:
+                return _text(done.stderr.strip() or "Failed to start background command.", error=True)
+            process_id = background_jobs.process_id_for(self.container, job_id)
+            self._remember("exec", args["command"], 0, False, f"started background {process_id}")
+            return _text(json.dumps({"process_id": process_id, "status": "running"}))
+        seconds = docker_cli.exec_seconds(args.get("timeout_seconds"))
         command = docker_cli.exec_args(self.container, args["command"], seconds, self.user, cwd=cwd)
         if self.kind == "desktop":
             command[command.index(f"HOME={docker_cli.GUEST_HOME}")] = "HOME=/home/agent"
@@ -181,6 +210,27 @@ class Server:
             lines += ["--- stderr ---", stderr.rstrip("\n")]
         self._remember("exec", args["command"], code, timed_out, (stdout + stderr))
         return _text("\n".join(lines), error=code != 0)
+
+    def _exec_status(self, args: dict) -> dict:
+        if self.provider in CLOUD_PROVIDERS:
+            return self._provider_tool("exec_status", args)
+        job_id = background_jobs.parse_process_id(self.container, args.get("process_id"))
+        if job_id is None:
+            return _text("Unknown or mismatched `process_id` for this computer.", error=True)
+        wait = min(max(int(args.get("wait_seconds") or 0), 0), 60)
+        deadline = time.monotonic() + wait
+        parsed: dict = {"status": "lost", "exitCode": None, "stdout": "", "stderr": "", "outputCut": False}
+        while True:
+            script = background_jobs.poll_shell_script(job_id)
+            command = docker_cli.exec_args(self.container, script, 20, self.user)
+            done = docker_cli.run(command, timeout=30, docker=self.docker)
+            if done.code != 0 or done.timed_out:
+                return _text(done.stderr.strip() or "Could not query background command status.", error=True)
+            parsed = background_jobs.parse_poll_output(done.stdout)
+            if parsed["status"] != "running" or time.monotonic() >= deadline:
+                break
+            time.sleep(min(2.0, max(0.2, deadline - time.monotonic())))
+        return _text(json.dumps({"process_id": args["process_id"], **parsed}))
 
     def _read_file(self, args: dict) -> dict:
         if self.provider in CLOUD_PROVIDERS:
@@ -280,6 +330,8 @@ def _argument_problem(name: str, arguments: dict) -> str | None:
             return f"`{field}` must be a string."
         if expected == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
             return f"`{field}` must be an integer."
+        if expected == "boolean" and not isinstance(value, bool):
+            return f"`{field}` must be a boolean."
     return None
 
 

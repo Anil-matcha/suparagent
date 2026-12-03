@@ -77,6 +77,8 @@ class Spec:
     idle_minutes: int = 30
     provider_generation: str = "legacy"
     provider_delete_id: str | None = None
+    # Remote VPS containers can mount a persistent named Docker volume instead of a local bind path.
+    workspace_volume: str | None = None
 
     @property
     def name(self) -> str:
@@ -160,6 +162,11 @@ def run_args(spec: Spec) -> list[str]:
     agent's workspace), and a non-root user. It sleeps until told otherwise;
     every command is a `docker exec`."""
     validate(spec)
+    mount_spec = (
+        f"type=volume,source={spec.workspace_volume},target={GUEST_WORKSPACE}"
+        if spec.workspace_volume
+        else f"type=bind,source={spec.workspace},target={GUEST_WORKSPACE}"
+    )
     args = [
         "run", "-d",
         "--name", spec.name,
@@ -181,7 +188,7 @@ def run_args(spec: Spec) -> list[str]:
         "--network", "none" if spec.network == "none" else "bridge",
         "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m,mode=1777",
         "-e", f"HOME={GUEST_HOME}",
-        "--mount", f"type=bind,source={spec.workspace},target={GUEST_WORKSPACE}",
+        "--mount", mount_spec,
         "-w", GUEST_WORKSPACE,
         spec.image,
         "sleep", "infinity",
@@ -336,7 +343,8 @@ def _kill(proc: subprocess.Popen) -> None:
 
 
 def run(args: list[str], *, timeout: float, input_bytes: bytes | None = None,
-        docker: str | None = None, max_bytes: int = 16_000_000) -> Completed:
+        docker: str | None = None, max_bytes: int = 16_000_000,
+        extra_env: dict[str, str] | None = None) -> Completed:
     """One docker CLI call. Never raises for a failing command (the exit code
     says it); raises DockerMissing when there is no docker CLI. On a timeout
     the CLI process is killed and `timed_out` is set."""
@@ -350,6 +358,8 @@ def run(args: list[str], *, timeout: float, input_bytes: bytes | None = None,
         kwargs["start_new_session"] = True
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join([env.get("PATH", ""), *_EXTRA_PATHS])
+    if extra_env:
+        env.update(extra_env)
     host_exec.ensure_allowed("a Docker command")
     try:
         proc = subprocess.Popen(

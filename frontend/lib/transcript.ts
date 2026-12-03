@@ -70,9 +70,22 @@ export const PAGE_HEIGHT_MAX = 720;
 export const PAGE_HEIGHT_DEFAULT = 360;
 export const PAGE_VERSIONS_KEPT = 10;
 
+export type DataResultItem = {
+  kind: "data_result";
+  key: string;
+  turnId: number | null;
+  agentId: number;
+  cardId: string;
+  title: string;
+  resultKind: "table" | "chart";
+  sql?: string;
+  revision: number;
+};
+
 export type TranscriptItem =
   | TeamJobItem
   | PageItem
+  | DataResultItem
   | NeedsYouItem
   | CheckBackItem
   | { kind: "team_notice"; key: string; turnId: number | null; tone: "incident" | "escalation" | "refused" | "retried"; text: string; threadId: number | null }
@@ -575,6 +588,32 @@ export function applyEvent(state: Transcript, event: ThreadEvent): Transcript {
         status: text(data.status) || "pending", dueAt: text(data.due_at), note: text(data.note), detail: text(data.detail),
       };
       return { ...base, items: previous ? state.items.map((entry) => (entry === previous ? item : entry)) : [...state.items, item] };
+    }
+
+    case "data.shown": {
+      if (typeof data.card_id !== "string" || !data.card_id || typeof data.agent_id !== "number") return base;
+      const resultKind = data.kind === "chart" ? "chart" : "table";
+      const item: DataResultItem = {
+        kind: "data_result",
+        key,
+        turnId: id,
+        agentId: data.agent_id,
+        cardId: data.card_id,
+        title: text(data.title) || "Query result",
+        resultKind,
+        ...(typeof data.sql === "string" ? { sql: data.sql } : {}),
+        revision: event.seq,
+      };
+      const previous = state.items.find(
+        (entry): entry is DataResultItem =>
+          entry.kind === "data_result" && entry.cardId === item.cardId && entry.turnId === id,
+      );
+      return {
+        ...base,
+        items: previous
+          ? state.items.map((entry) => (entry === previous ? { ...item, key: previous.key } : entry))
+          : [...state.items, item],
+      };
     }
 
     case "context.compacted":

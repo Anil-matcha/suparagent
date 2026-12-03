@@ -34,6 +34,8 @@ from app.services import side_jobs, speaker
 from app.services.memory_bridge import MemoryBridge
 from app.services.checkback_bridge import CheckbackBridge, offered as checkback_offered
 from app.services.pages_bridge import PagesBridge
+from app.services.data_bridge import DataBridge
+from app.services.data_prompt import data_prompt_note
 from app.services.composio_bridge import ComposioBridge, accounts_for, apps_for
 from app.services.community_mcp_bridge import CommunityMcpBridge
 from app.services.memory_capture import MemoryCapture, Turn as MemoryTurn
@@ -221,6 +223,7 @@ class ActiveRun:
     memory_before: dict | None = None
     tool_scope: dict | None = None
     tools_off: list[str] = field(default_factory=list)
+    works_on: str = "auto"
     outbound_policy: str = "ask"
     check_work: dict | None = None
     internal: bool = False
@@ -349,10 +352,10 @@ class ThreadApprovalGate:
     ) -> ApprovalHandle | None:
         run, runtime = self._run, self._runtime
         run.accepted = True
-        from app.computers.native import durable_input
+        from app.computers.native import durable_input, summarize_native_action
         stored_input = durable_input(tool, input)
         if tool.startswith("mcp__computer__native_"):
-            summary = tool.removeprefix("mcp__computer__native_").replace("_", " ") + " on this Mac"
+            summary = summarize_native_action(tool, input)
         async with runtime.session() as db:
             try:
                 approval = await store.create_approval(
@@ -427,6 +430,9 @@ class ThreadApprovalGate:
                 )
         else:
             self._log("shown", approval.id, rule=f"safety_floor:{held}" if held else None)
+            from app.services import inbox_events
+
+            inbox_events.publish(runtime.owner_id, "inbox.changed", {"approval_id": approval.id, "thread_id": run.thread_id})
         runtime.hub.notify(run.thread_id)
         return ApprovalHandle(approval_id=approval.id, request_id=request_id, tool=tool)
 
@@ -650,6 +656,8 @@ class ThreadRuntime:
         job_id: int | None = None,
         room_id: int | None = None,
         effort: str | None = None,
+        pinned: bool = False,
+        folder_id: str | None = None,
         isolate_workspace: bool | None = None,
         db=None,
     ) -> store.Thread:
@@ -705,6 +713,8 @@ class ThreadRuntime:
             agent_id=agent.id if agent is not None else None,
             kind=kind, job_id=job_id, room_id=room_id,
             effort=effort,
+            pinned=pinned,
+            folder_id=folder_id,
         )
         if destination_db is not None:
             # The caller owns the transaction, including rollback on failure.
@@ -759,6 +769,9 @@ class ThreadRuntime:
         person_id: int | None = None,
         person_label: str | None = None,
         person_is_owner: bool = True,
+        model_override: str | None = None,
+        effort_override: str | None = None,
+        works_on_override: str | None = None,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -902,6 +915,11 @@ class ThreadRuntime:
                 await run.recorder.emit("context.compacted", plan.record)
             return plan.items
 
+        if agent is not None:
+            if model_override is not None:
+                self.check_engine_model(thread.provider, model_override)
+        elif model_override is not None:
+            self.check_engine_model(thread.provider, model_override)
         explicit_memory = memory_explicit.prepare(agent, thread, turn, internal=internal)
         # With several people in the workspace the engine is told whose message this is. The stored
         # prompt stays exactly what they typed.
@@ -920,12 +938,13 @@ class ThreadRuntime:
                 if a.kind == "image"
             ],
             workspace=Path(thread.workspace_path) if thread.workspace_path else None,
-            # A model chosen for this conversation wins over its agent's. An
+            # A model chosen for this conversation (or routine override) wins over its agent's. An
             # agent's model is for the agent's engine: a conversation on another
             # engine (the agent changed engine since) uses that engine's default.
-            model=thread.model
+            model=model_override
+            or thread.model
             or (agent.model if agent is not None and agent.provider == thread.provider else None),
-            effort=(thread.provider_state or {}).get("effort") if isinstance(thread.provider_state, dict) else None,
+            effort=effort_override or ((thread.provider_state or {}).get("effort") if isinstance(thread.provider_state, dict) else None),
             provider_session_id=thread.provider_session_id,
             provider_state=thread.provider_state,
             resume=thread.session_state == "active",
@@ -951,6 +970,12 @@ class ThreadRuntime:
                     and app_settings.get("LOCAL_TOOLS_ENABLED")
                     and (approval_mode if approval_mode is not None else (agent.approval_mode if agent is not None else "ask")) != "plan"
                     else None,
+                    (
+                        "You are running inside an always-on cloud workspace. Agents and scheduled routines "
+                        "continue running 24/7 even when no local laptop is open."
+                    )
+                    if not draft_only and settings.SUPARAGENT_CLOUD_HOME
+                    else None,
                     explicit_memory,
                 ))) or None, brief,
             ),
@@ -959,6 +984,8 @@ class ThreadRuntime:
             else (agent.approval_mode if agent is not None else None),
             engine_config=config,
             claude_account=agent.claude_account if agent is not None else None,
+            routine_origin=team_origin,
+            routine_config_allowed=configuration_allowed,
         )
         ctx.draft_only = draft_only
         ctx.media_review_only = any(a.kind == "audio" for a, _ in attached)
@@ -990,6 +1017,7 @@ class ThreadRuntime:
             ),
             tool_scope=getattr(agent, "tool_scope", None) if agent is not None else None,
             tools_off=agent_tools_off,
+            works_on=works_on_override if works_on_override is not None else (getattr(agent, "works_on", "auto") if agent is not None else "auto"),
             outbound_policy=getattr(agent, "outbound_policy", "ask") if agent is not None else "ask",
             check_work=getattr(agent, "check_work", None) if agent is not None else None,
             internal=internal,
@@ -1338,6 +1366,7 @@ class ThreadRuntime:
         memory_bridge = None
         pages_bridge = None
         checkback_bridge = None
+        data_bridge = None
         composio_bridge = None
         community_bridge = None
         try:
@@ -1346,14 +1375,28 @@ class ThreadRuntime:
                 # a computer that cannot be used fails the turn, never falls
                 # back to the host. An engine that cannot use a computer never
                 # runs for an agent that has one.
-                if not computers and run.agent_id is not None:
+                agent_works_on = getattr(run, "works_on", "auto")
+                allow_native = agent_works_on in ("auto", "local")
+                allow_container = agent_works_on in ("auto", "cloud", "private")
+                can_native = computers or getattr(capabilities_of(adapter), "native_desktop", False)
+                if run.agent_id is not None:
                     from app.computers import native
-                    if await native.selected(run.agent_id) or await self.computers.for_agent(run.agent_id):
+                    if (not can_native and allow_native and await native.selected(run.agent_id)) or (
+                        not computers and allow_container and await self.computers.for_agent(run.agent_id)
+                    ):
                         raise _EngineWithoutComputers()
                 if not getattr(run.ctx, "draft_only", False) and run.ctx.workspace is not None:
                     await self._snapshot_before_turn(run)
-                binding = None if getattr(run.ctx, "draft_only", False) else await self.computers.attach_for_turn(
-                    run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None
+                binding = (
+                    None
+                    if getattr(run.ctx, "draft_only", False) or agent_works_on in ("browser", "off")
+                    else await self.computers.attach_for_turn(
+                        run.agent_id,
+                        run.turn_id,
+                        str(run.ctx.workspace) if run.ctx.workspace else None,
+                        allow_native=allow_native,
+                        allow_container=allow_container,
+                    )
                 )
                 run.ctx.computer = binding
                 from app.services import routine_uninterrupted
@@ -1361,16 +1404,38 @@ class ThreadRuntime:
                 if binding is not None and run.ctx.approval_mode != "plan":
                     authorized = await routine_uninterrupted.automatic(self, run, "mcp__computer__read_file", {})
                     binding.routine_uninterrupted = authorized == ("allowed", "routine_uninterrupted_grant")
-                if not getattr(run.ctx, "draft_only", False) and binding is None and run.agent_id is not None and capabilities_of(adapter).computers and "computers" not in run.tools_off:
+                if (
+                    not getattr(run.ctx, "draft_only", False)
+                    and agent_works_on != "off"
+                    and binding is None
+                    and run.agent_id is not None
+                    and capabilities_of(adapter).computers
+                    and (agent_works_on == "browser" or "computers" not in run.tools_off)
+                ):
                     binding = run.ctx.browser = await self.computers.attach_browser(run.agent_id, run.turn_id)
-                if (not getattr(run.ctx, "draft_only", False) and run.ctx.computer is None and run.agent_id is not None
-                        and capabilities_of(adapter).computers and "computers" not in run.tools_off
-                        and host_motion_enabled()):
+                if (
+                    not getattr(run.ctx, "draft_only", False)
+                    and agent_works_on not in ("off", "browser")
+                    and run.ctx.computer is None
+                    and run.agent_id is not None
+                    and capabilities_of(adapter).computers
+                    and "computers" not in run.tools_off
+                    and host_motion_enabled()
+                ):
                     # Beside the browser, never instead of it; None when the packaged app or a missing workspace rules it out.
                     run.ctx.host_motion = await self.computers.attach_host_motion(
                         run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None)
                 if run.ctx.team is not None:
                     team_bridge = TeamBridge(self, run)
+                    run.ctx.team_launch = team_bridge.launch
+                    team_bridge.start()
+                elif (
+                    not getattr(run.ctx, "draft_only", False)
+                    and not run.internal
+                    and run.agent_id is not None
+                    and capabilities_of(adapter).mcp
+                ):
+                    team_bridge = TeamBridge(self, run, routines_only=True)
                     run.ctx.team_launch = team_bridge.launch
                     team_bridge.start()
                 if run.agent_id is not None and run.log_memory:
@@ -1392,6 +1457,18 @@ class ThreadRuntime:
                     checkback_bridge = CheckbackBridge(self, run)
                     run.ctx.checkback_launch = checkback_bridge.launch
                     checkback_bridge.start()
+                if (run.agent_id is not None and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
+                        and "data_tools" not in run.tools_off):
+                    data_bridge = DataBridge(self, run)
+                    run.ctx.data_launch = data_bridge.launch
+                    run.ctx.data_prompt_note = data_prompt_note(run.agent_id, run.thread_id, run.prompt_text)
+                    data_bridge.start()
+                elif (run.agent_id is not None and not getattr(run.ctx, "draft_only", False)
+                        and settings.HOST_EXECUTION_DISABLED and settings.HOSTED_DATA_VIA_BOAT
+                        and "data_tools" not in run.tools_off):
+                    # A hosted server runs the Data workspace inside the account's sandbox, not here (boat_adapter.py).
+                    run.ctx.data_agent_id = run.agent_id
+                    run.ctx.data_prompt_note = data_prompt_note(run.agent_id, run.thread_id, run.prompt_text)
                 composio_apps = await self._composio_apps(run, adapter)
                 connect = await self._may_ask_for_apps(run, adapter)
                 if composio_apps or connect:
@@ -1448,6 +1525,8 @@ class ThreadRuntime:
                 await pages_bridge.close()
             if checkback_bridge is not None:
                 await checkback_bridge.close()
+            if data_bridge is not None:
+                await data_bridge.close()
             if composio_bridge is not None:
                 await composio_bridge.close()
             if community_bridge is not None:
@@ -1650,6 +1729,7 @@ class ThreadRuntime:
             computer=old.computer,
             browser=old.browser, host_motion=old.host_motion,
             team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch, checkback_launch=old.checkback_launch,
+            routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed,
             community_launch=old.community_launch, community_tools=list(old.community_tools),
             community_prompt_note=old.community_prompt_note,
             community_bridge=old.community_bridge,
@@ -1700,7 +1780,8 @@ class ThreadRuntime:
             missing.append("approvals")
         if run.ctx.images and not other.images:
             missing.append("images")
-        if computer and not other.computers:
+        is_native = getattr(run.ctx.computer, "provider", None) == "native"
+        if computer and not (other.computers or (is_native and getattr(other, "native_desktop", False))):
             missing.append("an agent computer")
         if run.ctx.team is not None and not other.mcp:
             missing.append("team tools")
@@ -1804,6 +1885,10 @@ class ThreadRuntime:
         if not recorded:
             run.recorder.lose()
             logger.warning("turn ended after losing its owner; nothing recorded", turn_id=run.turn_id)
+        else:
+            from app.services import inbox_events
+
+            inbox_events.publish(self.owner_id, "inbox.changed", {"thread_id": run.thread_id, "status": outcome.status})
 
     # -- approvals ----------------------------------------------------------------------
 
@@ -1845,6 +1930,9 @@ class ThreadRuntime:
                 await self._remember(approval)
         if approval is not None:
             self.hub.notify(approval.thread_id)
+        from app.services import inbox_events
+
+        inbox_events.publish(self.owner_id, "inbox.changed", {"approval_id": approval_id, "won": won})
         return won
 
     def _mode_of(self, turn_id: int) -> str | None:

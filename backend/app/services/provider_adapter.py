@@ -80,6 +80,7 @@ class Capabilities:
     images: bool = False
     resume: bool = False
     computers: bool = False
+    native_desktop: bool = False
     steering: bool = False
     memory_tools: bool = False
     connected_apps: bool = False
@@ -207,6 +208,8 @@ class TurnContext:
     engine_config: dict | None = None
     team: object | None = None
     team_launch: object | None = None
+    routine_origin: str = "person"
+    routine_config_allowed: bool = True
     # The MCP server giving the turn the agent's past-conversation search
     # (memory_bridge.py), when the engine can mount one.
     memory_launch: object | None = None
@@ -214,6 +217,11 @@ class TurnContext:
     pages_launch: object | None = None
     # The MCP server giving the turn the check-back tools (checkback_bridge.py).
     checkback_launch: object | None = None
+    # The MCP server giving the turn the DuckDB Data workspace tools (data_bridge.py).
+    data_launch: object | None = None
+    data_prompt_note: str | None = None
+    # Hosted: the agent whose Data workspace runs in the account's Boat sandbox (boat_adapter, boat_data_bootstrap).
+    data_agent_id: int | None = None
     # The MCP server giving the turn read access to connected apps (composio_bridge.py)
     # and the apps it was started for. Both None unless the agent was allowed some.
     composio_launch: object | None = None

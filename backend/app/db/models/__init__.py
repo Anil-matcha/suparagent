@@ -15,12 +15,13 @@ from app.db.models.approval import Approval
 from app.db.models.app_setting import AppSetting, SettingAudit
 from app.db.models.computer import Computer
 from app.db.models.spend_ledger import SpendLedger
-from app.db.models.routine import Routine, RoutineRun, RoutineAppAction, WebhookReceipt
+from app.db.models.routine import CalendarCall, Routine, RoutineAppAction, RoutineRun, RoutineWebhookAttempt, WebhookReceipt
 from app.db.models.shadow_prediction import ShadowPrediction
 from app.db.models.shadow_feedback import ShadowFeedback
 from app.db.models.worker_label import WorkerLabel, WorkerLabelAction
 from app.db.models.app_event import AppEventTrigger, AppEventReceipt, AppEventDay
 from app.db.models.notification import Notification
+from app.db.models.inbox import InboxSeenAsk
 from app.db.models.needs_you import NeedsYouState
 from app.db.models.auth import AuthSession, OwnerAccount, PairingCode
 from app.db.models.people import PeopleAudit, Person, PersonInvite
@@ -72,6 +73,8 @@ __all__ = [
     "Routine",
     "RoutineRun",
     "RoutineAppAction",
+    "RoutineWebhookAttempt",
+    "CalendarCall",
     "ShadowPrediction",
     "ShadowFeedback",
     "CheckBack",
@@ -86,6 +89,7 @@ __all__ = [
     "NeedsYouState",
     "TeamNotice",
     "Notification",
+    "InboxSeenAsk",
     "Workflow",
     "WorkflowRun",
 ]

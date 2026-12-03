@@ -115,15 +115,35 @@ def _moment(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+_SENSITIVE_EVENT_KEYS = frozenset({"token", "secret", "password", "authorization", "api_key", "apikey", "cookie", "session"})
+
+
+def _safe_filter_fields(payload: object) -> dict[str, str]:
+    if not isinstance(payload, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in payload.items():
+        if len(out) >= 12:
+            break
+        if not isinstance(k, str) or not k or len(k) > 40:
+            continue
+        low = k.lower()
+        if any(s in low for s in _SENSITIVE_EVENT_KEYS):
+            continue
+        if isinstance(v, (str, int, float, bool)):
+            val = str(v).replace("\x00", " ").replace("\r", " ").replace("\n", " ").strip()[:200]
+            if val:
+                out[k] = val
+    return out
+
+
 def extract(event: object, webhook_id: str | None = None) -> dict | None:
     """The ids of a verified envelope, or None for anything we do not act on.
 
     A new-mail event gives `{"kind": "message", event_id, trigger_id, connected_account_id, thread_id, message_id,
-    received_at, bad_ids}`. A status event (a trigger Composio disabled, an account that expired) gives
-    `{"kind": "status", "status": "trigger_disabled" | "account_expired", event_id, trigger_id, connected_account_id}`.
-    Only id-shaped values survive; the message text, sender, subject and every other field are dropped here.
-    `bad_ids` is True when a thread or message id was present but not shaped like a Gmail id (the event is then
-    refused, since an id is the one place text could be smuggled in)."""
+    received_at, bad_ids}`. A non-Gmail app trigger also keeps `trigger_slug` and bounded `filter_fields` for
+    trigger filter matching without forwarding message text or secrets. A status event gives
+    `{"kind": "status", "status": "trigger_disabled" | "account_expired", event_id, trigger_id, connected_account_id}`."""
     if not isinstance(event, dict):
         return None
     event_id, kind = event.get("id"), event.get("type")
@@ -138,14 +158,23 @@ def extract(event: object, webhook_id: str | None = None) -> dict | None:
         if trigger_id is None:
             return None
         account = _text(_first(metadata, ("connected_account_id", "connectedAccountId")), _COMPOSIO_ID)
-        # The payload sits in `data`; some envelopes wrap it once more in `data.payload`.
+        raw_slug = _first(metadata, ("trigger_slug", "triggerSlug"))
+        slug = raw_slug.strip().upper() if isinstance(raw_slug, str) and raw_slug.strip() else None
+        is_gmail = slug is None or slug.startswith("GMAIL")
         payload = data.get("payload") if isinstance(data.get("payload"), dict) and not _first(data, ("thread_id", "threadId")) else data
         raw_thread = _first(payload, ("thread_id", "threadId"))
         raw_message = _first(payload, ("message_id", "messageId", "id"))
-        thread, message = _text(raw_thread, _GMAIL_ID), _text(raw_message, _GMAIL_ID)
-        bad = (raw_thread is not None and thread is None) or (raw_message is not None and message is None)
+        if is_gmail:
+            thread, message = _text(raw_thread, _GMAIL_ID), _text(raw_message, _GMAIL_ID)
+            bad = (raw_thread is not None and thread is None) or (raw_message is not None and message is None)
+            return {"kind": "message", "event_id": event_id, "trigger_id": trigger_id, "connected_account_id": account,
+                    "thread_id": thread, "message_id": message, "received_at": _moment(event.get("timestamp")), "bad_ids": bad}
+        thread = _text(str(raw_thread) if isinstance(raw_thread, int) and not isinstance(raw_thread, bool) else raw_thread, _COMPOSIO_ID)
+        message = _text(str(raw_message) if isinstance(raw_message, int) and not isinstance(raw_message, bool) else raw_message, _COMPOSIO_ID)
         return {"kind": "message", "event_id": event_id, "trigger_id": trigger_id, "connected_account_id": account,
-                "thread_id": thread, "message_id": message, "received_at": _moment(event.get("timestamp")), "bad_ids": bad}
+                "trigger_slug": slug, "thread_id": thread, "message_id": message,
+                "filter_fields": _safe_filter_fields(payload),
+                "received_at": _moment(event.get("timestamp")), "bad_ids": False}
     if kind == TRIGGER_DISABLED:
         trigger_id = _text(_first(metadata, ("trigger_id",)) or _first(data, ("trigger_id", "id")), _COMPOSIO_ID)
         if trigger_id is None:

@@ -77,6 +77,7 @@ async function verifyServerEnvironment(origin, expectedEnvironmentId = null, fet
     label: typeof descriptor.label === "string" && descriptor.label.trim() ? descriptor.label.trim() : new URL(cleanOrigin).host,
     platform: typeof descriptor.platform === "string" ? descriptor.platform : null,
     version: typeof descriptor.version === "string" ? descriptor.version : null,
+    cloudHome: Boolean(descriptor.cloud_home || descriptor.capabilities?.cloud_home),
   };
 }
 
@@ -126,6 +127,7 @@ function createEnvironmentStore({ filePath, fsImpl = fs, now = Date.now }) {
       environmentId: entry.environmentId,
       partition: `persist:remote-${existingIdx >= 0 ? data.remotes[existingIdx].id : entry.id}`,
       paired: Boolean(entry.paired),
+      cloudHome: Boolean(entry.cloudHome),
       createdAt: existingIdx >= 0 ? data.remotes[existingIdx].createdAt : now(),
     };
     if (existingIdx >= 0) data.remotes[existingIdx] = saved;
@@ -223,6 +225,7 @@ function createRemoteWorkspaceManager({
       origin: parsed.origin,
       environmentId: verified.environmentId,
       paired: Boolean(parsed.code),
+      cloudHome: verified.cloudHome,
     });
     if (parsed.code) {
       await pairSession(remote, parsed.code);

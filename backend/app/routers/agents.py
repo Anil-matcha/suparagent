@@ -36,6 +36,10 @@ from app.schemas.agent import (
     AgentPromptPreviewResponse,
     AgentResponse,
     AgentUpdateRequest,
+    SidebarSectionOrderRequest,
+    SidebarSectionOrderResponse,
+    SidebarSectionRemoveRequest,
+    SidebarSectionRenameRequest,
     MemoryJournalRow,
     MemoryProposalAcceptRequest,
     MemoryProposalResponse,
@@ -139,6 +143,8 @@ def _guard_update(request: Request, payload: AgentUpdateRequest, agent) -> None:
         raise _admin_only("approval_mode accept_edits")
     if payload.outbound_policy == "allow" and getattr(agent, "outbound_policy", "ask") != "allow":
         raise _admin_only("outbound_policy allow")
+    if payload.works_on == "local" and getattr(agent, "works_on", "auto") != "local":
+        raise _admin_only("works_on local")
 
 
 async def _check_work_target(rt: ThreadRuntime, agent_id: int | None, raw: dict | None) -> dict | None:
@@ -451,6 +457,9 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
                 workspace_path=workspace,
                 approval_mode=payload.approval_mode,
                 pinned=payload.pinned,
+                section=payload.section,
+                sidebar_order=payload.sidebar_order,
+                folders=[f.model_dump() for f in payload.folders],
                 memory_enabled=payload.memory_enabled,
                 recall_enabled=payload.recall_enabled,
                 memory_upkeep=payload.memory_upkeep,
@@ -461,6 +470,7 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
                 claude_account=payload.claude_account,
                 tool_scope=payload.tool_scope,
                 tools_off=payload.tools_off,
+                works_on=payload.works_on,
                 outbound_policy=payload.outbound_policy,
                 reply_style=payload.reply_style,
                 check_work=check_work,
@@ -475,10 +485,49 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
 
 @router.get("", response_model=list[AgentResponse])
 async def list_agents(include_archived: bool = False, rt: ThreadRuntime = Depends(get_runtime)):
-    """Pinned first, then alphabetical by name."""
+    """Pinned first, then sidebar order and alphabetical by name."""
     async with rt.session() as db:
         agents = await store.list_agents(db, rt.owner_id, include_archived=include_archived)
     return await _with_computers(rt, agents)
+
+
+@router.get("/sidebar-sections", response_model=SidebarSectionOrderResponse)
+async def get_sidebar_sections(rt: ThreadRuntime = Depends(get_runtime)):
+    async with rt.session() as db:
+        return SidebarSectionOrderResponse(sections=await store.get_sidebar_sections(db, rt.owner_id))
+
+
+@router.put("/sidebar-sections", response_model=SidebarSectionOrderResponse)
+async def save_sidebar_sections(payload: SidebarSectionOrderRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    async with rt.session() as db:
+        sections = await store.set_sidebar_sections(db, rt.owner_id, payload.sections)
+    return SidebarSectionOrderResponse(sections=sections)
+
+
+@router.post("/sidebar-sections/rename", response_model=SidebarSectionOrderResponse)
+async def rename_sidebar_section(payload: SidebarSectionRenameRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    async with rt.session() as db:
+        await store.rename_section(db, rt.owner_id, payload.old_name, payload.new_name)
+        current = await store.get_sidebar_sections(db, rt.owner_id)
+        updated: list[str] = []
+        for item in current:
+            mapped = payload.new_name if item == payload.old_name else item
+            if mapped not in updated:
+                updated.append(mapped)
+        if payload.new_name not in updated:
+            updated.append(payload.new_name)
+        sections = await store.set_sidebar_sections(db, rt.owner_id, updated)
+    return SidebarSectionOrderResponse(sections=sections)
+
+
+@router.post("/sidebar-sections/remove", response_model=SidebarSectionOrderResponse)
+async def remove_sidebar_section(payload: SidebarSectionRemoveRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    async with rt.session() as db:
+        await store.remove_section(db, rt.owner_id, payload.name)
+        current = await store.get_sidebar_sections(db, rt.owner_id)
+        updated = [item for item in current if item != payload.name]
+        sections = await store.set_sidebar_sections(db, rt.owner_id, updated)
+    return SidebarSectionOrderResponse(sections=sections)
 
 
 @router.get("/{agent_id}", response_model=AgentResponse)
@@ -535,6 +584,10 @@ async def _apply_update(
             "workspace_path",
             "approval_mode",
             "pinned",
+            "section",
+            "sidebar_order",
+            "main_thread_id",
+            "folders",
             "memory_enabled",
             "recall_enabled",
             "memory_upkeep",
@@ -548,6 +601,7 @@ async def _apply_update(
             "connector_shares",
             "tool_scope",
             "tools_off",
+            "works_on",
             "outbound_policy",
             "reply_style",
             "check_work",
@@ -555,6 +609,24 @@ async def _apply_update(
         )
         if field in payload.model_fields_set
     }
+    if "folders" in changes:
+        raw_folders = changes["folders"] or []
+        seen_ids: set[str] = set()
+        dumped_folders: list[dict] = []
+        for item in raw_folders:
+            row = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+            fid = row["id"]
+            if fid in seen_ids:
+                raise _error(422, "duplicate_folder_id", "Folder ids must be unique.")
+            seen_ids.add(fid)
+            dumped_folders.append(row)
+        changes["folders"] = dumped_folders
+    if "main_thread_id" in changes and changes["main_thread_id"] is not None:
+        from app.services import thread_store
+        async with rt.session() as db:
+            target_thread = await thread_store.get_thread(db, changes["main_thread_id"])
+        if target_thread is None or target_thread.owner_id != rt.owner_id or target_thread.agent_id != agent_id or target_thread.archived_at is not None:
+            raise _error(422, "invalid_main_thread", "Main conversation must be an active thread belonging to this agent.")
     if "check_work" in changes:
         cw = changes["check_work"]
         changes["check_work"] = await _check_work_target(

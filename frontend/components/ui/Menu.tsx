@@ -72,3 +72,36 @@ export function MenuItem({
 export function MenuSeparator() {
   return <RadixMenu.Separator className="my-1 h-px bg-line" />;
 }
+
+export function MenuLabel({ children }: { children: ReactNode }) {
+  return <RadixMenu.Label className="px-2.5 py-1 text-[11px] font-medium text-muted">{children}</RadixMenu.Label>;
+}
+
+export function MenuSub({
+  label,
+  icon,
+  children,
+}: {
+  label: ReactNode;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <RadixMenu.Sub>
+      <RadixMenu.SubTrigger className="flex cursor-pointer items-center gap-2 rounded-field px-2.5 py-2 outline-none data-[state=open]:bg-hover data-[highlighted]:bg-hover touch:py-3">
+        {icon ? <span className="shrink-0" aria-hidden="true">{icon}</span> : null}
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span aria-hidden="true" className="ml-2 text-xs text-muted">›</span>
+      </RadixMenu.SubTrigger>
+      <RadixMenu.Portal>
+        <RadixMenu.SubContent
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-50 min-w-40 max-w-[calc(100vw-1rem)] animate-pop-in rounded-card border border-line bg-raised p-1 text-sm text-ink shadow-lg"
+        >
+          {children}
+        </RadixMenu.SubContent>
+      </RadixMenu.Portal>
+    </RadixMenu.Sub>
+  );
+}

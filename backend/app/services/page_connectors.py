@@ -288,6 +288,46 @@ async def call(db, *, owner_id: str, page_key: tuple, thread_id: int | None, use
     return _bounded(result)
 
 
+async def query_data(*, grants: dict | None, uses: object, sql: object, params: object = None) -> dict:
+    """Run one read-only AST-checked DuckDB SELECT on the page's agent database when declared in `uses`."""
+    declared_uses = uses if isinstance(uses, list) else []
+    if "data" not in declared_uses:
+        raise RpcError(409, "not_declared", 'This page did not declare "data" in its uses list.')
+    if grants is None:
+        raise RpcError(409, "no_agent", "This page has no agent with a database.")
+    agent = grants["agent"]
+    if "data_tools" in (agent.tools_off or []):
+        raise RpcError(409, "data_disabled", "Data tools are turned off for this agent.")
+    if not isinstance(sql, str) or not sql.strip() or len(sql) > 20_000:
+        raise RpcError(422, "bad_arguments", "data/query requires one SQL SELECT up to 20,000 characters.")
+    if params is not None and not isinstance(params, (list, dict)):
+        raise RpcError(422, "bad_arguments", "params must be a list or object.")
+
+    from app.services.data_engine import data_engine
+    from app.services.data_tools import bound_rows
+    from app.services.data_types import DataFailure
+
+    err = data_engine.unavailable()
+    if err is not None:
+        raise RpcError(503, "engine_unavailable", err)
+    try:
+        db = data_engine.for_agent(agent.id)
+        res = await db.page_query(sql, params, max_rows=2000, timeout_ms=30_000)
+        rows, truncated = bound_rows(res["rows"], 2000, RESULT_MAX_BYTES)
+        out = {
+            "columns": res["columns"],
+            "rows": [
+                {col["name"]: row[i] if i < len(row) else None for i, col in enumerate(res["columns"])}
+                for row in rows
+            ],
+            "truncated": bool(res.get("truncated") or truncated),
+        }
+        return {"result": out}
+    except DataFailure as exc:
+        status = 409 if exc.code == "write_refused" else (503 if exc.code in ("timeout", "engine_unavailable") else 422)
+        raise RpcError(status, exc.code, exc.message) from None
+
+
 def _bounded(result: object) -> dict:
     cut = bool(isinstance(result, dict) and result.get("truncated"))
     text = json.dumps(result, ensure_ascii=False, default=str)

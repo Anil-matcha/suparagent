@@ -43,6 +43,8 @@ def _group_disabled(tools_off: list[str] | tuple[str, ...] | None, tool: str) ->
         return True
     if "memory_tools" in tools_off and tool.startswith("mcp__memory__"):
         return True
+    if "data_tools" in tools_off and tool.startswith("mcp__data__"):
+        return True
     if "images" in tools_off and ("image" in lower and ("gen" in lower or "edit" in lower or "draw" in lower)):
         return True
     if "speech" in tools_off and ("speech" in lower or "tts" in lower or "audio" in lower):
@@ -157,10 +159,38 @@ def automatic(tool, mode, run, arguments):
         # Saves, lists or cancels this conversation's own check-backs (checkback_bridge.py); never in a draft-only run.
         return (('allowed', 'checkback') if tool in ('mcp__checkback__check_back', 'mcp__checkback__list_check_backs', 'mcp__checkback__cancel_check_back')
                 else ('denied', 'unknown_checkback_tool'))
+    if tool.startswith('mcp__data__'):
+        name = tool.removeprefix('mcp__data__')
+        if name in ('data_describe', 'data_sql', 'data_show'):
+            return ('allowed', 'data_workspace')
+        if name == 'data_export':
+            if mode in ('full_access', 'accept_edits', 'approve_for_me'):
+                return ('allowed', 'data_export')
+            return None
+        if name == 'data_load':
+            src = arguments.get('source') if isinstance(arguments, dict) else None
+            is_remote = isinstance(src, str) and src.strip().lower().startswith(('http://', 'https://', 's3://', 'gs://', 'az://', 'azure://', 'r2://', 'hf://', 'postgres://', 'postgresql://', 'mysql://'))
+            if not is_remote and isinstance(src, str) and _is_own_file_read(run, {'path': src}):
+                return ('allowed', 'data_load_workspace')
+            if mode == 'full_access':
+                return ('allowed', 'data_load_full_access')
+            return None
+        return ('denied', 'unknown_data_tool')
     if tool.startswith('mcp__memory__'):
         # Read-only search of the agent's own history (memory_bridge.py).
         return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read') else ('denied', 'unknown_memory_tool')
     if tool.startswith('mcp__team__'):
+        if run.ctx.team is None and getattr(run.ctx, 'team_launch', None) is not None:
+            solo = teams.TurnTeam(
+                0,
+                run.agent_id or 0,
+                False,
+                False,
+                origin=getattr(run.ctx, 'routine_origin', 'person'),
+                delegation_enabled=False,
+                configuration_allowed=getattr(run.ctx, 'routine_config_allowed', True),
+            )
+            return teams.automatic(tool, mode, solo, arguments)
         return teams.automatic(tool, mode, run.ctx.team, arguments)
     if tool.startswith('mcp__community__'):
         # Marketplace tools have unknown effects. They are never automatically
