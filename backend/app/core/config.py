@@ -167,9 +167,10 @@ class Settings(BaseSettings):
     # A hosted account's own sandbox: the app runs engines here, but the sandbox is small, so agents
     # get no Docker computer inside it (the Computer panel says so).
     HOSTED_SANDBOX: bool = False
-    # Hosted only: run the Data workspace inside the account's own Boat sandbox (services/data_remote.py). Off, a hosted
-    # server refuses the Data routes, because DuckDB files must never sit on the shared control plane's disk.
-    HOSTED_DATA_VIA_BOAT: bool = False
+    # Hosted only: run the Data workspace inside the account's own Boat sandbox (services/data_remote.py). On by default.
+    # Set it false and a hosted server refuses the Data routes, because DuckDB files must never sit on the shared
+    # control plane's disk.
+    HOSTED_DATA_VIA_BOAT: bool = True
     # Dedicated always-on single-owner cloud server (the cloud-home container).
     SUPARAGENT_CLOUD_HOME: bool = False
     # Optional SSH config alias (~/.ssh/config) for Bring Your Own VPS Docker computers.

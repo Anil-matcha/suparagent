@@ -121,6 +121,7 @@ async def test_data_workspace_is_refused_on_a_hosted_server(monkeypatch, flag):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, flag, True)
+    monkeypatch.setattr(settings, "HOSTED_DATA_VIA_BOAT", False)
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
     app.dependency_overrides[require_local_access] = lambda: None
