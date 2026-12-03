@@ -216,7 +216,7 @@ async def test_acp_mounts_the_pages_server_beside_memory(acp, sessions, owner, a
     await finished(sessions, thread.id)
     servers = acp.received("session/new")[0]["params"]["mcpServers"]
     names = [s["name"] for s in servers]
-    assert names.index("memory") < names.index("pages") and "data" in names
+    assert names.index("memory") < names.index("pages") and "checkback" in names and "data" in names
     assert pages_bridge.TOOL_NOTE in acp.prompts()[0]
 
 

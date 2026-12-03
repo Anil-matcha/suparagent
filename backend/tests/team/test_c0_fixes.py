@@ -26,6 +26,9 @@ def test_strictest_origin():
     assert policy.strictest(['person', 'routine']) == 'routine'
     assert policy.strictest(['person', 'outside', 'routine']) == 'outside'
     assert policy.strictest([]) == 'person'
+    assert policy.strictest(['person', 'check_back']) == 'check_back'
+    assert policy.strictest(['check_back', 'routine']) == 'routine'
+    assert 'check_back' in policy.UNATTENDED
 
 
 async def test_room_member_turn_keeps_the_origin_of_what_it_read(harness, sessions):

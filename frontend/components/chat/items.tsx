@@ -738,7 +738,22 @@ const END_TEXT: Record<Item<"turn_end">["status"], (item: Item<"turn_end">) => s
   interrupted: (i) => interruptedText(i.reason, i.replay),
 };
 
-export function TurnEnd({ item }: { item: Item<"turn_end"> }) {
+export function TurnEnd({
+  item,
+  onContinue,
+  continueDisabled = false,
+}: {
+  item: Item<"turn_end">;
+  // Offered only on the latest stopped turn; resolves false when the message could not be sent.
+  onContinue?: () => Promise<boolean>;
+  continueDisabled?: boolean;
+}) {
+  const [continuing, setContinuing] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const proceed = async () => {
+    if (!onContinue || continuing === "sending" || continuing === "sent") return;
+    setContinuing("sending");
+    setContinuing((await onContinue()) ? "sent" : "error");
+  };
   const message = END_TEXT[item.status](item);
   const usage = item.status === "completed" || item.usage ? turnUsageText(item.usage) : null;
   const next = item.status === "failed" ? failureNextStep(item.errorCode) : null;
@@ -752,6 +767,15 @@ export function TurnEnd({ item }: { item: Item<"turn_end"> }) {
         >
           <p className={cn("whitespace-pre-wrap break-words", bad && "text-danger")}>{message}</p>
           {next && <p className="mt-1 text-xs text-muted">{next}</p>}
+          {onContinue && continuing !== "sent" && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button size="sm" loading={continuing === "sending"} disabled={continueDisabled} onClick={() => void proceed()}>
+                Continue
+              </Button>
+              {continuing === "error" && <span role="alert" className="text-xs text-danger">Could not send that now. Press Continue to try again.</span>}
+            </div>
+          )}
+          {continuing === "sent" && <p className="mt-1 text-xs text-muted">Asked to continue.</p>}
         </div>
       )}
       {usage && (
