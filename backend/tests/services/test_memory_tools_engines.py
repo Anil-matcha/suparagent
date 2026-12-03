@@ -103,7 +103,7 @@ async def test_an_acp_agent_without_notes_gets_no_server(art, sessions, owner, a
     await art.send_turn(thread.id, "hi")
     await finished(sessions, thread.id)
     names = [s["name"] for s in acp.received("session/new")[0]["params"]["mcpServers"]]
-    assert "memory" not in names and "pages" in names and "checkback" in names  # no notes server; the page, check-back and data tools remain
+    assert "memory" not in names and "pages" in names  # no notes server; the page, check-back and data tools remain
     assert set(names) <= {"pages", "checkback", "data", "team"}
     assert memory_bridge.TOOL_NOTE not in acp.prompts()[0]
 

@@ -37,7 +37,7 @@ from app.core import app_settings
 from app.core.logging import get_logger
 from app.services import local_claude_runner
 from app.services.local_approval_broker import MAX_REVIEWABLE_INPUT_CHARS
-from app.services import checkback_bridge, data_bridge, memory_bridge, pages_bridge
+from app.services import checkback_bridge, memory_bridge, pages_bridge, data_bridge
 from app.services.provider_adapter import (
     ALLOW,
     LOST,

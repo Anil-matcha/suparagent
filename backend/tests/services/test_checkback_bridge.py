@@ -165,6 +165,5 @@ async def test_acp_mounts_the_server_beside_memory_and_pages(acp, sessions, owne
     await art.send_turn(thread.id, "hi")
     await finished(sessions, thread.id)
     servers = acp.received("session/new")[0]["params"]["mcpServers"]
-    names = [s["name"] for s in servers]
-    assert names.index("memory") < names.index("pages") < names.index("checkback") and "data" in names
+    assert [s["name"] for s in servers] == ["memory", "pages", "checkback", "data"]
     assert checkback_bridge.TOOL_NOTE in acp.prompts()[0]

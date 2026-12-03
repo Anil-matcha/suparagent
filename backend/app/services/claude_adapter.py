@@ -31,7 +31,7 @@ from app.computers.policy import MOTION_SERVER, MOTION_TOOL_PREFIX
 from app.computers.service import COMPUTER_TOOL_PREFIX
 from app.core import app_settings
 from app.core.logging import get_logger
-from app.services import checkback_bridge, data_bridge, engine_errors, local_claude_runner, memory_bridge, pages_bridge
+from app.services import checkback_bridge, engine_errors, local_claude_runner, memory_bridge, pages_bridge, data_bridge
 from app.services.local_approval_broker import (
     DENY_BY_USER,
     DENY_CANCELLED,
