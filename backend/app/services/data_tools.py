@@ -620,6 +620,16 @@ async def describe_saved_result(ctx: DataContext, card_id: str | None = None) ->
     return result
 
 
+_RESULT_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def _result_lock(agent_id: int) -> asyncio.Lock:
+    lock = _RESULT_LOCKS.get(agent_id)
+    if lock is None:
+        lock = _RESULT_LOCKS[agent_id] = asyncio.Lock()
+    return lock
+
+
 async def run_sql(ctx: DataContext, args: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
     sql = str(args.get("sql") or "")
@@ -652,13 +662,15 @@ async def run_sql(ctx: DataContext, args: dict[str, Any]) -> dict[str, Any]:
         }
 
     custom_name = args.get("name")
-    rname = table_name_from(str(custom_name)) if custom_name else ctx.sheet.peek_result_name()
     cap = DATA_LIMITS["sqlMaterialiseRowsMax"]
-    materialised = await ctx.database.materialise(
-        f"SELECT * FROM {query_relation(sql)} LIMIT {cap}", rname, connection=ctx.connection, cancel_event=ctx.cancel_event
-    )
-    if not custom_name:
-        ctx.sheet.commit_result_name(rname)
+    # Pick the name, run and spend it as one step per agent: two calls in flight must not share a q_<n> table.
+    async with _result_lock(ctx.agent_id):
+        rname = table_name_from(str(custom_name)) if custom_name else ctx.sheet.peek_result_name()
+        materialised = await ctx.database.materialise(
+            f"SELECT * FROM {query_relation(sql)} LIMIT {cap}", rname, connection=ctx.connection, cancel_event=ctx.cancel_event
+        )
+        if not custom_name:
+            ctx.sheet.commit_result_name(rname)
     if materialised["rowCount"] >= cap:
         materialised["truncatedAt"] = cap
     try:

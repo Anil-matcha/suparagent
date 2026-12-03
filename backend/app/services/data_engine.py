@@ -935,6 +935,14 @@ class DataEngine:
         for db in dbs:
             await db.close()
 
+    async def delete_agent_handle(self, agent_id: int) -> None:
+        """Close and forget the agent's open database and sheet without touching its files."""
+        aid = int(agent_id)
+        db = self._dbs.pop(aid, None)
+        data_sheets.drop_agent(aid)
+        if db is not None:
+            await db.close()
+
     async def delete_agent(self, agent_id: int) -> None:
         aid = int(agent_id)
         db = self._dbs.pop(aid, None)

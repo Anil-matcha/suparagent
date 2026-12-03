@@ -63,17 +63,17 @@ function fixture(t) {
 
 test("integrity rejects changed, added and symlinked resources and missing pins", { skip: process.platform === "win32" }, t => {
   const f = fixture(t);
-  verifyBundle(f.root, f.pin);
-  assert.throws(() => verifyBundle(f.root, { ...f.pin, arch: "other" }));
+  verifyBundle(f.root, f.pin, "darwin");
+  assert.throws(() => verifyBundle(f.root, { ...f.pin, arch: "other" }, "darwin"));
   fs.writeFileSync(path.join(f.root, "driver"), "modified");
-  assert.throws(() => verifyBundle(f.root, f.pin));
+  assert.throws(() => verifyBundle(f.root, f.pin, "darwin"));
   fs.writeFileSync(path.join(f.root, "driver"), "driver");
   fs.writeFileSync(path.join(f.root, "extra"), "unexpected");
-  assert.throws(() => verifyBundle(f.root, f.pin));
+  assert.throws(() => verifyBundle(f.root, f.pin, "darwin"));
   fs.unlinkSync(path.join(f.root, "extra"));
   fs.renameSync(path.join(f.root, "driver"), path.join(f.userData, "moved"));
   fs.symlinkSync(path.join(f.userData, "moved"), path.join(f.root, "driver"));
-  assert.throws(() => verifyBundle(f.root, f.pin));
+  assert.throws(() => verifyBundle(f.root, f.pin, "darwin"));
 });
 
 test("native provider is opt-in, supports darwin/win32/linux, and excludes shell/file/destructive tools", async t => {
