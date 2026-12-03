@@ -145,22 +145,26 @@ async def tick(rt: Any) -> int:
                 .order_by(Turn.id.desc())
                 .limit(1)
             )
-            if latest_turn is None or latest_turn.status == "running":
+            if latest_turn is not None and latest_turn.status == "running":
                 continue
+            # latest_turn None: the start failed or the thread is gone; release the hold below.
+            turn_status = latest_turn.status if latest_turn is not None else "never_started"
+            turn_error = latest_turn.error if latest_turn is not None else None
 
             bcols = cols_by_board.get(it.board_id, {})
-            if latest_turn.status == "succeeded":
+            if latest_turn is not None and latest_turn.status == "succeeded":
                 review_col = bcols.get("review") or bcols.get("done")
                 if review_col is not None:
                     it.column_id = review_col.id
                 it.result_text = (latest_turn.result or "").strip()[:2000] or it.result_text
                 if review_col and review_col.key == "done":
                     it.completed_at = now
+                settled_agent_id = it.holder_agent_id or it.agent_id
                 it.holder_agent_id = None
                 it.holder_since = None
                 it.revision += 1
                 it.updated_at = now
-                work_events.add(db, it, "turn_settled", detail=latest_turn.status)
+                work_events.add(db, it, "turn_settled", detail=turn_status)
                 notification_feed.add(
                     db,
                     owner_id=owner,
@@ -168,7 +172,7 @@ async def tick(rt: Any) -> int:
                     title=f"Task ready for review: {it.title}",
                     body=it.result_text or "Agent completed its run.",
                     thread_id=it.thread_id,
-                    agent_id=it.holder_agent_id or it.agent_id,
+                    agent_id=settled_agent_id,
                     work_item_id=it.id,
                     reason="finished",
                     group_kind="activity",
@@ -179,7 +183,7 @@ async def tick(rt: Any) -> int:
                     wait_col = bcols.get("waiting") or bcols.get("backlog")
                     if wait_col is not None:
                         it.column_id = wait_col.id
-                    it.result_text = f"Stopped after {it.attempts} attempts ({latest_turn.error or latest_turn.status})."
+                    it.result_text = f"Stopped after {it.attempts} attempts ({turn_error or turn_status})."
                     it.holder_agent_id = None
                     it.holder_since = None
                     it.revision += 1
@@ -279,6 +283,7 @@ async def tick(rt: Any) -> int:
                     model=agent.model,
                     title=it.title[:60],
                     agent_id=agent.id,
+                    db=db,  # same transaction: a second writer session would deadlock on SQLite
                 )
                 thread_id = thread.id
                 it.thread_id = thread_id
@@ -293,6 +298,36 @@ async def tick(rt: Any) -> int:
             started += 1
         except Exception:
             logger.exception("auto_dispatch could not start turn", work_item_id=item_id, thread_id=tid)
+            await _release_failed_start(rt, item_id)
     if pending_starts:
         inbox_events.publish(owner, "task.changed", {"dispatched": started})
     return started
+
+
+async def _release_failed_start(rt: Any, item_id: int) -> None:
+    """A turn that could not start must not leave the task held, or its agent stays busy forever."""
+    try:
+        async with rt.session() as db:
+            await begin_write(db)
+            it = await db.get(WorkItem, item_id)
+            if it is None or it.holder_agent_id is None:
+                return
+            # Stop retrying a start that keeps failing, like a turn that keeps failing.
+            key = "waiting" if it.attempts >= work_board_rules.MAX_ATTEMPTS else "ready"
+            target = await db.scalar(
+                select(WorkColumn).where(WorkColumn.board_id == it.board_id, WorkColumn.key == key)
+            )
+            if target is None and key == "waiting":
+                target = await db.scalar(
+                    select(WorkColumn).where(WorkColumn.board_id == it.board_id, WorkColumn.key == "backlog")
+                )
+            if target is not None:
+                it.column_id = target.id
+            it.holder_agent_id = None
+            it.holder_since = None
+            it.revision += 1
+            it.updated_at = datetime.now(UTC)
+            work_events.add(db, it, "released", detail="Turn could not start; re-queued")
+            await db.commit()
+    except Exception:
+        logger.exception("auto_dispatch could not release a failed start", work_item_id=item_id)

@@ -89,7 +89,9 @@ async def test_dag_promotion_and_auto_dispatch(db_session):
 
             return _Ctx()
 
-        async def create_thread(self, *, provider, model, title, agent_id):
+        async def create_thread(self, *, provider, model, title, agent_id, db=None):
+            # The real runtime opens a second writer session when db is omitted, which deadlocks on SQLite.
+            assert db is db_session, "dispatcher must create the thread inside its own transaction"
             th = Thread(owner_id=owner, provider=provider, model=model, title=title, agent_id=agent_id)
             db_session.add(th)
             await db_session.flush()
@@ -157,3 +159,56 @@ async def test_board_tools_add_ask_and_later(db_session):
     await work_board_tools.call(rt, run, "board_update", {"item_id": first_id, "move": "ask", "text": "Which target audience?"})
     await db_session.refresh(row)
     assert row.question_text == "Which target audience?"
+
+
+@pytest.mark.asyncio
+async def test_failed_turn_start_releases_the_hold(db_session):
+    owner = "owner-release-test"
+    agent = Agent(owner_id=owner, name="Builder", provider="claude")
+    db_session.add(agent)
+    await db_session.flush()
+    board = await work_planner.default_board(db_session, owner)
+    cols = {
+        c.key: c
+        for c in (await db_session.scalars(select(WorkColumn).where(WorkColumn.board_id == board.id))).all()
+    }
+    item = await work_planner.create_item(
+        db_session,
+        owner,
+        {
+            "board_id": board.id,
+            "column_id": cols["ready"].id,
+            "title": "Flaky start",
+            "execution_mode": "auto_dispatch",
+            "agent_id": agent.id,
+        },
+    )
+
+    class FailingRuntime:
+        owner_id = owner
+
+        def session(self):
+            class _Ctx:
+                async def __aenter__(self_inner):
+                    return db_session
+
+                async def __aexit__(self_inner, *args):
+                    return False
+
+            return _Ctx()
+
+        async def create_thread(self, *, provider, model, title, agent_id, db=None):
+            th = Thread(owner_id=owner, provider=provider, model=model, title=title, agent_id=agent_id)
+            db.add(th)
+            await db.flush()
+            return th
+
+        async def send_turn(self, thread_id, prompt_text):
+            raise RuntimeError("provider unavailable")
+
+    await work_dispatcher.tick(FailingRuntime())
+    await db_session.refresh(item)
+    # The agent must not stay held with no running turn.
+    assert item.holder_agent_id is None
+    assert item.column_id == cols["ready"].id
+    assert item.attempts == 1
