@@ -102,7 +102,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 ENTRYPOINT ["tini", "--"]
 CMD ["sh", "-c", "python -m app.server migrate && exec python -m app.server"]
 
-# 5. Always-on Cloud Home image (Fly.io / dedicated 24/7 single-owner cloud server).
+# 5. Always-on Cloud Home image (a dedicated 24/7 single-owner server).
 # Keeps the default runtime image slim while baking in headless Chromium + od-browser broker,
 # bubblewrap/socat utilities, and default local execution + browser automation settings.
 FROM runtime AS cloud-home

@@ -167,7 +167,7 @@ class Settings(BaseSettings):
     # A hosted account's own sandbox: the app runs engines here, but the sandbox is small, so agents
     # get no Docker computer inside it (the Computer panel says so).
     HOSTED_SANDBOX: bool = False
-    # Dedicated always-on single-owner cloud server (e.g. Fly.io cloud-home container).
+    # Dedicated always-on single-owner cloud server (the cloud-home container).
     SUPARAGENT_CLOUD_HOME: bool = False
     # Optional SSH config alias (~/.ssh/config) for Bring Your Own VPS Docker computers.
     SUPARAGENT_VPS_SSH_ALIAS: str = ""

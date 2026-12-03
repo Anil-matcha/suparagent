@@ -113,3 +113,19 @@ async def test_run_agent_data_sql_and_export(data_client):
     refused = await client.post(f"{base}/run", json={"sql": "SELECT * FROM read_csv('/etc/hosts')"})
     assert refused.status_code == 409
     assert refused.json()["detail"]["error_code"] == "write_refused"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag", ["HOST_EXECUTION_DISABLED", "HOSTED_SANDBOX"])
+async def test_data_workspace_is_refused_on_a_hosted_server(monkeypatch, flag):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, flag, True)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    app.dependency_overrides[require_local_access] = lambda: None
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        res = await client.get("/api/v1/agents/1/data")
+    assert res.status_code == 403
+    assert res.json()["detail"]["error_code"] == "hosted_no_data"

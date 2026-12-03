@@ -19,8 +19,6 @@ curl -fsSL https://raw.githubusercontent.com/Anil-matcha/open-duet/main/deploy/i
 
 `install.sh` validates `--domain`, `--dir` and `--engines`, refuses to switch an existing checkout to a different repository, and builds and runs whatever repository it installs from as root. It installs from `INSTALL_REPO_URL` (default shown in the script); confirm that is the repository you intend, and prefer reading the script before piping it to `sh`. `update.sh` stops if its backup fails (override with `UPDATE_SKIP_BACKUP=1`).
 
-For Fly.io always-on container deployments (`auto_stop_machines = "off"`, `min_machines_running = 1`), use [`deploy/fly/fly.toml`](../deploy/fly/fly.toml) targeting the `cloud-home` stage of the root [`Dockerfile`](../Dockerfile).
-
 > **Status: experimental.** What was run, and what was not, is listed in [What has been checked](#what-has-been-checked). Read it before you rely on this for anything that matters.
 
 ## Before you start

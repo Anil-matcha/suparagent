@@ -17,6 +17,7 @@ from app.schemas.data import (
     DataRunRequest,
 )
 from app.services import agent_store as store
+from app.core.config import settings
 from app.services import data_tools
 from app.services.data_engine import data_engine
 from app.services.data_sheet import data_sheets
@@ -24,7 +25,21 @@ from app.services.data_types import DataFailure, error_status
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime, runtime as default_runtime
 
-router = APIRouter(prefix="/agents", tags=["Agent data"], dependencies=[Depends(require_local_access)])
+def _not_hosted() -> None:
+    """A hosted server runs engines in the account's own sandbox (the Boat executor). The Data workspace would
+    otherwise put every account's DuckDB files on the shared control plane's disk, outside that isolation."""
+    if settings.HOST_EXECUTION_DISABLED or settings.HOSTED_SANDBOX:
+        raise HTTPException(
+            status_code=403,
+            detail={"error_code": "hosted_no_data", "message": "The Data workspace is not available on a hosted server yet."},
+        )
+
+
+router = APIRouter(
+    prefix="/agents",
+    tags=["Agent data"],
+    dependencies=[Depends(require_local_access), Depends(_not_hosted)],
+)
 
 _NO_STORE = {"Cache-Control": "no-store"}
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024
