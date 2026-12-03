@@ -17,7 +17,7 @@ function fixture(t) {
   }
   const manifest = JSON.stringify(files);
   fs.writeFileSync(path.join(root, "manifest.json"), manifest);
-  const pin = { platform: "darwin", arch: process.arch, manifestSha256: crypto.createHash("sha256").update(manifest).digest("hex") };
+  const pin = { platform: process.platform, arch: process.arch, manifestSha256: crypto.createHash("sha256").update(manifest).digest("hex") };
   const grants = path.join(userData, "data/computers/grants/test");
   fs.mkdirSync(grants, { recursive: true });
   const names = ["get_desktop_state", "get_window_state", "get_accessibility_tree", "list_apps", "list_windows", "launch_app", "bring_to_front", "click", "double_click", "right_click", "drag", "type_text", "press_key", "hotkey", "scroll"];

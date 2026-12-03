@@ -397,9 +397,15 @@ def test_terminate_refuses_a_pid_that_is_not_ours():
 
 
 def test_terminate_ends_the_whole_group_of_our_process():
-    ours = _sleeper("--user-data-dir=/some/profile")
+    marker = "--user-data-dir=/some/profile"
+    ours = _sleeper(marker)
     try:
-        assert local_browser._terminate_pid(ours.pid, "--user-data-dir=/some/profile") is True
+        # The command line is readable only once the child has exec'd; wait for that instead of racing it.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and marker not in (local_browser._cmdline(ours.pid) or ""):
+            time.sleep(0.05)
+        line = local_browser._cmdline(ours.pid)
+        assert local_browser._terminate_pid(ours.pid, marker) is True, f"cmdline={line!r} pgid={os.getpgid(ours.pid)} pid={ours.pid}"
         ours.wait(timeout=5)
         assert ours.poll() is not None
     finally:
