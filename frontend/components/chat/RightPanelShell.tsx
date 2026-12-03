@@ -225,7 +225,7 @@ export function RightPanelShell({
           if (event.key === "Escape") onClose();
         }}
         style={{ width: effectiveWidth }}
-        className="relative flex shrink-0 flex-col border-l border-line bg-surface"
+        className="relative flex shrink-0 animate-inline-panel-in flex-col border-l border-line bg-surface"
       >
         {resizeSeparator}
         {header}

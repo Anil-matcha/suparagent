@@ -4,6 +4,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -12,6 +13,29 @@ from sqlalchemy import select, update
 from app.db.models import Approval, Turn, Agent
 from app.db.transactions import begin_write
 from app.team import fence, management, notices, policy, service, setup
+from app.team.mcp_server import TOOLS as _TEAM_TOOLS
+
+_TEAM_TOOL_NAMES = frozenset(entry['name'] for entry in _TEAM_TOOLS)
+
+
+def match_acp_team_tool(*, title: str | None = None, kind: str | None = None) -> str | None:
+    """Return the team tool name when an ACP tool call targets the `team` MCP server."""
+    if kind == 'execute' or not isinstance(title, str):
+        return None
+    text = title.strip()
+    if not text or len(text) > 200:
+        return None
+    for prefix in ('mcp__team__', 'team/', 'team_'):
+        if text.startswith(prefix):
+            candidate = text[len(prefix):]
+            return candidate if candidate in _TEAM_TOOL_NAMES else None
+    if text in _TEAM_TOOL_NAMES:
+        return text
+    match = re.match(r'^([a-z_]+)\s*\(([^)]*)\)$', text, re.IGNORECASE)
+    if match and 'team' in match.group(2).lower():
+        candidate = match.group(1).lower()
+        return candidate if candidate in _TEAM_TOOL_NAMES else None
+    return None
 
 
 def canonical(value):

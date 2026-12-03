@@ -11,11 +11,13 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
   Store,
+  UsersRound,
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 import { openCommandPalette } from "@/components/shell/CommandPalette";
 import { Menu, MenuItem, MenuSeparator } from "@/components/ui/Menu";
 import { ThemeCycleButton } from "@/components/ui/ThemeToggle";
@@ -29,38 +31,50 @@ const RAIL_ITEM =
 const RAIL_ITEM_ACTIVE =
   "bg-hover text-ink ring-1 ring-inset ring-ink/[0.08] shadow-xs";
 
-/** Far-left global navigation rail for top-level workspace tools and utilities. */
-export function NavRail({
-  onSelectChat,
-  onOpenWorkflows,
-  onOpenPlanner,
-  onOpenRoutines,
-  automationsAttentionCount = 0,
-  workflowsOpen = false,
-  plannerOpen = false,
-  routinesOpen = false,
-  showApps = true,
-  onUsage,
-  onToday,
-  onApprovals,
-}: {
-  onSelectChat?: () => void;
-  onOpenWorkflows?: () => void;
-  onOpenPlanner?: () => void;
-  onOpenRoutines?: () => void;
-  automationsAttentionCount?: number;
-  workflowsOpen?: boolean;
-  plannerOpen?: boolean;
-  routinesOpen?: boolean;
-  showApps?: boolean;
-  onUsage?: () => void;
-  onToday?: () => void;
-  onApprovals?: () => void;
-}) {
+const ATTENTION_EVENT = "suparagent:automations-attention";
+
+export function publishAutomationsAttention(count: number): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<number>(ATTENTION_EVENT, { detail: count }));
+  }
+}
+
+/** Constant far-left workspace navigation rail rendered across all app views. */
+export function NavRail() {
   const t = useT();
+  const router = useRouter();
+  const pathname = usePathname() ?? "/";
+  const searchParams = useSearchParams();
   const { updateAvailable, latestVersion } = useVersionUpdate();
-  const chatActive = !workflowsOpen && !plannerOpen && !routinesOpen;
-  const hasSecondaryActions = Boolean(onUsage || onToday || onApprovals);
+  const [automationsAttention, setAutomationsAttention] = useState(0);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const next = (event as CustomEvent<number>).detail;
+      if (typeof next === "number" && Number.isFinite(next)) {
+        setAutomationsAttention(next);
+      }
+    };
+    window.addEventListener(ATTENTION_EVENT, handler);
+    return () => window.removeEventListener(ATTENTION_EVENT, handler);
+  }, []);
+
+  const view = searchParams.get("view");
+  const isTeamMap = pathname.startsWith("/team-map") || view === "team-map";
+  const isWorkflows = view === "workflows";
+  const isTasks = pathname.startsWith("/tasks") || view === "planner";
+  const isAutomations =
+    pathname.startsWith("/automations") || view === "routines" || view === "automations";
+  const isApps = pathname.startsWith("/apps");
+  const isMarketplace = pathname.startsWith("/marketplace");
+  const isDocs = pathname.startsWith("/docs");
+  const isSettings = pathname.startsWith("/settings");
+  const isChat =
+    (pathname === "/" || pathname.startsWith("/chat")) &&
+    !isTeamMap &&
+    !isWorkflows &&
+    !isTasks &&
+    !isAutomations;
 
   return (
     <nav
@@ -73,103 +87,107 @@ export function NavRail({
           content="Agents & Chats"
           description="Browse active chats and switch agents"
         >
-          <button
-            type="button"
-            onClick={onSelectChat}
+          <Link
+            href="/chat/"
             aria-label={t("sidebar.agents")}
-            aria-current={chatActive ? "page" : undefined}
-            className={cn(RAIL_ITEM, chatActive && RAIL_ITEM_ACTIVE)}
+            aria-current={isChat ? "page" : undefined}
+            className={cn(RAIL_ITEM, isChat && RAIL_ITEM_ACTIVE)}
           >
             <Bot size={18} aria-hidden="true" />
-          </button>
+          </Link>
         </Tooltip>
 
-        {onOpenWorkflows && (
-          <Tooltip
-            side="right"
-            content="Workflows"
-            description="Design and run multi-step agent pipelines"
+        <Tooltip
+          side="right"
+          content="Team Map"
+          description="Departments, live handoffs & coordination map"
+        >
+          <Link
+            href="/team-map/"
+            aria-label="Team Map"
+            aria-current={isTeamMap ? "page" : undefined}
+            className={cn(RAIL_ITEM, isTeamMap && RAIL_ITEM_ACTIVE)}
           >
-            <button
-              type="button"
-              onClick={onOpenWorkflows}
-              aria-label="Workflows"
-              aria-pressed={workflowsOpen}
-              className={cn(RAIL_ITEM, workflowsOpen && RAIL_ITEM_ACTIVE)}
-            >
-              <Workflow size={17} aria-hidden="true" />
-            </button>
-          </Tooltip>
-        )}
+            <UsersRound size={17} aria-hidden="true" />
+          </Link>
+        </Tooltip>
 
-        {onOpenPlanner && (
-          <Tooltip
-            side="right"
-            content={t("sidebar.planner")}
-            description="Manage planned tasks and scheduled items"
+        <Tooltip
+          side="right"
+          content="Workflows"
+          description="Design and run multi-step agent pipelines"
+        >
+          <Link
+            href="/chat/?view=workflows"
+            aria-label="Workflows"
+            aria-current={isWorkflows ? "page" : undefined}
+            className={cn(RAIL_ITEM, isWorkflows && RAIL_ITEM_ACTIVE)}
           >
-            <button
-              type="button"
-              onClick={onOpenPlanner}
-              aria-label={t("sidebar.planner")}
-              aria-pressed={plannerOpen}
-              className={cn(RAIL_ITEM, plannerOpen && RAIL_ITEM_ACTIVE)}
-            >
-              <CalendarCheck2 size={17} aria-hidden="true" />
-            </button>
-          </Tooltip>
-        )}
+            <Workflow size={17} aria-hidden="true" />
+          </Link>
+        </Tooltip>
 
-        {onOpenRoutines && (
-          <Tooltip
-            side="right"
-            content="Automations"
-            description={
-              automationsAttentionCount > 0
-                ? `${automationsAttentionCount} automation${automationsAttentionCount === 1 ? "" : "s"} need attention`
-                : "Scheduled routines, webhooks & triggers"
+        <Tooltip
+          side="right"
+          content={t("sidebar.planner")}
+          description="Manage planned tasks and scheduled items"
+        >
+          <Link
+            href="/tasks/"
+            aria-label={t("sidebar.planner")}
+            aria-current={isTasks ? "page" : undefined}
+            className={cn(RAIL_ITEM, isTasks && RAIL_ITEM_ACTIVE)}
+          >
+            <CalendarCheck2 size={17} aria-hidden="true" />
+          </Link>
+        </Tooltip>
+
+        <Tooltip
+          side="right"
+          content="Automations"
+          description={
+            automationsAttention > 0
+              ? `${automationsAttention} automation${automationsAttention === 1 ? "" : "s"} need attention`
+              : "Scheduled routines, webhooks & triggers"
+          }
+        >
+          <Link
+            href="/automations/"
+            aria-label={
+              automationsAttention > 0
+                ? `Automations (${automationsAttention})`
+                : "Automations"
             }
+            aria-current={isAutomations ? "page" : undefined}
+            className={cn(RAIL_ITEM, isAutomations && RAIL_ITEM_ACTIVE)}
           >
-            <button
-              type="button"
-              onClick={onOpenRoutines}
-              aria-label={
-                automationsAttentionCount > 0
-                  ? `Automations (${automationsAttentionCount})`
-                  : "Automations"
-              }
-              aria-pressed={routinesOpen}
-              className={cn(RAIL_ITEM, routinesOpen && RAIL_ITEM_ACTIVE)}
-            >
-              <CalendarClock size={17} aria-hidden="true" />
-              {automationsAttentionCount > 0 && (
-                <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger ring-2 ring-surface" />
-              )}
-            </button>
-          </Tooltip>
-        )}
+            <CalendarClock size={17} aria-hidden="true" />
+            {automationsAttention > 0 && (
+              <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger ring-2 ring-surface" />
+            )}
+          </Link>
+        </Tooltip>
 
-        {showApps && (
-          <Tooltip
-            side="right"
-            content={t("sidebar.apps")}
-            description="Launch and manage connected workspace apps"
+        <Tooltip
+          side="right"
+          content={t("sidebar.apps")}
+          description="Launch and manage connected workspace apps"
+        >
+          <Link
+            href="/apps/"
+            aria-label={t("sidebar.apps")}
+            aria-current={isApps ? "page" : undefined}
+            className={cn(RAIL_ITEM, isApps && RAIL_ITEM_ACTIVE)}
           >
-            <Link
-              href="/apps/"
-              aria-label={t("sidebar.apps")}
-              className={RAIL_ITEM}
-            >
-              <LayoutGrid size={17} aria-hidden="true" />
-            </Link>
-          </Tooltip>
-        )}
+            <LayoutGrid size={17} aria-hidden="true" />
+          </Link>
+        </Tooltip>
 
         <Menu
           side="right"
           align="start"
           tooltip="More tools"
-          tooltipDescription="Quick search, usage, today briefing & approvals"
+          tooltipDescription="Quick search, usage & approvals"
           tooltipSide="right"
           trigger={
             <button
@@ -183,26 +201,29 @@ export function NavRail({
         >
           <MenuItem
             icon={<Search size={15} />}
-            onSelect={() => openCommandPalette()}
+            onSelect={() => {
+              if (pathname.startsWith("/chat")) {
+                openCommandPalette();
+              } else {
+                router.push("/chat/");
+              }
+            }}
           >
             {t("search.label")}
           </MenuItem>
-          {hasSecondaryActions && <MenuSeparator />}
-          {onUsage && (
-            <MenuItem icon={<BarChart3 size={15} />} onSelect={onUsage}>
-              Usage
-            </MenuItem>
-          )}
-          {onToday && (
-            <MenuItem icon={<Sparkles size={15} />} onSelect={onToday}>
-              Today
-            </MenuItem>
-          )}
-          {onApprovals && (
-            <MenuItem icon={<ShieldCheck size={15} />} onSelect={onApprovals}>
-              Approvals
-            </MenuItem>
-          )}
+          <MenuSeparator />
+          <MenuItem
+            icon={<BarChart3 size={15} />}
+            onSelect={() => router.push("/chat/?panel=usage")}
+          >
+            Usage
+          </MenuItem>
+          <MenuItem
+            icon={<ShieldCheck size={15} />}
+            onSelect={() => router.push("/settings/approvals/")}
+          >
+            Approvals
+          </MenuItem>
         </Menu>
       </div>
 
@@ -217,7 +238,8 @@ export function NavRail({
           <Link
             href="/marketplace/"
             aria-label="Marketplace"
-            className={RAIL_ITEM}
+            aria-current={isMarketplace ? "page" : undefined}
+            className={cn(RAIL_ITEM, isMarketplace && RAIL_ITEM_ACTIVE)}
           >
             <Store size={17} aria-hidden="true" />
           </Link>
@@ -231,7 +253,8 @@ export function NavRail({
           <Link
             href="/docs/"
             aria-label="Help & Docs"
-            className={RAIL_ITEM}
+            aria-current={isDocs ? "page" : undefined}
+            className={cn(RAIL_ITEM, isDocs && RAIL_ITEM_ACTIVE)}
           >
             <HelpCircle size={17} aria-hidden="true" />
           </Link>
@@ -250,7 +273,8 @@ export function NavRail({
           <Link
             href="/settings/"
             aria-label={t("sidebar.settings")}
-            className={RAIL_ITEM}
+            aria-current={isSettings ? "page" : undefined}
+            className={cn(RAIL_ITEM, isSettings && RAIL_ITEM_ACTIVE)}
           >
             <Settings size={17} aria-hidden="true" />
             {updateAvailable && (

@@ -578,9 +578,10 @@ class _AcpTurn:
         return f"{default} {tail}".strip() if tail else default
 
     def _mcp_servers(self) -> list[dict]:
-        """Stdio MCP servers attached to an ACP session (memory, pages, and native desktop)."""
+        """Stdio MCP servers attached to an ACP session (team, memory, pages, data, native desktop)."""
         servers = []
         pairs = [
+            ("team", self.ctx.team_launch),
             (memory_bridge.SERVER, self.ctx.memory_launch),
             (pages_bridge.SERVER, self.ctx.pages_launch),
             (data_bridge.SERVER, self.ctx.data_launch),
@@ -698,7 +699,15 @@ class _AcpTurn:
             tool_name = str(update.get("kind") or "tool")
             summary = str(title)[:200]
             stored_input = raw
-            if getattr(self.ctx.computer, "provider", None) == "native":
+            matched_team = None
+            if self.ctx.team_launch is not None:
+                from app.team.bridge import match_acp_team_tool
+                matched_team = match_acp_team_tool(title=title, kind=update.get("kind"))
+            if matched_team:
+                from app.services.local_claude_stream import summarize_tool
+                tool_name = f"mcp__team__{matched_team}"
+                summary = summarize_tool(tool_name, raw)
+            elif getattr(self.ctx.computer, "provider", None) == "native":
                 from app.computers import native as native_computer
                 from app.computers.policy import COMPUTER_TOOL_PREFIX
                 matched = native_computer.match_acp_native_tool(title=title, kind=update.get("kind"))
@@ -786,12 +795,18 @@ class _AcpTurn:
             # Safe DuckDB workspace query/show/describe (data_bridge.py): no card.
             self.rpc.respond(rid, payload(True))
             return
-        if not self.tools or self.mode == "plan":
+        title = call.get("title") if isinstance(call.get("title"), str) else None
+        matched_team = None
+        if self.ctx.team_launch is not None:
+            from app.team.bridge import match_acp_team_tool
+            matched_team = match_acp_team_tool(title=title, kind=kind)
+        if matched_team is None and (not self.tools or self.mode == "plan"):
             self.rpc.respond(rid, payload(False))
             return
         locations = [loc.get("path") for loc in call.get("locations") or [] if isinstance(loc, dict)]
         if (
-            self.mode == "accept_edits"
+            matched_team is None
+            and self.mode == "accept_edits"
             and kind == "edit"
             and locations
             and all(_inside(path, self.workspace) for path in locations)
@@ -800,12 +815,17 @@ class _AcpTurn:
             self.rpc.respond(rid, payload(True))
             return
         command = raw.get("command") or raw.get("command_line") or raw.get("CommandLine") or raw.get("cmd") or raw.get("Cmd")
-        title = call.get("title") if isinstance(call.get("title"), str) else None
         matched_native = None
-        if getattr(self.ctx.computer, "provider", None) == "native":
+        if matched_team is None and getattr(self.ctx.computer, "provider", None) == "native":
             from app.computers import native as native_computer
             matched_native = native_computer.match_acp_native_tool(title=title, kind=kind)
-        if matched_native:
+        if matched_team:
+            from app.services.local_claude_stream import summarize_tool
+            tool = f"mcp__team__{matched_team}"
+            tool_input = raw
+            approval_kind = "other"
+            title = summarize_tool(tool, tool_input)
+        elif matched_native:
             from app.computers import native as native_computer
             from app.computers.policy import COMPUTER_TOOL_PREFIX, NATIVE_READ
             tool = COMPUTER_TOOL_PREFIX + matched_native

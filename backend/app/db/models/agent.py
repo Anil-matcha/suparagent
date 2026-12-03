@@ -123,6 +123,8 @@ class Agent(Base):
     )
     team_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     delegation_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=expression.true())
+    is_department_lead: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=expression.false())
+    managed_sections: Mapped[list | None] = mapped_column(JSONValue, nullable=True)
     created_by_agent_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     instructions_reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

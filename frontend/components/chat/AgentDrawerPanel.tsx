@@ -27,6 +27,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { AgentSettingsAccordion } from "./AgentSettingsSidePanel";
+import type { AgentInspectorSectionId } from "@/lib/agent-inspector-sections";
 import { BrowserPanel } from "./BrowserPanel";
 import { DataPanel } from "./DataPanel";
 import { RightPanelShell } from "./RightPanelShell";
@@ -53,6 +54,7 @@ export function AgentDrawerPanel({
   selectedThreadId,
   inline,
   initialTab = "details",
+  requestedSection = null,
   screenContent,
   onNewChat,
   onStartFresh,
@@ -71,6 +73,7 @@ export function AgentDrawerPanel({
   selectedThreadId: number | null;
   inline: boolean;
   initialTab?: DrawerTab;
+  requestedSection?: { id: AgentInspectorSectionId; nonce: number } | null;
   screenContent: ReactNode;
   onNewChat: (agentId: number) => void;
   onStartFresh?: () => void;
@@ -84,7 +87,13 @@ export function AgentDrawerPanel({
 }) {
   const t = useT();
   const toast = useToast();
-  const [view, setView] = useState<"tabs" | "settings">("tabs");
+  const reqKey = requestedSection ? `${requestedSection.id}:${requestedSection.nonce}` : "";
+  const [view, setView] = useState<"tabs" | "settings">(reqKey ? "settings" : "tabs");
+  const [prevReqKey, setPrevReqKey] = useState(reqKey);
+  if (reqKey && reqKey !== prevReqKey) {
+    setPrevReqKey(reqKey);
+    if (view !== "settings") setView("settings");
+  }
   const [tab, setTab] = useState<DrawerTab>(initialTab);
   const [computerSub, setComputerSub] = useState<"screen" | "browser" | "routines">("screen");
   const [convSearchOpen, setConvSearchOpen] = useState(false);
@@ -209,6 +218,7 @@ export function AgentDrawerPanel({
           agent={agent}
           agents={agents}
           engines={engines}
+          requestedSection={requestedSection}
           onOpenFiles={onOpenFiles}
           onChanged={onChanged}
           topSlot={

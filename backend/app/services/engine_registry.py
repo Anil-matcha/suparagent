@@ -276,6 +276,16 @@ class EngineRegistry:
         else:
             self._cache.pop(engine_id, None)
 
+    async def refresh_models(self, engine_id: str) -> dict:
+        """Re-discover live models for one engine (clearing any adapter model cache) and re-probe its status."""
+        adapter = self.get(engine_id)
+        await self.runtime.prepare_adapter(engine_id, adapter)
+        hook = getattr(adapter, "refresh_models", None)
+        if callable(hook):
+            await hook()
+        self.forget(engine_id)
+        return (await self.describe(refresh=True, only=engine_id))[0]
+
     async def _probe(self, engine_id: str, adapter, refresh: bool) -> EngineProbe:
         loop = asyncio.get_running_loop()
         cached = self._cache.get(engine_id)

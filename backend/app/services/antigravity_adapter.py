@@ -19,7 +19,7 @@ from app.services import antigravity_runtime as runtime
 from app.services import local_claude_runner
 from app.services.acp_adapter import AcpAdapter, InvalidConfig, _initialize_params, normalize_effort
 from app.services.engine_registry import check_model_id
-from app.services.provider_adapter import EngineProbe, ModelOption, TurnOutcome
+from app.services.provider_adapter import Capabilities, EngineProbe, ModelOption, TurnOutcome
 from app.services.stdio_rpc import StdioRpc
 
 AUTH_PREFIX = "Open the following link to authenticate the ACP server: "
@@ -205,6 +205,16 @@ def catalog(session):
 class AntigravityAdapter(AcpAdapter):
     key = "antigravity"
     label = "Google Gemini (Antigravity)"
+    capabilities = Capabilities(
+        tools=True,
+        approvals=True,
+        mcp=True,
+        images=False,
+        resume=True,
+        computers=False,
+        native_desktop=True,
+        memory_tools=True,
+    )
     preset = True
     custom_models = False
     resume_method = "session/resume"
@@ -301,7 +311,11 @@ class AntigravityAdapter(AcpAdapter):
 
     async def configure_session(self, call, session_id, session, ctx):
         wanted = "default"
-        if getattr(ctx, "approval_mode", None) == "full_access" and getattr(ctx, "computer", None) is None:
+        if (
+            getattr(ctx, "approval_mode", None) == "full_access"
+            and getattr(ctx, "computer", None) is None
+            and getattr(ctx, "team_launch", None) is None
+        ):
             mode_opt = option(session or {}, "mode")
             choices = {
                 o.get("value")
@@ -468,6 +482,22 @@ class AntigravityAdapter(AcpAdapter):
             path.chmod(0o600)
         finally:
             await rpc.close(grace_seconds=self.exit_grace_seconds)
+
+    async def refresh_models(self):
+        config = self.config or {}
+        if not runtime.installed() or not authenticated(config):
+            return
+        if self.task and not self.task.done():
+            raise InvalidConfig("Wait for Antigravity setup to finish.")
+        async with self.lock:
+            if not authenticated(config):
+                return
+            try:
+                await self.discover(config)
+            except InvalidConfig:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise InvalidConfig("Could not refresh Antigravity models right now.") from exc
 
     async def validate_runtime(self, binary):
         with tempfile.TemporaryDirectory(prefix=".verify-", dir=runtime.data_root(), ignore_cleanup_errors=True) as temporary:

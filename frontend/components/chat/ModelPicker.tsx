@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Check,
@@ -24,6 +25,8 @@ export interface ModelPickerProps {
   selectedModel: string | null;
   selectedEffort?: string | null;
   isNewThread?: boolean;
+  hideThreadScope?: boolean;
+  placement?: "up-start" | "down-end";
   onChange: (provider: string, model: string | null, effort?: string | null, scope?: "thread" | "default") => void;
   onEnginesRefreshed?: (engines: Engine[]) => void;
   disabled?: boolean;
@@ -114,6 +117,8 @@ export function ModelPicker({
   selectedModel,
   selectedEffort,
   isNewThread = false,
+  hideThreadScope = false,
+  placement = "up-start",
   onChange,
   onEnginesRefreshed,
   disabled = false,
@@ -123,51 +128,132 @@ export function ModelPicker({
   const [search, setSearch] = useState("");
   const [activeRailEngineId, setActiveRailEngineId] = useState<string>(selectedProvider);
   const [usageReport, setUsageReport] = useState<EngineUsageReport | null>(null);
+  const [engineOverrides, setEngineOverrides] = useState<Record<string, Engine>>({});
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [threadScope, setThreadScope] = useState<"thread" | "default">(isNewThread ? "default" : "thread");
 
   const popoverRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [floatingStyle, setFloatingStyle] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    maxHeight: number;
+    openUp: boolean;
+  } | null>(null);
+
+  const resolvedEngines = useMemo(
+    () => engines.map((eng) => engineOverrides[eng.id] ?? eng),
+    [engines, engineOverrides],
+  );
 
   // Selected engine & model details
-  const activeEngine = engines.find((e) => e.id === selectedProvider) ?? engines[0];
+  const activeEngine = resolvedEngines.find((e) => e.id === selectedProvider) ?? resolvedEngines[0];
   const activeModelId = selectedModel ?? activeEngine?.default_model ?? activeEngine?.models[0]?.id ?? null;
   const activeModelObj = activeEngine?.models.find((m) => m.id === activeModelId);
 
   // The engine currently viewed in the right pane (from left rail selection)
-  const viewedEngine = engines.find((e) => e.id === activeRailEngineId) ?? activeEngine;
+  const viewedEngine = resolvedEngines.find((e) => e.id === activeRailEngineId) ?? activeEngine;
+  const targetUsageEngineId = viewedEngine?.id ?? selectedProvider;
 
-  // Real usage limits: query for active rail engine or selected provider
-  const fetchUsageLimits = () => {
-    api.getEngineUsageLimits(selectedProvider)
-      .then((rep) => setUsageReport(rep))
-      .catch(() => setUsageReport(null));
-  };
-
+  // Real usage limits: query for the currently viewed provider
   useEffect(() => {
-    fetchUsageLimits();
-  }, [selectedProvider, open]);
+    if (!open || !targetUsageEngineId) return;
+    let cancelled = false;
+    api
+      .getEngineUsageLimits(targetUsageEngineId)
+      .then((rep) => {
+        if (!cancelled) setUsageReport(rep);
+      })
+      .catch(() => {
+        if (!cancelled) setUsageReport(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUsageEngineId, open]);
 
   const handleRefreshEngines = async () => {
+    const targetId = viewedEngine?.id ?? selectedProvider;
     setRefreshing(true);
+    setRefreshError(null);
     try {
-      const next = await api.getEngines(true);
-      onEnginesRefreshed?.(next);
-      fetchUsageLimits();
-    } catch {
-      // ignore
+      const [engineRes, usageRes] = await Promise.allSettled([
+        api.refreshEngineModels(targetId),
+        api.getEngineUsageLimits(targetId, true),
+      ]);
+      if (engineRes.status === "fulfilled") {
+        const updated = engineRes.value;
+        const nextOverrides = { ...engineOverrides, [updated.id]: updated };
+        setEngineOverrides(nextOverrides);
+        const merged = engines.some((e) => e.id === updated.id)
+          ? engines.map((e) => nextOverrides[e.id] ?? e)
+          : [...engines, updated];
+        onEnginesRefreshed?.(merged);
+      } else {
+        setRefreshError("Refresh failed");
+      }
+      if (usageRes.status === "fulfilled") {
+        setUsageReport(usageRes.value);
+      }
     } finally {
       setRefreshing(false);
     }
   };
 
+  useLayoutEffect(() => {
+    if (!open || placement !== "down-end") return;
+    const update = () => {
+      const rect = popoverRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const openUp = spaceBelow < 360 && spaceAbove > spaceBelow;
+      const maxHeight = Math.min(540, Math.max(220, Math.floor((openUp ? spaceAbove : spaceBelow) - 8)));
+      const right = Math.max(12, window.innerWidth - rect.right);
+      if (openUp) {
+        setFloatingStyle({
+          bottom: Math.max(12, window.innerHeight - rect.top + 8),
+          right,
+          maxHeight,
+          openUp: true,
+        });
+      } else {
+        setFloatingStyle({
+          top: Math.max(12, rect.bottom + 8),
+          right,
+          maxHeight,
+          openUp: false,
+        });
+      }
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open, placement]);
+
   // Click outside to close
   useEffect(() => {
     if (!open) return;
     const handleDown = (event: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
-        setOpen(false);
+      const target = event.target as Node;
+      if (
+        popoverRef.current?.contains(target) ||
+        dialogRef.current?.contains(target)
+      ) {
+        return;
       }
+      // Keep open when clicking a Radix submenu portal (e.g. effort dropdown)
+      if ((event.target as HTMLElement | null)?.closest("[data-radix-popper-content-wrapper]")) {
+        return;
+      }
+      setOpen(false);
     };
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
@@ -295,7 +381,7 @@ export function ModelPicker({
 
   // Rail engines categorized
   const cloudEngines = useMemo(() => {
-    return engines.filter(
+    return resolvedEngines.filter(
       (e) =>
         e.id === "openai_compat" ||
         e.id === "claude" ||
@@ -304,7 +390,7 @@ export function ModelPicker({
         e.id === "codex" ||
         e.id === "cursor"
     );
-  }, [engines]);
+  }, [resolvedEngines]);
 
   return (
     <div ref={popoverRef} className="relative inline-block text-left">
@@ -347,13 +433,33 @@ export function ModelPicker({
         />
       </button>
 
-      {/* Upward Dropdown Popover */}
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Model picker"
-          className="absolute bottom-full left-0 mb-2 w-[340px] sm:w-[380px] max-h-[580px] origin-bottom-left rounded-2xl border border-line bg-raised shadow-2xl backdrop-blur-md z-50 flex flex-col overflow-hidden text-xs text-ink transition-all duration-150 animate-in fade-in zoom-in-95"
-        >
+      {/* Dropdown Popover */}
+      {open && (() => {
+        const dialogNode = (
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-label="Model picker"
+            style={
+              placement === "down-end" && floatingStyle
+                ? {
+                    ...(floatingStyle.top !== undefined ? { top: floatingStyle.top } : {}),
+                    ...(floatingStyle.bottom !== undefined ? { bottom: floatingStyle.bottom } : {}),
+                    right: floatingStyle.right,
+                    maxHeight: floatingStyle.maxHeight,
+                  }
+                : undefined
+            }
+            className={cn(
+              "z-50 flex animate-pop-in flex-col overflow-hidden rounded-2xl border border-line bg-raised text-xs text-ink shadow-2xl backdrop-blur-md",
+              placement === "down-end"
+                ? cn(
+                    "fixed w-[min(360px,calc(100vw-2rem))]",
+                    floatingStyle?.openUp ? "origin-bottom-right" : "origin-top-right",
+                  )
+                : "absolute bottom-full left-0 mb-2 max-h-[580px] w-[340px] sm:w-[380px] origin-bottom-left",
+            )}
+          >
           {/* Top Section: Real Usage Limits Card */}
           {usageReport && usageReport.windows.length > 0 && (
             <div className="border-b border-line/60 bg-inset/30 p-3 shrink-0">
@@ -391,6 +497,7 @@ export function ModelPicker({
           )}
 
           {/* Thread Scope Toggle */}
+          {!hideThreadScope && (
           <div className="border-b border-line/60 bg-inset/15 px-3 py-2 shrink-0">
             <div className="flex items-center gap-1.5">
               <button
@@ -424,9 +531,10 @@ export function ModelPicker({
                 : "Applies to this thread and becomes the default for new threads."}
             </p>
           </div>
+          )}
 
           {/* Main 2-Column Split: Left Rail + Right Content */}
-          <div className="flex flex-1 min-h-[280px] max-h-[360px] overflow-hidden">
+          <div className="flex min-h-[160px] flex-1 overflow-hidden">
             {/* Left Vertical Provider Rail */}
             <div className="flex w-14 shrink-0 flex-col items-center gap-1.5 border-r border-line/60 bg-inset/20 p-1.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
               <span className="text-[9px] uppercase tracking-wider text-muted font-semibold mt-1">Cloud</span>
@@ -487,7 +595,9 @@ export function ModelPicker({
                       onClick={() => void handleRefreshEngines()}
                       disabled={refreshing}
                       title="Refresh models and status"
-                      className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:text-ink cursor-pointer"
+                      aria-label="Refresh models and status"
+                      aria-busy={refreshing}
+                      className="flex size-5 shrink-0 items-center justify-center rounded text-muted hover:text-ink cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw size={12} className={cn(refreshing && "animate-spin")} />
                     </button>
@@ -505,9 +615,15 @@ export function ModelPicker({
                 </div>
 
                 {/* Real User Email if reported */}
-                {viewedEngine.id === selectedProvider && usageReport?.user_email && (
-                  <span className="truncate text-[11px] text-muted">
-                    {usageReport.user_email}
+                {usageReport?.user_email &&
+                  (usageReport.engine === viewedEngine.id || viewedEngine.id === selectedProvider) && (
+                    <span className="truncate text-[11px] text-muted">
+                      {usageReport.user_email}
+                    </span>
+                  )}
+                {refreshError && (
+                  <span className="truncate text-[11px] text-danger">
+                    {refreshError}
                   </span>
                 )}
               </div>
@@ -649,7 +765,11 @@ export function ModelPicker({
             </Link>
           </div>
         </div>
-      )}
+        );
+        return placement === "down-end" && typeof document !== "undefined"
+          ? createPortal(dialogNode, document.body)
+          : dialogNode;
+      })()}
     </div>
   );
 }

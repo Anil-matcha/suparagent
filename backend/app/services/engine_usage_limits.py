@@ -82,11 +82,12 @@ async def _get_antigravity_access_token(token_file: Path) -> str | None:
     return None
 
 
-async def get_antigravity_usage_limits() -> dict[str, Any] | None:
+async def get_antigravity_usage_limits(*, refresh: bool = False) -> dict[str, Any] | None:
     now = time.time()
-    cached = _USAGE_CACHE.get("antigravity")
-    if cached and cached[1] > now:
-        return cached[0]
+    if not refresh:
+        cached = _USAGE_CACHE.get("antigravity")
+        if cached and cached[1] > now:
+            return cached[0]
 
     token_file = _find_antigravity_token_file()
     if not token_file:
@@ -218,7 +219,7 @@ async def get_antigravity_usage_limits() -> dict[str, Any] | None:
     return report
 
 
-async def get_engine_usage_limits(engine_id: str) -> dict[str, Any] | None:
+async def get_engine_usage_limits(engine_id: str, *, refresh: bool = False) -> dict[str, Any] | None:
     """Return real usage limits for the given engine if it reports them.
 
     Returns None if the engine is unsupported, not signed in, or reports no
@@ -226,6 +227,6 @@ async def get_engine_usage_limits(engine_id: str) -> dict[str, Any] | None:
     """
     id_lower = engine_id.lower()
     if "antigravity" in id_lower or "gemini" in id_lower or "google" in id_lower:
-        return await get_antigravity_usage_limits()
+        return await get_antigravity_usage_limits(refresh=refresh)
     # Other engines (local, api keys, unsigned-in CLIs) report no usage limits
     return None

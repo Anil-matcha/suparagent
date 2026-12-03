@@ -273,21 +273,24 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
       .join(" ");
 
     const combinedClasses = `${className || ""} ${containerClassName || ""}`;
-    const hasCustomWidth = /(?:^|\s)(?:[a-z0-9-]+:)?w-/.test(combinedClasses);
+    const wantsFullWidth = /\bw-full\b/.test(combinedClasses);
+    const hasCustomWidth = !wantsFullWidth && /(?:^|\s)(?:[a-z0-9-]+:)?w-/.test(combinedClasses);
     const isExplicitAuto = /\bw-(?:auto|fit|36|48|56|64)\b/.test(combinedClasses);
     const isFlexGrow = /\bflex-1\b/.test(combinedClasses);
 
     return (
       <div
         className={cn(
-          "relative inline-flex",
-          isFlexGrow
-            ? "flex-1 min-w-0"
+          "relative",
+          wantsFullWidth
+            ? "flex w-full"
+            : isFlexGrow
+            ? "inline-flex flex-1 min-w-0"
             : hasCustomWidth
-            ? "max-w-full"
+            ? "inline-flex max-w-full"
             : isExplicitAuto
-            ? "w-auto max-w-full"
-            : "w-full",
+            ? "inline-flex w-auto max-w-full"
+            : "flex w-full",
           containerClasses,
           containerClassName
         )}

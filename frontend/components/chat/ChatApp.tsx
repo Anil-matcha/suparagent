@@ -35,7 +35,7 @@ import { WaitingRoutineQuestions } from "./WaitingRoutineQuestions";
 import { NeedsYouCard } from "./NeedsYouCard";
 import { ChatHeader } from "./ChatHeader";
 import { CommandPalette } from "@/components/shell/CommandPalette";
-import { NavRail } from "@/components/shell/NavRail";
+import { publishAutomationsAttention } from "@/components/shell/NavRail";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { ICON_RAIL_WIDTH, SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
 import { NAV_RAIL_WIDTH, clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
@@ -96,6 +96,7 @@ import { WorkspacePanel } from "./WorkspacePanel";
 import { InboxPanel } from "@/components/inbox/InboxPanel";
 import { AgentDrawerPanel } from "./AgentDrawerPanel";
 import { AgentSettingsSidePanel } from "./AgentSettingsSidePanel";
+import { AGENT_INSPECTOR_SECTIONS, type AgentInspectorSectionId } from "@/lib/agent-inspector-sections";
 import { useWorkspaceTab } from "@/lib/use-workspace-tab";
 
 const LIST_REFRESH_MS = 15_000;
@@ -495,7 +496,11 @@ export function ChatApp() {
     api
       .listRoutines()
       .then((list) => {
-        if (!cancelled) setAutomationsAttention(attentionCountForRoutines(list));
+        if (!cancelled) {
+          const count = attentionCountForRoutines(list);
+          setAutomationsAttention(count);
+          publishAutomationsAttention(count);
+        }
       })
       .catch(() => {});
     return () => {
@@ -1775,7 +1780,7 @@ export function ChatApp() {
   }
 
   return (
-    <div className="relative flex h-dvh">
+    <div className="relative flex h-full min-h-0">
       <a
         href="#conversation"
         className="sr-only z-50 rounded-field bg-raised px-3 py-2 text-sm font-medium text-ink shadow-lg focus:not-sr-only focus:absolute focus:left-3 focus:top-3"
@@ -1784,43 +1789,23 @@ export function ChatApp() {
       </a>
       {ready && <CommandPalette agents={agents} threads={threads} onNewChat={startChat} />}
       {sidebarInline ? (
-        <>
-          <NavRail
-            onSelectChat={() => {
-              setRoutinesOpen(false);
-              setPlannerOpen(false);
-              setWorkflowsOpen(false);
-            }}
-            onOpenWorkflows={ready && fullAccess && agents !== null ? () => setWorkflowsOpen(true) : undefined}
-            onOpenPlanner={ready && fullAccess && agents !== null ? () => setPlannerOpen(true) : undefined}
-            onOpenRoutines={ready && fullAccess && agents !== null ? () => setRoutinesOpen(true) : undefined}
-            automationsAttentionCount={automationsAttention}
-            workflowsOpen={workflowsOpen}
-            plannerOpen={plannerOpen}
-            routinesOpen={routinesOpen}
-            showApps={fullAccess}
-            onUsage={ready && fullAccess ? () => setPanel("usage") : undefined}
-            onToday={ready && fullAccess ? () => void refreshToday() : undefined}
-            onApprovals={ready && fullAccess ? () => setApprovalsOpen(true) : undefined}
+        <aside
+          ref={sidebarRef}
+          suppressHydrationWarning
+          style={{ width: sidebarDensity === "icons" ? ICON_RAIL_WIDTH : clampedSidebarWidth }}
+          className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-150"
+        >
+          {sidebar}
+          <SidebarResizeHandle
+            sidebarRef={sidebarRef}
+            width={clampedSidebarWidth}
+            rightPanelOpen={rightSidebarVisible}
+            navRailWidth={NAV_RAIL_WIDTH}
+            iconRail={sidebarDensity === "icons"}
+            onIconRailChange={(icons) => saveSidebarDensity(icons ? "icons" : "comfortable")}
+            onWidthChange={setSidebarWidth}
           />
-          <aside
-            ref={sidebarRef}
-            suppressHydrationWarning
-            style={{ width: sidebarDensity === "icons" ? ICON_RAIL_WIDTH : clampedSidebarWidth }}
-            className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-150"
-          >
-            {sidebar}
-            <SidebarResizeHandle
-              sidebarRef={sidebarRef}
-              width={clampedSidebarWidth}
-              rightPanelOpen={rightSidebarVisible}
-              navRailWidth={NAV_RAIL_WIDTH}
-              iconRail={sidebarDensity === "icons"}
-              onIconRailChange={(icons) => saveSidebarDensity(icons ? "icons" : "comfortable")}
-              onWidthChange={setSidebarWidth}
-            />
-          </aside>
-        </>
+        </aside>
       ) : (
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} label={t("shell.conversations")}>{sidebar}</Drawer>
       )}
@@ -1902,7 +1887,17 @@ export function ChatApp() {
           onClose={() => setApprovalsOpen(false)}
         />
       )}
-      {teamOpen && agents !== null && <TeamPanel agents={agents} onClose={() => setTeamOpen(false)} onChanged={() => setAgentTick(value => value + 1)} />}
+      {teamOpen && agents !== null && (
+        <TeamPanel
+          agents={agents}
+          onClose={() => setTeamOpen(false)}
+          onChanged={() => setAgentTick(value => value + 1)}
+          onOpenMap={() => {
+            setTeamOpen(false);
+            router.push("/team-map/");
+          }}
+        />
+      )}
       {routinesOpen && agents !== null && (
         <RoutinesPanel
           key={params.get("routine")}
@@ -2214,6 +2209,10 @@ export function ChatApp() {
               onOpenBrowser={() => setWorkspaceTab("browser")}
             />
           );
+          const urlSecRaw = params.get("section");
+          const urlSec = AGENT_INSPECTOR_SECTIONS.some((s) => s.id === urlSecRaw)
+            ? ({ id: urlSecRaw as AgentInspectorSectionId, nonce: 1 } as const)
+            : null;
           if (interfaceMode === "simple") {
             return (
               <AgentDrawerPanel
@@ -2224,6 +2223,7 @@ export function ChatApp() {
                 threads={threads ?? []}
                 selectedThreadId={threadId}
                 inline={inspectorInline}
+                requestedSection={urlSec}
                 screenContent={screenEl}
                 onNewChat={(id) => startChat(id)}
                 onStartFresh={() => startChat(targetAgent.id)}
@@ -2247,6 +2247,7 @@ export function ChatApp() {
               agents={choosable}
               engines={engines ?? []}
               inline={inspectorInline}
+              requestedSection={urlSec}
               onSelectAgent={(id) => setInspectedAgentId(id)}
               onOpenWorkspace={() => setPanel("computer")}
               onOpenModalEditor={(agent) => {
@@ -2255,6 +2256,7 @@ export function ChatApp() {
                 setAgentsOpen(true);
               }}
               onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
+              onEnginesRefreshed={setEngines}
               onChanged={() => setAgentTick((n) => n + 1)}
               onClose={() => setPanel(null)}
             />

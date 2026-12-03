@@ -203,6 +203,8 @@ class AgentCreateRequest(BaseModel):
     reply_style: ReplyStyle = "default"
     check_work: CheckWorkConfig | None = None
     cache_keep_warm: bool | None = None
+    is_department_lead: bool = False
+    managed_sections: list[str] | None = None
 
     @field_validator("tool_scope")
     @classmethod
@@ -282,6 +284,8 @@ class AgentUpdateRequest(BaseModel):
     reply_style: ReplyStyle | None = None
     check_work: CheckWorkConfig | None = None
     cache_keep_warm: bool | None = None
+    is_department_lead: bool | None = None
+    managed_sections: list[str] | None = None
     archived: bool | None = None
 
     @field_validator("tool_scope")
@@ -372,6 +376,8 @@ class AgentResponse(BaseModel):
     # run on this machine. Manage it under /agents/{id}/computer.
     team_id: int | None = None
     delegation_enabled: bool = True
+    is_department_lead: bool = False
+    managed_sections: list[str] | None = None
     created_by_agent_id: int | None = None
     instructions_reviewed_at: datetime | None = None
     computer_id: int | None = None

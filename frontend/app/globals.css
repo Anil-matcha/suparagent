@@ -123,6 +123,8 @@ html {
   --animate-sheet-in: sheet-in var(--dur-base) var(--ease-ui);
   --animate-drawer-in: drawer-in var(--dur-base) var(--ease-ui);
   --animate-inspector-in: inspector-in var(--dur-base) var(--ease-ui);
+  --animate-inline-panel-in: inline-panel-in 0.22s var(--ease-ui);
+  --animate-accordion-in: accordion-in 0.18s var(--ease-ui);
 }
 
 /* Existing `dark:` classes follow the chosen theme, not only the operating system. */
@@ -156,6 +158,14 @@ html {
 }
 @keyframes sheet-in {
   from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes inline-panel-in {
+  from { opacity: 0; margin-right: -260px; transform: translateX(18px); }
+  to { opacity: 1; margin-right: 0; transform: none; }
+}
+@keyframes accordion-in {
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
 }
 
