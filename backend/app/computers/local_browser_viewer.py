@@ -522,7 +522,17 @@ class Session:
             backend_node_id = message.get("backendNodeId")
             files = message.get("files")
             if isinstance(backend_node_id, int) and isinstance(files, list):
-                safe_files = [str(f) for f in files if isinstance(f, str)]
+                # Only files the viewer uploaded through /browser/upload may be attached; never arbitrary host paths.
+                uploads = (self.download_dir.parent / "uploads").resolve() if self.download_dir else None
+                safe_files = []
+                for f in files:
+                    if not isinstance(f, str) or uploads is None:
+                        continue
+                    try:
+                        if Path(f).resolve().is_relative_to(uploads):
+                            safe_files.append(f)
+                    except (OSError, ValueError):
+                        continue
                 await self.command("DOM.setFileInputFiles", {"backendNodeId": backend_node_id, "files": safe_files})
             return None
         if isinstance(message, dict) and message.get("t") == "viewport":

@@ -131,6 +131,11 @@ export function DataChart({ agentId, cardId, spec, rowCount, theme, revision, in
       candidateResult = await embed(candidate, bound as Parameters<typeof embed>[1], {
         actions: false,
         renderer: "canvas",
+        // Chart data is bound from the card's SQL rows; an agent-written spec must not make the browser fetch URLs.
+        loader: {
+          http: () => Promise.reject(new Error("External chart URLs are blocked")),
+          file: () => Promise.reject(new Error("External chart URLs are blocked")),
+        } as unknown as NonNullable<Parameters<typeof embed>[2]>["loader"],
         config: chartConfig(theme, inline) as Parameters<typeof embed>[2] extends infer O
           ? O extends { config?: infer C }
             ? C

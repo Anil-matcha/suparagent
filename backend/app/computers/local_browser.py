@@ -356,7 +356,7 @@ def _kill_orphans_for_profile(profile: Path) -> None:
             )
             subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, timeout=10)
         else:
-            subprocess.run(["pkill", "-9", "-f", f"--user-data-dir={target}"], capture_output=True, timeout=5)
+            subprocess.run(["pkill", "-9", "-f", "--", re.escape(f"--user-data-dir={target}")], capture_output=True, timeout=5)
     except Exception:
         pass
     time.sleep(0.2)

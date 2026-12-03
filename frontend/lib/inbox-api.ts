@@ -37,6 +37,10 @@ export function openInboxStream(onEvent: () => void): () => void {
   const handle = () => onEvent();
   source.addEventListener("inbox.changed", handle);
   source.addEventListener("task.changed", handle);
+  // A closed source (e.g. 401) would otherwise reconnect forever; the poll keeps the inbox fresh.
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) source.close();
+  };
   return () => {
     source.removeEventListener("inbox.changed", handle);
     source.removeEventListener("task.changed", handle);

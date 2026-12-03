@@ -230,8 +230,8 @@ export function BrowserPanel({
           if (message.kind === "size") {
             size.current = message.size;
             if (canvasRef.current) {
-              canvasRef.current.width = message.size.w;
-              canvasRef.current.height = message.size.h;
+              canvasRef.current.width = Math.min(message.size.w, 8192);
+              canvasRef.current.height = Math.min(message.size.h, 8192);
             }
           } else if (message.kind === "refused") {
             setError(message.text);
