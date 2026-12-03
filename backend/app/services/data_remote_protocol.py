@@ -63,6 +63,9 @@ PANEL_OPS = (
     # Added by the hosted backend (data_remote.py): the sheet (cards) lives in the box next to data.duckdb, so the
     # Data tab reads and edits it through these. Shapes are documented in data_remote.py.
     "sheet", "card_patch", "card_delete", "card_image",
+    # Reconcile: the control plane sends the ids of the agents that still exist; the helper moves any other agent's
+    # folder to a trash folder (purged after a week). This is what catches a delete made while the sandbox was down.
+    "retain_agents",
 )
 OPS = frozenset(TOOL_OPS + PANEL_OPS)
 

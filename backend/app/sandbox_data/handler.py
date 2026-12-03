@@ -228,6 +228,54 @@ def _stop(request_id: str) -> None:
             pass
 
 
+RETAIN_MIN_AGE_SECONDS = 10 * 60
+TRASH_KEEP_SECONDS = 7 * 24 * 3600
+
+
+async def _retain_agents(home: Path, agent_ids: Any) -> dict[str, Any]:
+    """Move the folder of every agent not in `agent_ids` to `<home>/.trash/agents/<id>-<time>`, and purge trash older
+    than a week. Folders touched in the last few minutes are left alone, so an agent that was just created (and not yet
+    in the control plane's list) is never swept. A missing or malformed list does nothing."""
+    import shutil
+    import time
+
+    if not isinstance(agent_ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in agent_ids):
+        raise DataFailure(code="invalid_input", message="agent_ids must be a list of integers.")
+    live = set(agent_ids)
+    now = time.time()
+    moved: list[int] = []
+    agents = home / "agents"
+    trash = home / ".trash" / "agents"
+    if agents.is_dir():
+        for folder in agents.iterdir():
+            if not (folder.is_dir() and folder.name.isdigit()) or int(folder.name) in live:
+                continue
+            try:
+                newest = max([folder.stat().st_mtime] + [f.stat().st_mtime for f in folder.iterdir()])
+            except OSError:
+                continue
+            if now - newest < RETAIN_MIN_AGE_SECONDS:
+                continue
+            agent_id = int(folder.name)
+            await data_engine.delete_agent_handle(agent_id)
+            trash.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.move(str(folder), str(trash / f"{agent_id}-{int(now)}"))
+                moved.append(agent_id)
+            except OSError:
+                continue
+    purged = 0
+    if trash.is_dir():
+        for old in trash.iterdir():
+            try:
+                if now - old.stat().st_mtime > TRASH_KEEP_SECONDS:
+                    shutil.rmtree(old, ignore_errors=True)
+                    purged += 1
+            except OSError:
+                continue
+    return {"moved": sorted(moved), "purged": purged}
+
+
 async def _dispatch(request: Request, home: Path, ctx_holder: list[data_tools.DataContext]) -> Any:
     op, args = request.op, request.args
     if op == "ping":
@@ -243,6 +291,8 @@ async def _dispatch(request: Request, home: Path, ctx_holder: list[data_tools.Da
     if op == "delete_agent":
         await data_engine.delete_agent(request.agent_id)
         return {"ok": True}
+    if op == "retain_agents":
+        return await _retain_agents(home, args.get("agent_ids"))
 
     ctx = _context(request, home, "panel")
     ctx_holder.append(ctx)

@@ -111,8 +111,11 @@ class RemoteDataClient:
         bootstrap: Bootstrap = _default_bootstrap,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
+        live_agents: Callable[[], Awaitable[list[int]]] | None = None,
     ) -> None:
         self._boxes = boxes
+        self._live_agents = live_agents if live_agents is not None else _account_agent_ids
+        self._reconciled: set[str] = set()
         self._user = user
         self._bootstrap = bootstrap
         self._sleep = sleep
@@ -138,7 +141,25 @@ class RemoteDataClient:
             mailbox = getattr(paths, "mailbox", None)
             if isinstance(mailbox, str) and mailbox:
                 self._mailbox[user] = mailbox
+            await self._reconcile(user, box)
         return box
+
+    async def _reconcile(self, user: str, box: str) -> None:
+        """Once per process and account, after the helper is up: tell it which agents still exist so it can trash the
+        data of agents deleted while the sandbox was down. Best effort; a failure is retried at the next start."""
+        if user in self._reconciled:
+            return
+        self._reconciled.add(user)  # set first: the request below goes through `_once`, not back through here
+        try:
+            ids = await self._live_agents()
+            request = protocol.Request(id=protocol.new_request_id(), op="retain_agents", agent_id=0,
+                                       args={"agent_ids": sorted(set(int(i) for i in ids))}, timeout_ms=60_000)
+            response = await self._once(box, request)
+            if not response.ok:
+                raise RuntimeError(str(response.error))
+        except Exception as exc:  # noqa: BLE001
+            self._reconciled.discard(user)
+            logger.warning("could not reconcile the sandbox's agent data", error=str(exc))
 
     async def _exec(self, box: str, command: str, timeout_seconds: int = 60) -> tuple[int, str]:
         return await self._boxes.run(box, command, timeout_seconds)
@@ -364,6 +385,15 @@ def decode_content(result: dict[str, Any]) -> bytes:
     if isinstance(result.get("svg"), str):
         return result["svg"].encode("utf-8")
     raise DataFailure(code="engine_unavailable", message="The sandbox sent back no file content.", retryable=True)
+
+
+async def _account_agent_ids() -> list[int]:
+    """Ids of every agent the current account has, archived ones included (their data is kept)."""
+    from app.db.session import AsyncSessionLocal
+    from app.services import agent_store
+
+    async with AsyncSessionLocal() as db:
+        return [a.id for a in await agent_store.list_agents(db, current_user(), include_archived=True)]
 
 
 _client: RemoteDataClient | None = None

@@ -215,3 +215,38 @@ def test_the_sync_entry_point_works_without_a_running_loop(tmp_path):
         assert handler.handle(request("list_tables"), tmp_path).result["tables"][0]["name"] == "t"
     finally:
         handler.reset()
+
+
+async def test_retain_agents_trashes_only_old_unlisted_agent_folders(tmp_path):
+    import os
+    import time
+
+    old = time.time() - 3600
+    agents = tmp_path / "agents"
+    for aid in (1, 2, 3):
+        folder = agents / str(aid)
+        folder.mkdir(parents=True)
+        (folder / "data.duckdb").write_text("x")
+        if aid != 3:  # 3 was just created
+            for path in (folder / "data.duckdb", folder):
+                os.utime(path, (old, old))
+    (agents / "notes").mkdir()  # not an agent folder
+    out = await run(tmp_path, "retain_agents", 0, agent_ids=[1])
+    assert out.ok and out.result["moved"] == [2]
+    assert (agents / "1").is_dir() and (agents / "3").is_dir() and (agents / "notes").is_dir()
+    assert not (agents / "2").exists()
+    assert len(list((tmp_path / ".trash" / "agents").glob("2-*"))) == 1
+
+
+async def test_retain_agents_purges_old_trash_and_rejects_a_bad_list(tmp_path):
+    import os
+    import time
+
+    stale = tmp_path / ".trash" / "agents" / "9-1"
+    stale.mkdir(parents=True)
+    long_ago = time.time() - 8 * 24 * 3600
+    os.utime(stale, (long_ago, long_ago))
+    out = await run(tmp_path, "retain_agents", 0, agent_ids=[])
+    assert out.ok and out.result["purged"] == 1 and not stale.exists()
+    bad = await run(tmp_path, "retain_agents", 0, agent_ids="all")
+    assert not bad.ok and bad.error["code"] == "invalid_input"

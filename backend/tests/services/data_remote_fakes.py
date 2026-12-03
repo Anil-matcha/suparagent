@@ -116,6 +116,7 @@ class StubHelper:
         self.tables: dict[str, list[dict[str, str]]] = {}
         self.cards: list[dict[str, Any]] = []
         self.deleted_agents: list[int] = []
+        self.retained: list[int] | None = None
 
     def _tables(self) -> list[dict[str, Any]]:
         return [{"name": name, "rowCount": len(rows), "columns": [{"name": c, "type": "TEXT"} for c in (rows[0] if rows else {})]}
@@ -129,6 +130,9 @@ class StubHelper:
         op = request.op
         if op == "ping":
             return ok(request, {"ok": True})
+        if op == "retain_agents":
+            self.retained = list(args["agent_ids"])
+            return ok(request, {"moved": [], "purged": 0})
         if op == "sheet":
             return ok(request, {"agent_id": request.agent_id, "sheet": self._sheet()})
         if op == "list_tables":

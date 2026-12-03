@@ -28,7 +28,11 @@ def box(tmp_path, monkeypatch):
         clock["t"] += 1.0
         return clock["t"]
 
-    client = data_remote.RemoteDataClient(boxes, user=lambda: "u_1", bootstrap=bootstrap, sleep=no_sleep, clock=tick)
+    async def live_agents():
+        return [3, 1]
+
+    client = data_remote.RemoteDataClient(boxes, user=lambda: "u_1", bootstrap=bootstrap, sleep=no_sleep, clock=tick,
+                                          live_agents=live_agents)
     return client, boxes, helper, bootstraps
 
 
@@ -52,8 +56,8 @@ async def test_list_import_run_page_export_round_trip(box):
 
     # The box was resolved and the helper started once, and every request carried the agent id and its own op.
     assert bootstraps == ["box-1"] and boxes.ensure_calls == 1
-    assert {r.agent_id for r in boxes.requests} == {7}
-    assert [r.op for r in boxes.requests][:3] == ["list_tables", "import_file", "list_tables"]
+    assert {r.agent_id for r in boxes.requests if r.op != "retain_agents"} == {7}
+    assert [r.op for r in boxes.requests][:4] == ["retain_agents", "list_tables", "import_file", "list_tables"]
 
 
 async def test_mailbox_is_left_clean(box, tmp_path):
@@ -170,3 +174,29 @@ async def test_concurrent_calls_do_not_cross_replies(box):
     await client.upload_text(1, "a\n1\n2\n3\n", filename="x.csv", name="x")
     results = await asyncio.gather(*(client.for_agent(1).stats("x") for _ in range(4)), client.for_agent(1).list_tables())
     assert all(r["rowCount"] == 3 for r in results[:4]) and results[4][0]["name"] == "x"
+
+
+async def test_the_live_agent_list_is_sent_once_per_process_and_account(box):
+    client, boxes, helper, _ = box
+    await client.call("list_tables", 1)
+    await client.call("list_tables", 1)
+    assert helper.retained == [1, 3]
+    assert [r.op for r in boxes.requests].count("retain_agents") == 1
+
+
+async def test_a_failed_reconcile_does_not_block_the_call_and_is_retried_on_the_next_start(box):
+    client, boxes, helper, _ = box
+    calls = {"n": 0}
+
+    async def flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("database down")
+        return [2]
+
+    client._live_agents = flaky
+    await client.call("list_tables", 1)  # still works
+    assert helper.retained is None
+    client._box.clear()  # the box was re-resolved (stopped or replaced)
+    await client.call("list_tables", 1)
+    assert helper.retained == [2]
