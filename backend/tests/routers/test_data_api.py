@@ -150,7 +150,7 @@ async def hosted_client(db_session, tmp_path, monkeypatch):
     point_protocol_at(tmp_path / "box", monkeypatch)
     helper = StubHelper()
     boxes = FakeBoxes(helper)
-    data_remote.set_client(data_remote.RemoteDataClient(boxes, user=lambda: "u_1", bootstrap=no_bootstrap, sleep=no_sleep))
+    data_remote.set_client(data_remote.RemoteDataClient(boxes, user=lambda: "u_1", bootstrap=no_bootstrap, sleep=no_sleep, live_agents=_no_agents))
     agent = await agent_store.create_agent(db_session, owner_id=OWNER, name="Hosted analyst")
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
@@ -161,6 +161,10 @@ async def hosted_client(db_session, tmp_path, monkeypatch):
             yield SimpleNamespace(client=client, agent=agent, boxes=boxes, helper=helper, ws_root=ws_root)
     finally:
         data_remote.set_client(None)
+
+
+async def _no_agents():
+    return []
 
 
 async def test_hosted_via_boat_sends_every_endpoint_to_the_sandbox(hosted_client):
@@ -207,7 +211,7 @@ async def test_hosted_via_boat_sends_every_endpoint_to_the_sandbox(hosted_client
     # Nothing about the agent's data was created on the control plane's disk.
     assert not any(h.ws_root.rglob("data.duckdb")) and not any(h.ws_root.rglob("sheet.json"))
     # Every request carried this agent's id, and the owner check still applies.
-    assert {r.agent_id for r in h.boxes.requests} == {h.agent.id}
+    assert {r.agent_id for r in h.boxes.requests if r.op != "retain_agents"} == {h.agent.id}
     assert (await h.client.get("/api/v1/agents/999999/data")).status_code == 404
 
 

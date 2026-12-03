@@ -13,13 +13,17 @@ from app.services.data_types import DataFailure  # noqa: E402
 from tests.services.data_remote_fakes import FakeBoxes, no_bootstrap, no_sleep, point_protocol_at  # noqa: E402
 
 
+async def _no_agents():
+    return []
+
+
 @pytest.fixture
 async def helper_box(tmp_path, monkeypatch):
     point_protocol_at(tmp_path / "box", monkeypatch)
     home = tmp_path / "box" / "work"
     home.mkdir(parents=True)
     boxes = FakeBoxes(lambda request: handler.handle(request, home))
-    client = data_remote.RemoteDataClient(boxes, user=lambda: "u_1", bootstrap=no_bootstrap, sleep=no_sleep)
+    client = data_remote.RemoteDataClient(boxes, user=lambda: "u_1", bootstrap=no_bootstrap, sleep=no_sleep, live_agents=_no_agents)
     try:
         yield client, boxes, home
     finally:
