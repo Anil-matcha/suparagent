@@ -25,6 +25,10 @@ kill_timeout = "30s"
   LOCAL_EXECUTION_ENABLED = "true"
   LOCAL_TOOLS_ENABLED = "true"
   LOCAL_BROWSER_ENABLED = "true"
+  # Fly's edge proxy connects to the app from private 172.16.0.0/12 addresses; only peers in this list may set
+  # X-Forwarded-For / X-Forwarded-Proto (backend/app/server/proxies.py). Re-check it against the source
+  # addresses you see in `fly logs` after deploying: a wrong range makes the loopback/forwarding checks run
+  # against the wrong peer. Fly terminates TLS and routes straight to internal_port, so no Caddy runs here.
   TRUSTED_PROXIES = "172.16.0.0/12"
 
 [[mounts]]

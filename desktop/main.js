@@ -32,7 +32,7 @@ const { registerGoogleSignIn } = require("./src/google-sign-in");
 const { registerEngineSignIn } = require("./src/engine-sign-in");
 const { registerComposioLink } = require("./src/composio-link");
 const { lastReason, describeFailure, describeUnexpectedExit } = require("./src/messages");
-const { NativeControl, registerNativeControl } = require("./src/native-control");
+const { NativeControl, registerNativeControl, screenPreviewAllowed } = require("./src/native-control");
 const { createUpdater } = require("./src/updater");
 const { createAutoUpdater } = require("./src/auto-updater");
 const { registerUpdates } = require("./src/updates-ipc");
@@ -312,6 +312,8 @@ async function main() {
       }
       if (process.platform === "win32") return true;
       if (process.platform === "linux") {
+        // No Linux driver pin is committed, so native control stays off there until one is (see native-control.js pinned()).
+        if (!nativeControl?.pinned()) return false;
         const sessionType = String(process.env.XDG_SESSION_TYPE || "").toLowerCase();
         return sessionType === "" || sessionType === "x11" || Boolean(process.env.DISPLAY);
       }
@@ -339,6 +341,9 @@ async function main() {
     const senderUrl = event?.senderFrame?.url;
     if (!window || !backendOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || typeof senderUrl !== "string" || !sameOrigin(senderUrl, backendOrigin)) {
       throw new Error("Screen preview is only available in the Suparagent window.");
+    }
+    if (!screenPreviewAllowed(nativeControl)) {
+      throw new Error("Enable native desktop control for an agent to preview this screen.");
     }
     if (process.platform !== "darwin" && process.platform !== "win32") return null;
     if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {

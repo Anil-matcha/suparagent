@@ -432,6 +432,7 @@ async def _load_xlsx_openpyxl_fallback(ctx: DataContext, table_name: str, local_
             conn.executemany(f"INSERT INTO {quote_ident(table_name)} VALUES ({ph})", norm_rows)
 
     await ctx.database._exec(ctx.connection, _sync_insert, cancel_event=ctx.cancel_event)
+    ctx.database.clear_stats_cache()
 
 
 async def load_data(ctx: DataContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -651,8 +652,19 @@ async def run_sql(ctx: DataContext, args: dict[str, Any]) -> dict[str, Any]:
         }
 
     custom_name = args.get("name")
-    rname = table_name_from(str(custom_name)) if custom_name else ctx.sheet.next_result_name()
-    materialised = await ctx.database.materialise(sql, rname, connection=ctx.connection, cancel_event=ctx.cancel_event)
+    rname = table_name_from(str(custom_name)) if custom_name else ctx.sheet.peek_result_name()
+    cap = DATA_LIMITS["sqlMaterialiseRowsMax"]
+    materialised = await ctx.database.materialise(
+        f"SELECT * FROM {query_relation(sql)} LIMIT {cap}", rname, connection=ctx.connection, cancel_event=ctx.cancel_event
+    )
+    if not custom_name:
+        ctx.sheet.commit_result_name(rname)
+    if materialised["rowCount"] >= cap:
+        materialised["truncatedAt"] = cap
+    try:
+        await ctx.database.prune_results(ctx.sheet.referenced_results(), DATA_LIMITS["sqlResultsKept"], ctx.connection)
+    except Exception:  # noqa: BLE001
+        pass
     page = await ctx.database.run(f"SELECT * FROM {materialised['table']} LIMIT {limit + 1}", connection=ctx.connection, max_rows=limit + 1, cancel_event=ctx.cancel_event)
     rows, truncated = bound_rows(page["rows"], limit, DATA_LIMITS["sqlBytesMax"])
     return {
@@ -704,6 +716,7 @@ async def show_card(ctx: DataContext, args: dict[str, Any], on_card_ready=None) 
 
     result_name: str | None = None
     committed = False
+    new_card_id: str | None = None
     card_sql = args.get("sql")
     warnings: list[str] = []
 
@@ -749,6 +762,7 @@ async def show_card(ctx: DataContext, args: dict[str, Any], on_card_ready=None) 
                 card = ctx.sheet.update_card(card["id"], {"status": "running", "error": None, "by": ctx.by})
         else:
             card = await ctx.sheet.add_card({"kind": kind, "title": title, "sql": card_sql, "chart": chart, "by": ctx.by})
+            new_card_id = card["id"]
             claim(card["id"])
 
         def assert_current() -> None:
@@ -859,9 +873,11 @@ async def show_card(ctx: DataContext, args: dict[str, Any], on_card_ready=None) 
         return out
     except Exception as exc:
         err = to_data_failure(exc, card_sql, _combined_cancel())
-        if existing and runs.get(existing["id"]) is local_cancel and not live:
+        failed_id = existing["id"] if existing else new_card_id
+        if failed_id and runs.get(failed_id) is local_cancel and not live:
             try:
-                ctx.sheet.update_card(existing["id"], {"status": "failed", "error": err.to_dict(), "elapsedMs": round((time.monotonic() - started) * 1000)})
+                # A card created by this call must not stay "running" with no run behind it.
+                ctx.sheet.update_card(failed_id, {"status": "failed", "error": err.to_dict(), "elapsedMs": round((time.monotonic() - started) * 1000)})
             except Exception:  # noqa: BLE001
                 pass
         raise err
@@ -887,8 +903,9 @@ def resolve_export_path(roots: list[str], requested: str | None, stem: str, ext:
         target = p.resolve() if p.is_absolute() else (allowed[0] / p).resolve()
         if target.is_dir():
             target = target / f"{table_name_from(stem)}.{ext}"
-        elif not target.suffix:
-            target = target.with_suffix(f".{ext}")
+        elif target.suffix.lower() != f".{ext}".lower():
+            # The file type is the export format's, whatever name was asked for: a bot cannot plant foo.sh.
+            target = target.with_name(target.name + f".{ext}") if target.suffix else target.with_suffix(f".{ext}")
 
     real_target = Path(os.path.realpath(target))
 

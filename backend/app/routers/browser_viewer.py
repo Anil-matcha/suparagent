@@ -8,6 +8,7 @@ lease, no hold (the agent keeps working) and no input is relayed. While such a s
 browser as watched so the resource guard does not end it. `POST /browser/control` takes the lease as before.
 """
 import base64
+import json
 import re
 import secrets
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.auth.middleware import principal_of
 from app.computers import local_browser_egress
@@ -65,6 +66,8 @@ class BrowserUploadPayload(BaseModel):
     files: list[UploadedFileItem] = Field(min_length=1, max_length=20)
 
 
+MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024
+MAX_UPLOAD_BODY_BYTES = 60 * 1024 * 1024  # base64 of a few files; nothing beyond this is ever buffered
 _SAFE_GUID = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -146,19 +149,47 @@ async def update_browser_profile(agent_id: int, payload: BrowserProfileAction, r
     return {"mode": mode, "running": True, "port": port}
 
 
+async def _read_capped_body(request: Request, limit: int) -> bytes:
+    """The request body, refusing as soon as it is over `limit` rather than buffering all of it first."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise _error(413, "upload_too_large", "That upload is too large.")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise _error(413, "upload_too_large", "That upload is too large.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/agents/{agent_id}/browser/upload", dependencies=[Depends(require_local_access)])
-async def upload_browser_files(agent_id: int, payload: BrowserUploadPayload, rt: ThreadRuntime = Depends(get_runtime)):
+async def upload_browser_files(agent_id: int, request: Request, rt: ThreadRuntime = Depends(get_runtime)):
     if not local_browser_enabled():
         raise _error(409, "browser_off", "The browser is off on this machine.")
     await _agent_or_404(rt, agent_id)
-    folder = live.state_folder(rt.computers.state_dir(), agent_id) / "uploads" / secrets.token_hex(8)
+    body = await _read_capped_body(request, MAX_UPLOAD_BODY_BYTES)
+    try:
+        payload = BrowserUploadPayload.model_validate(json.loads(body))
+    except (ValueError, ValidationError) as exc:
+        raise _error(422, "invalid_upload", "The upload was not valid.") from exc
+    uploads = live.state_folder(rt.computers.state_dir(), agent_id) / "uploads"
+    live.prune_folder(uploads, max_age=live.UPLOAD_TTL_SECONDS)
+    folder = uploads / secrets.token_hex(8)
     folder.mkdir(parents=True, exist_ok=True)
     paths: list[str] = []
     for item in payload.files:
         safe_name = _SAFE_NAME.sub("_", Path(item.name).name) or "upload.bin"
         dest = folder / safe_name
-        raw = base64.b64decode(item.data_base64, validate=True)
-        if len(raw) > 25 * 1024 * 1024:
+        # Check the encoded size first: decoding is what allocates.
+        if len(item.data_base64) > (MAX_UPLOAD_FILE_BYTES * 4) // 3 + 4:
+            raise _error(400, "file_too_large", "Uploaded file exceeds 25 MB limit.")
+        try:
+            raw = base64.b64decode(item.data_base64, validate=True)
+        except ValueError as exc:
+            raise _error(400, "invalid_upload", "The upload was not valid.") from exc
+        if len(raw) > MAX_UPLOAD_FILE_BYTES:
             raise _error(400, "file_too_large", "Uploaded file exceeds 25 MB limit.")
         dest.write_bytes(raw)
         paths.append(str(dest))

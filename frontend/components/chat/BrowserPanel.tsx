@@ -57,6 +57,8 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+const MAX_DRIVE_RECONNECTS = 3;
+
 export function BrowserPanel({
   agentId,
   agentName,
@@ -109,6 +111,7 @@ export function BrowserPanel({
   const panelCssSize = useRef<{ width: number; height: number } | null>(null);
   const generation = useRef(0);
   const attempt = useRef(0);
+  const driveAttempt = useRef(0);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(false);
   const pausedRef = useRef(false);
@@ -264,6 +267,7 @@ export function BrowserPanel({
             firstFrame = true;
             setPainted(true);
             attempt.current = 0;
+            driveAttempt.current = 0;
             clearTimeout(timeout);
             setError(null);
             dispatch("frame");
@@ -302,7 +306,17 @@ export function BrowserPanel({
         setDialog(null);
         setFileChooser(null);
         dispatch("drop");
-        if (driving) return;
+        if (driving) {
+          // A dropped driving socket used to stay "lost" until the user clicked reconnect. Retry a few
+          // times with backoff while this view still holds the lease; after that the reconnect button remains.
+          if (lease.current && driveAttempt.current < MAX_DRIVE_RECONNECTS) {
+            stopRetry();
+            retry.current = setTimeout(() => {
+              if (alive.current && current.current === "lost" && lease.current) void takeRef.current();
+            }, retryDelayMs(driveAttempt.current++));
+          }
+          return;
+        }
         stopRetry();
         retry.current = setTimeout(watchAgain, retryDelayMs(attempt.current++));
       };
@@ -465,6 +479,8 @@ export function BrowserPanel({
     const leave = () => {
       generation.current++;
       stopRetry();
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
       closeSocket();
       dropLease();
     };

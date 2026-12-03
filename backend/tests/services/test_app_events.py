@@ -407,3 +407,25 @@ async def test_the_signing_secret_is_in_no_status_and_no_error(world, fake, make
         status = await app_events.status_for(db, await load(db, routine_id))
         text = repr(status) + repr(await load(db, routine_id)) + repr((await db.execute(select(AppEventTrigger))).scalar_one())
         assert sub["secret"] not in text and KEY not in text
+
+
+@pytest.mark.parametrize("scopes, accounts, refused", [
+    ({"slack": "read"}, {"slack": ["ca_s"]}, False),       # app grant and the account: allowed
+    ({"slack": "read"}, {"slack": ["ca_other"]}, True),    # app grant, but not this account
+    ({"slack": "read"}, {}, True),                         # app grant, no account at all
+    ({}, {"slack": ["ca_s"]}, True),                       # an account but no app-level grant
+])
+async def test_a_non_gmail_trigger_needs_both_the_app_grant_and_the_account(world, sessions, owner, scopes, accounts, refused):
+    """Same rule the runtime applies when the agent calls the app: app-level grant AND the account."""
+    agent_id, routine_id = world
+    async with sessions() as db:
+        await agent_store.update_agent(db, agent_id, connector_scopes=scopes, connector_account_scopes=accounts)
+        await db.commit()
+    async with sessions() as db:
+        routine = await load(db, routine_id)
+        try:
+            await app_events.check(db, owner, routine, {"app": "slack", "account_id": "ca_s"})
+        except AppEventError as exc:
+            assert refused and exc.code == "agent_app_not_allowed", exc.code
+        else:
+            assert not refused

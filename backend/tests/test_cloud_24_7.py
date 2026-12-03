@@ -174,3 +174,16 @@ def test_server_entry_routes_sentinel(monkeypatch):
     monkeypatch.setattr(sentinel, "main", lambda argv: called.append(list(argv)) or 0)
     assert server_entry.main(["sentinel", "--hours", "12", "--json"]) == 0
     assert called == [["--hours", "12", "--json"]]
+
+
+def test_vps_mcp_launch_keeps_the_ssh_agent_and_home(monkeypatch, tmp_path):
+    # The MCP child runs `docker -H ssh://...`; without these key-based hosts silently fail.
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    monkeypatch.setenv("HOME", "/home/someone")
+    provider = VpsProvider(docker="docker", ssh_alias="my-vps")
+    spec = Spec(computer_id=5, instance="abcd1234", image="python:3.12-slim", workspace="/tmp")
+    launch = provider.mcp_launch(spec, tmp_path, tmp_path)
+    assert launch.env["SSH_AUTH_SOCK"] == "/tmp/agent.sock" and launch.env["HOME"] == "/home/someone"
+    assert launch.env["DOCKER_HOST"] == "ssh://my-vps"
+    monkeypatch.delenv("SSH_AUTH_SOCK")
+    assert "SSH_AUTH_SOCK" not in provider.mcp_launch(spec, tmp_path, tmp_path).env

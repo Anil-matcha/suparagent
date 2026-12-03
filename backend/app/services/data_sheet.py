@@ -180,6 +180,23 @@ class DataSheetStore:
         _atomic_write_json(self._file, s)
         return f"q_{s['seq']}"
 
+    def peek_result_name(self) -> str:
+        """The name the next result would get, without spending it (a failed query must not burn a number)."""
+        return f"q_{self._load()['seq'] + 1}"
+
+    def commit_result_name(self, name: str) -> None:
+        """Spend `name` once its result exists; never moves the counter backwards."""
+        number = int(name[2:]) if name.startswith("q_") and name[2:].isdigit() else None
+        if number is None:
+            return
+        s = self._load()
+        if number > s["seq"]:
+            s["seq"] = number
+            _atomic_write_json(self._file, s)
+
+    def referenced_results(self) -> set[str]:
+        return {c["result"] for c in self._load()["cards"] if c.get("result")}
+
     async def add_card(self, fields: dict[str, Any]) -> dict[str, Any]:
         s = self._load()
         now = _utcnow_iso()

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
-const { NativeControl, verifyBundle, checkedArgs, canonical, registerNativeControl } = require("../src/native-control");
+const { NativeControl, verifyBundle, checkedArgs, canonical, registerNativeControl, isValidWebUrl, screenPreviewAllowed } = require("../src/native-control");
 
 function fixture(t) {
   const userData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "native-control-test-")));
@@ -225,4 +225,36 @@ test("launch_app works on win32 without prior snapshot, sanitizes arguments, and
 
   f.approve("native_click", { x: 10 });
   await assert.rejects(call("native_click", { x: 10 }), /snapshot/);
+});
+
+
+test("launch_app urls refuse this machine, private networks and metadata addresses, like the browser", () => {
+  for (const url of ["https://example.com/a", "http://1.1.1.1", "https://[2606:4700::1111]/"]) assert.equal(isValidWebUrl(url), true, url);
+  for (const url of [
+    "http://localhost:3000", "http://127.0.0.1", "http://0x7f.1/", "http://2130706433/", "http://10.0.0.5", "http://192.168.1.1",
+    "http://172.20.0.1", "http://169.254.169.254/latest/meta-data", "http://100.64.0.1", "http://[::1]/", "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:a9fe:a9fe]/", "http://[fd00::1]/", "http://[fe80::1]/", "http://printer.local", "http://svc.internal",
+    "file:///etc/passwd", "javascript:alert(1)", "http://user:pw@example.com",
+  ]) assert.equal(isValidWebUrl(url), false, url);
+  const schema = { type: "object", properties: { urls: { type: "array" } } };
+  assert.throws(() => checkedArgs(schema, { urls: ["https://example.com", "http://169.254.169.254/"] }));
+  checkedArgs(schema, { urls: ["https://example.com"] });
+});
+
+test("the screen preview needs native control enabled for an agent", async t => {
+  assert.equal(screenPreviewAllowed(null), false);
+  const userData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "native-preview-test-")));
+  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  const pin = { platform: "darwin", arch: process.arch, manifestSha256: "x" };
+  const service = new NativeControl({ root: userData, pin, userData, platform: "darwin", permissions: () => true });
+  assert.equal(screenPreviewAllowed(service), false); // nothing enabled yet
+  service.enabled.add(1);
+  assert.equal(screenPreviewAllowed(service), true);
+  service.available = false;
+  assert.equal(screenPreviewAllowed(service), false);
+  const noPin = new NativeControl({ root: userData, pin: { platforms: {} }, userData, platform: "linux", permissions: () => true });
+  noPin.enabled.add(1);
+  assert.equal(screenPreviewAllowed(noPin), false); // Linux has no committed pin
+  assert.equal(noPin.status(1).supported, false);
+  await assert.rejects(noPin.configure(1, true));
 });

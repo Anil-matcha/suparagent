@@ -621,6 +621,13 @@ async def build_view(
     )
 
 
+def _row_number(row_id: str, prefix: str) -> int:
+    try:
+        return int(row_id.removeprefix(prefix))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Inbox item not found") from None
+
+
 async def read_context(
     db: AsyncSession, owner_id: str, row_id: str
 ) -> list[InboxContextMessage]:
@@ -631,19 +638,19 @@ async def read_context(
         row = await db.get(Approval, app_id)
         thread_id = row.thread_id if row else None
     elif row_id.startswith("job_question:"):
-        job_id = int(row_id.removeprefix("job_question:"))
+        job_id = _row_number(row_id, "job_question:")
         job = await db.get(AgentJob, job_id)
         if job and job.owner_id == owner_id:
             thread_id = (
                 job.assignee_thread_id or job.requester_thread_id
             )
     elif row_id.startswith("task_question:"):
-        item_id = int(row_id.removeprefix("task_question:"))
+        item_id = _row_number(row_id, "task_question:")
         item = await db.get(WorkItem, item_id)
         if item and item.owner_id == owner_id:
             thread_id = item.thread_id
     elif row_id.startswith("notif:"):
-        nid = int(row_id.removeprefix("notif:"))
+        nid = _row_number(row_id, "notif:")
         notif = await db.get(Notification, nid)
         if notif and notif.owner_id == owner_id:
             thread_id = notif.thread_id

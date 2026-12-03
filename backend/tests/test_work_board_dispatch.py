@@ -212,3 +212,71 @@ async def test_failed_turn_start_releases_the_hold(db_session):
     assert item.holder_agent_id is None
     assert item.column_id == cols["ready"].id
     assert item.attempts == 1
+
+
+class _BoardRt:
+    def __init__(self, owner, db_session):
+        self.owner_id, self._db = owner, db_session
+
+    def session(self):
+        db = self._db
+
+        class _Ctx:
+            async def __aenter__(self_inner):
+                return db
+
+            async def __aexit__(self_inner, *args):
+                return False
+
+        return _Ctx()
+
+
+@pytest.mark.asyncio
+async def test_board_tools_keep_agents_to_their_own_tasks_and_gate_dispatch(db_session):
+    from app.team import service as team_service
+
+    owner = "owner-board-authz"
+    mine = Agent(owner_id=owner, name="Mine", provider="claude")
+    other = Agent(owner_id=owner, name="Other", provider="claude")
+    db_session.add_all([mine, other])
+    await db_session.flush()
+    rt = _BoardRt(owner, db_session)
+    run = SimpleNamespace(agent_id=mine.id, thread_id=111)
+
+    res = await work_board_tools.call(
+        rt,
+        run,
+        "board_add",
+        {
+            "items": [
+                {"title": "For me", "agent_id": mine.id},
+                {"title": "For them", "agent_id": other.id},
+                {"title": "For whoever"},
+            ]
+        },
+    )
+    modes = {
+        (await db_session.get(WorkItem, c["id"])).title: (await db_session.get(WorkItem, c["id"])).execution_mode
+        for c in res["created"]
+    }
+    # An agent starts work for itself only; everything else waits for a person.
+    assert modes == {"For me": "auto_dispatch", "For them": "manual", "For whoever": "manual"}
+
+    ids = {c["title"]: c["id"] for c in res["created"]}
+    # Another agent's task cannot be settled from this run...
+    with pytest.raises(team_service.TeamError) as exc:
+        await work_board_tools.call(rt, run, "board_update", {"item_id": ids["For them"], "move": "done", "text": "x"})
+    assert exc.value.code == "forbidden"
+    theirs = await db_session.get(WorkItem, ids["For them"])
+    assert theirs.completed_at is None
+    # ...but its own task, and a task nobody holds, can.
+    for title in ("For me", "For whoever"):
+        out = await work_board_tools.call(rt, run, "board_update", {"item_id": ids[title], "move": "later", "minutes": 5})
+        assert out["ok"] is True
+
+    # Bad input is a TeamError, not a ValueError or a database error.
+    for bad in ({"items": [{"title": "x", "agent_id": "abc"}]},):
+        with pytest.raises(team_service.TeamError):
+            await work_board_tools.call(rt, run, "board_add", bad)
+    with pytest.raises(team_service.TeamError):
+        await work_board_tools.call(rt, run, "board_update", {"item_id": ids["For me"], "move": "later", "minutes": "soon"})

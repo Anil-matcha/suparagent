@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const http = require("node:http");
+const net = require("node:net");
 const { pathToFileURL } = require("node:url");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
@@ -89,11 +90,43 @@ function verifyBundle(root, pin, platform = process.platform, arch = process.arc
   for (const required of ["sdk.mjs", "NOTICES.txt", "sbom.json"]) if (!files[required]) fail();
 }
 
+// Same egress rule as the backend browser (local_browser_egress.host_blocked): a launched app must not be
+// pointed at this machine, a private network or a metadata address. Literal hosts only; no DNS here.
+function ipv4Blocked(a, b) {
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19));
+}
+function ipv6Groups(host) {
+  const [head, tail = ""] = host.split("::");
+  const parts = s => (s ? s.split(":") : []);
+  let left = parts(head), right = parts(tail);
+  const embedded = [...left, ...right].at(-1);
+  if (embedded && embedded.includes(".")) {
+    const [a, b, c, d] = embedded.split(".").map(Number);
+    const hex = [((a << 8) | b).toString(16), ((c << 8) | d).toString(16)];
+    if (right.length) right = [...right.slice(0, -1), ...hex]; else left = [...left.slice(0, -1), ...hex];
+  }
+  const fill = host.includes("::") ? 8 - left.length - right.length : 0;
+  return [...left, ...Array(Math.max(fill, 0)).fill("0"), ...right].map(g => parseInt(g || "0", 16));
+}
+function hostBlocked(hostname) {
+  const host = String(hostname || "").replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!host) return true;
+  if (net.isIPv4(host)) { const [a, b] = host.split(".").map(Number); return ipv4Blocked(a, b); }
+  if (net.isIPv6(host)) {
+    const g = ipv6Groups(host);
+    if (g.length !== 8 || g.some(x => !Number.isInteger(x))) return true;
+    if (g.slice(0, 5).every(x => x === 0) && (g[5] === 0xffff || g[5] === 0)) return ipv4Blocked(g[6] >> 8, g[6] & 255); // v4-mapped / compatible, includes ::1 and ::
+    if (g[0] === 0x64 && g[1] === 0xff9b) return true; // NAT64
+    return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00;
+  }
+  return host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal");
+}
 function isValidWebUrl(raw) {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return false;
   try {
     const parsed = new URL(raw);
-    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password;
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password && !hostBlocked(parsed.hostname);
   } catch {
     return false;
   }
@@ -201,8 +234,11 @@ class NativeControl {
     this.busy = false;
     this.admin = token();
   }
+  pinned() {
+    try { resolvePlatformPin(this.pin, this.platform, this.arch); return true; } catch { return false; }
+  }
   status(agent) {
-    const supported = SUPPORTED_PLATFORMS.has(this.platform) && this.available;
+    const supported = SUPPORTED_PLATFORMS.has(this.platform) && this.available && this.pinned();
     const permitted = supported && this.permissions(false);
     return {
       platform: this.platform,
@@ -215,7 +251,7 @@ class NativeControl {
     };
   }
   async configure(agent, enabled) {
-    if (!Number.isSafeInteger(agent) || agent < 1 || typeof enabled !== "boolean" || !SUPPORTED_PLATFORMS.has(this.platform) || !this.available) fail();
+    if (!Number.isSafeInteger(agent) || agent < 1 || typeof enabled !== "boolean" || !SUPPORTED_PLATFORMS.has(this.platform) || !this.available || (enabled && !this.pinned())) fail(enabled ? "Native desktop control has no pinned driver for this platform. Prepare it with npm run prepare:native -- --update-pin and review the pin change." : undefined);
     if (enabled) {
       await this.start(true);
       this.enabled.add(agent);
@@ -231,7 +267,7 @@ class NativeControl {
     return this.status(agent);
   }
   async start(prompt = false) {
-    if (this.closing || this.held || !SUPPORTED_PLATFORMS.has(this.platform) || !this.available) fail();
+    if (this.closing || this.held || !SUPPORTED_PLATFORMS.has(this.platform) || !this.available || !this.pinned()) fail();
     if (this.starting) return this.starting;
     this.starting = (async () => {
       const generation = this.generation;
@@ -350,6 +386,12 @@ class NativeControl {
   }
 }
 
+// The live "this computer" preview shows the whole screen, so it follows the same consent as native
+// control: the owner must have enabled it for at least one agent in the confirmation dialog.
+function screenPreviewAllowed(service) {
+  return Boolean(service && service.available && service.pinned() && service.enabled.size > 0);
+}
+
 function registerNativeControl({ ipcMain, dialog, service, getWindow, getOrigin }) {
   let changing = false;
   ipcMain.handle("suparagent:native-control", async (event, request) => {
@@ -375,4 +417,4 @@ function registerNativeControl({ ipcMain, dialog, service, getWindow, getOrigin 
     } finally { changing = false; }
   });
 }
-module.exports = { NativeControl, DriverRpc, verifyBundle, checkedArgs, consume, canonical, registerNativeControl };
+module.exports = { NativeControl, DriverRpc, verifyBundle, checkedArgs, consume, canonical, registerNativeControl, isValidWebUrl, hostBlocked, screenPreviewAllowed };

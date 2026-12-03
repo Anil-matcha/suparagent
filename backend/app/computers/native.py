@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from app.computers import grants
+from app.computers.local_browser_egress import check_url
 from app.computers.policy import NATIVE_INPUT, NATIVE_READ
 from app.computers.provider import McpLaunch
 from app.desktop import profile
@@ -44,6 +45,23 @@ def match_acp_native_tool(*, title: str | None = None, kind: str | None = None) 
     return None
 
 
+def refused_native_urls(tool: str, value: dict | None) -> str | None:
+    """Why a native `launch_app` must not open its `urls`, or None. Same egress rules as the browser:
+    http(s) only, no credentials, nothing on this machine, a private network or a metadata address."""
+    if tool.removeprefix("mcp__computer__") != "native_launch_app" or not isinstance(value, dict):
+        return None
+    urls = value.get("urls")
+    if urls is None:
+        return None
+    if not isinstance(urls, list):
+        return "launch_app urls must be a list of web addresses."
+    for url in urls:
+        reason = check_url(url) if isinstance(url, str) else "That address is not valid."
+        if reason:
+            return f"{str(url)[:80]}: {reason}"
+    return None
+
+
 def fetch_epoch(grants_dir: Path) -> int:
     """Read the turn's native connection descriptor and return the current driver epoch."""
     connection = json.loads((grants_dir / "connection.json").read_text(encoding="utf-8"))
@@ -61,6 +79,8 @@ def write_computer_permit(
     if target is None or not tool.startswith("mcp__computer__"):
         return True
     name = tool[len("mcp__computer__"):]
+    if refused_native_urls(tool, tool_input):
+        return False  # never issue a one-use grant for an address the browser would refuse
     file = grants.issue(target.grants_dir, name, tool_input)
     if getattr(target, "provider", None) == "native":
         if native_epoch is None:
@@ -107,10 +127,12 @@ def summarize_native_action(tool: str, value: dict | None = None) -> str:
     action = tool.removeprefix("mcp__computer__native_")
     if action == "launch_app" and isinstance(value, dict):
         target = value.get("name") or value.get("bundle_id") or value.get("aumid")
-        if not target and isinstance(value.get("urls"), list) and value["urls"]:
-            target = str(value["urls"][0])
+        urls = [str(u)[:120] for u in value["urls"][:10]] if isinstance(value.get("urls"), list) else []
+        opening = f" opening {', '.join(urls)}" if urls else ""
         if isinstance(target, str) and target.strip():
-            return f"launch app {target.strip()[:80]} on this computer"
+            return f"launch app {target.strip()[:80]}{opening} on this computer"
+        if urls:
+            return f"open {', '.join(urls)} on this computer"
     return action.replace("_", " ") + " on this computer"
 
 

@@ -623,3 +623,33 @@ async def test_subframe_loading_ignored_and_frame_stopped_clears_loading():
     await s.on_chrome(json.dumps({"method": "Page.navigatedWithinDocument", "params": {"frameId": "top-1", "url": "https://example.com/app"}}))
     assert client.texts[-1]["url"] == "https://example.com/app"
     assert client.texts[-1]["loading"] is False
+
+
+def test_the_debug_port_prefers_the_agent_browser_over_the_ui_one(tmp_path):
+    from app.computers.local_browser import UI_CDP_FILE
+    (tmp_path / UI_CDP_FILE).write_text(json.dumps({"port": 9444, "pid": os.getpid()}))
+    assert live.debug_port(tmp_path) == 9444
+    (tmp_path / CDP_FILE).write_text(json.dumps({"port": 9333, "pid": os.getpid()}))
+    assert live.debug_port(tmp_path) == 9333
+    (tmp_path / CDP_FILE).write_text(json.dumps({"port": 9333, "pid": 2 ** 22 + 12345}))  # dead: fall back
+    assert live.debug_port(tmp_path) == 9444
+
+
+def test_prune_folder_drops_old_entries_then_the_oldest_over_the_cap(tmp_path):
+    now = 1_000_000.0
+    def make(name, size, age):
+        p = tmp_path / name
+        p.write_bytes(b"x" * size)
+        os.utime(p, (now - age, now - age))
+    make("old", 10, 5000)
+    make("a", 100, 300)
+    make("b", 100, 200)
+    make("c", 100, 100)
+    assert live.prune_folder(tmp_path, max_age=1000, max_bytes=250, now=now) == 2  # "old" by age, "a" by size
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b", "c"]
+    token = tmp_path / "tok"
+    token.mkdir()
+    (token / "f").write_bytes(b"1")
+    os.utime(token, (now - 9999, now - 9999))
+    assert live.prune_folder(tmp_path, max_age=1000, now=now) == 1 and not token.exists()
+    assert live.prune_folder(tmp_path / "missing", max_age=1) == 0

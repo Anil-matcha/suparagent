@@ -236,7 +236,7 @@ export function InboxPanel({
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             {loading && !view && <div className="p-4"><LoadingState rows={4} /></div>}
-            {error && !view && <div className="p-4"><ErrorState message={error} /></div>}
+            {error && !view && <div className="p-4"><ErrorState message={error} onRetry={() => void refreshInbox()} /></div>}
 
             {view && (
               <>

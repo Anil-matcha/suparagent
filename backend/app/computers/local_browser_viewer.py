@@ -22,6 +22,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -29,7 +30,7 @@ from typing import Awaitable, Callable
 import httpx
 
 from app.computers import local_browser_egress
-from app.computers.local_browser import CDP_FILE
+from app.computers.local_browser import CDP_FILES
 
 MAX_FPS = 8
 MAX_FRAME_BYTES = 600_000
@@ -70,10 +71,64 @@ def state_folder(state_root: Path, agent_id: int) -> Path:
     return state_root / f"browser-{agent_id}"
 
 
-def debug_port(folder: Path) -> int | None:
-    """The loopback port of this agent's running browser, or None when it is not running."""
+UPLOAD_TTL_SECONDS = 3600  # an upload is only needed while the page's file chooser is open
+DOWNLOAD_TTL_SECONDS = 24 * 3600
+DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024
+
+
+def _tree_bytes(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+def prune_folder(folder: Path, *, max_age: float, max_bytes: int | None = None, now: float | None = None) -> int:
+    """Delete entries (files or token folders) older than `max_age` seconds, then the oldest ones while the
+    folder is over `max_bytes`. Best effort: a file that cannot be removed is left. Returns how many went."""
+    if not folder.is_dir():
+        return 0
+    now = time.time() if now is None else now
+    entries = []
+    for entry in folder.iterdir():
+        try:
+            entries.append((entry.stat().st_mtime, entry))
+        except OSError:
+            continue
+    removed = 0
+
+    def drop(entry: Path) -> bool:
+        try:
+            shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+            return True
+        except OSError:
+            return False
+
+    keep = []
+    for mtime, entry in sorted(entries, key=lambda item: item[0]):
+        if now - mtime > max_age and drop(entry):
+            removed += 1
+        else:
+            keep.append(entry)
+    if max_bytes is not None:
+        sizes = {}
+        for entry in keep:
+            try:
+                sizes[entry] = _tree_bytes(entry)
+            except OSError:
+                sizes[entry] = 0
+        total = sum(sizes.values())
+        for entry in keep:  # oldest first
+            if total <= max_bytes:
+                break
+            if drop(entry):
+                total -= sizes[entry]
+                removed += 1
+    return removed
+
+
+def _record_port(path: Path) -> int | None:
     try:
-        record = json.loads((folder / CDP_FILE).read_text())
+        record = json.loads(path.read_text())
         port, pid = int(record["port"]), int(record["pid"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -84,6 +139,16 @@ def debug_port(folder: Path) -> int | None:
     except OSError:
         return None
     return port if 0 < port < 65536 else None
+
+
+def debug_port(folder: Path) -> int | None:
+    """The loopback port of this agent's running browser, or None when it is not running. The agent-tool
+    browser wins over one the app started for the live view."""
+    for name in CDP_FILES:
+        port = _record_port(folder / name)
+        if port is not None:
+            return port
+    return None
 
 
 def _page_ws(port: int, target_id: str) -> str | None:
@@ -338,6 +403,7 @@ class Session:
             await self.command("Page.setInterceptFileChooserDialog", {"enabled": True})
             if self.download_dir is not None:
                 self.download_dir.mkdir(parents=True, exist_ok=True)
+                prune_folder(self.download_dir, max_age=DOWNLOAD_TTL_SECONDS, max_bytes=DOWNLOAD_MAX_BYTES)
                 await self.command("Page.setDownloadBehavior", {"behavior": "allowAndName", "downloadPath": str(self.download_dir)})
 
     async def stop(self) -> None:
@@ -454,6 +520,8 @@ class Session:
             guid = params.get("guid")
             if isinstance(guid, str) and params.get("state") == "completed":
                 file_name = self.downloads_by_guid.pop(guid, guid)
+                if self.download_dir is not None:  # keep the folder bounded while a long session downloads
+                    prune_folder(self.download_dir, max_age=DOWNLOAD_TTL_SECONDS, max_bytes=DOWNLOAD_MAX_BYTES)
                 await self.client.send_text(json.dumps({"t": "download", "guid": guid, "fileName": file_name}))
             return
         if method != "Page.screencastFrame":

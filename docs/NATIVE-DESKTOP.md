@@ -13,7 +13,7 @@ explicitly to use the configured Docker computer again. Other engines fail
 before starting; there is no host shell or file tool in this provider.
 
 Native tools launch apps (`launch_app` with sanitized `name`, `bundle_id`/`aumid`,
-and `http(s)` `urls`), list apps and windows, bring windows to focus, capture
+and public `http(s)` `urls`: addresses on this computer, a private network or a metadata address are refused, like the browser), list apps and windows, bring windows to focus, capture
 desktop/window state and accessibility trees, and click, double-click, right-click,
 drag, type, press keys/hotkeys, or scroll. Prefer the element tokens from a fresh
 window snapshot. Launching apps and every input require explicit approval,
@@ -29,3 +29,16 @@ driver/SDK bundle into `desktop/native-control/`, outside ASAR, using
 `linux-x64` X11). Its `manifest.json` covers every file; matching manifest digests
 are pinned per platform in `desktop/src/native-control-pin.json`. Startup rejects
 missing, altered, extra, or symlinked files.
+
+The "This computer" live screen preview in the Workspace panel follows the same consent:
+it only works after native control has been enabled for an agent in the confirmation dialog.
+
+### The driver pin
+
+`npm run package` verifies the staged bundle against the committed pin and **fails** on a missing
+entry, a version that differs from `RELEASES`, or a different manifest digest; it never rewrites the pin.
+`npm run setup` stages with `--update-pin`, which rewrites `native-control-pin.json` for the local platform
+and says so; review that diff and do not commit a pin you generated on an untrusted machine. Update the
+committed pin deliberately with `npm run prepare:native -- --update-pin` on a trusted machine.
+
+Linux has no committed pin yet, so native control is reported unsupported there until one is added.

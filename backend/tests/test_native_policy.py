@@ -73,3 +73,26 @@ def test_summarize_native_action_uses_platform_neutral_wording() -> None:
         native.summarize_native_action("mcp__computer__native_click", {"x": 10, "y": 20})
         == "click on this computer"
     )
+
+
+def test_launch_app_urls_follow_the_browser_egress_rules(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    tool = "mcp__computer__native_launch_app"
+    assert native.refused_native_urls(tool, {"name": "Chrome", "urls": ["https://example.com"]}) is None
+    assert native.refused_native_urls(tool, {"name": "Chrome"}) is None
+    for url in ("http://127.0.0.1:8000", "http://169.254.169.254/latest", "http://10.0.0.1", "http://[::1]/", "file:///etc/passwd", "http://u:p@example.com"):
+        assert native.refused_native_urls(tool, {"urls": ["https://example.com", url]}), url
+    assert native.refused_native_urls("mcp__computer__native_click", {"urls": ["http://127.0.0.1"]}) is None
+
+    target = SimpleNamespace(grants_dir=tmp_path, provider="native")
+    assert native.write_computer_permit(target, tool, {"urls": ["http://169.254.169.254/"]}, 1) is False
+    assert list(tmp_path.iterdir()) == []  # no one-use grant was issued for a refused address
+
+
+def test_launch_app_summary_names_every_url() -> None:
+    summary = native.summarize_native_action(
+        "mcp__computer__native_launch_app", {"name": "Chrome", "urls": ["https://a.example", "https://b.example"]}
+    )
+    assert "https://a.example" in summary and "https://b.example" in summary
+    assert native.summarize_native_action("mcp__computer__native_launch_app", {"urls": ["https://a.example"]}) == "open https://a.example on this computer"

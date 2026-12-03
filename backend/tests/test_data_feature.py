@@ -335,3 +335,124 @@ async def test_agent_sql_cannot_read_files_urls_or_external_readers(isolated_dat
         assert raw["rowCount"] == 1
     finally:
         await eng.delete_agent(77)
+
+
+def _fresh_ctx(env, agent_id):
+    work = env.tmp_path / f"work-{agent_id}"
+    work.mkdir(exist_ok=True)
+    eng = engine_mod.DataEngine()
+    db = eng.for_agent(agent_id)
+    ctx = data_tools.DataContext(agent_id=agent_id, database=db, sheet=DataSheetStore(agent_id), cwd=work, connection="bot", by="bot")
+    return eng, db, ctx
+
+
+@pytest.mark.asyncio
+async def test_new_card_that_fails_is_marked_failed_not_running(isolated_data_env):
+    eng, db, ctx = _fresh_ctx(isolated_data_env, 81)
+    try:
+        with pytest.raises(DataFailure):
+            await data_tools.show_card(ctx, {"kind": "table", "sql": "SELECT CAST('abc' AS INTEGER) AS x"})
+        cards = ctx.sheet.sheet()["cards"]
+        assert len(cards) == 1
+        assert cards[0]["status"] == "failed"
+        assert cards[0]["error"]
+    finally:
+        await eng.delete_agent(81)
+
+
+@pytest.mark.asyncio
+async def test_run_sql_caps_rows_keeps_numbering_on_failure_and_prunes_old_results(isolated_data_env, monkeypatch):
+    monkeypatch.setitem(data_tools.DATA_LIMITS, "sqlMaterialiseRowsMax", 5)
+    monkeypatch.setitem(data_tools.DATA_LIMITS, "sqlResultsKept", 2)
+    eng, db, ctx = _fresh_ctx(isolated_data_env, 82)
+    try:
+        big = await data_tools.run_sql(ctx, {"sql": "SELECT * FROM range(100) r(i)"})
+        assert big["rowCount"] == 5 and big["table"].endswith("q_1")
+
+        # A failing query does not spend a result number.
+        with pytest.raises(DataFailure):
+            await data_tools.run_sql(ctx, {"sql": "SELECT * FROM missing_table"})
+        assert ctx.sheet.peek_result_name() == "q_2"
+
+        for _ in range(4):
+            await data_tools.run_sql(ctx, {"sql": "SELECT 1 AS a"})
+        res = await db.run("SELECT table_name FROM information_schema.tables WHERE table_schema = 'data_results'", connection="bot")
+        assert sorted(r[0] for r in res["rows"]) == ["q_4", "q_5"]
+    finally:
+        await eng.delete_agent(82)
+
+
+@pytest.mark.asyncio
+async def test_one_broken_view_does_not_break_list_tables(isolated_data_env):
+    eng, db, ctx = _fresh_ctx(isolated_data_env, 83)
+    gone = isolated_data_env.tmp_path / "gone.csv"
+    gone.write_text("a\n1\n", encoding="utf-8")
+    try:
+        await data_tools.run_sql(ctx, {"sql": "CREATE TABLE ok_t AS SELECT 1 AS a"})
+        await db.run(f"CREATE VIEW broken_v AS SELECT * FROM read_csv('{gone}')", connection="bot")
+        gone.unlink()
+        names = {t["name"]: t for t in await db.list_tables()}
+        assert names["ok_t"]["rowCount"] == 1
+        assert "broken_v" in names
+    finally:
+        await eng.delete_agent(83)
+
+
+@pytest.mark.asyncio
+async def test_calls_racing_an_idle_close_do_not_raise(isolated_data_env):
+    import asyncio
+
+    eng, db, _ = _fresh_ctx(isolated_data_env, 84)
+    try:
+        await db.run("SELECT 1")
+        for _ in range(5):
+            results = await asyncio.gather(db.close(), db.run("SELECT 2"), db.run("SELECT 3"), return_exceptions=True)
+            assert not [r for r in results if isinstance(r, Exception)], results
+    finally:
+        await eng.delete_agent(84)
+
+
+def test_import_size_is_checked_before_the_body_is_read():
+    from fastapi import HTTPException
+
+    from app.routers import data as data_router
+
+    def req(length):
+        headers = {} if length is None else {"content-length": str(length)}
+        return SimpleNamespace(headers=headers)
+
+    data_router._check_declared_size(req(10), 100)
+    for length, status in ((101, 413), (None, 411), ("abc", 400)):
+        with pytest.raises(HTTPException) as exc:
+            data_router._check_declared_size(req(length), 100)
+        assert exc.value.status_code == status
+
+
+def test_export_file_type_follows_the_format(tmp_path):
+    root = str(tmp_path)
+    for asked in ("run.sh", "notes.txt", ".bashrc", "deploy.py"):
+        dest = data_tools.resolve_export_path([root], asked, "x", "csv")
+        assert dest.suffix == ".csv", dest
+        assert dest.parent == tmp_path.resolve()
+    assert data_tools.resolve_export_path([root], "ok.csv", "x", "csv").name == "ok.csv"
+    assert data_tools.resolve_export_path([root], None, "My Sales", "xlsx").suffix == ".xlsx"
+
+
+@pytest.mark.asyncio
+async def test_xlsx_fallback_invalidates_the_stats_cache(isolated_data_env):
+    openpyxl = pytest.importorskip("openpyxl")
+    eng, db, ctx = _fresh_ctx(isolated_data_env, 85)
+    try:
+        # Same table name and row count both times; only the null share of column "m" differs.
+        for label, row, expected_null_pct in (("a", [1, None], 100.0), ("b", [1, 5], 0.0)):
+            book = openpyxl.Workbook()
+            book.active.append(["n", "m"])
+            book.active.append(row)
+            path = isolated_data_env.tmp_path / f"{label}.xlsx"
+            book.save(path)
+            await data_tools._load_xlsx_openpyxl_fallback(ctx, "sheet_t", str(path), {}, True)
+            stats = await db.stats("sheet_t")
+            m = next(c for c in stats["columns"] if c["name"] == "m")
+            assert m["nullPct"] == expected_null_pct, (label, stats)
+    finally:
+        await eng.delete_agent(85)

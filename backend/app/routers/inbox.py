@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.auth.middleware import principal_of
 from app.auth.policy import has_permission
@@ -32,6 +32,14 @@ from app.services import (
 )
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
+
+def _row_number(row_id: str, prefix: str, what: str) -> int:
+    """The numeric part of `<prefix><n>`; a malformed id is a 404, never a 500."""
+    try:
+        return int(row_id.removeprefix(prefix))
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"{what} not found") from None
+
 
 router = APIRouter(
     prefix="/inbox",
@@ -202,21 +210,30 @@ async def reply_inbox_row(
 
     target_thread_id: int | None = None
     if row_id.startswith("task_question:"):
-        item_id = int(row_id.removeprefix("task_question:"))
+        item_id = _row_number(row_id, "task_question:", "Task")
         async with rt.session() as db:
             await begin_write(db)
             item = await db.get(WorkItem, item_id, with_for_update=True)
             if item is None or item.owner_id != rt.owner_id:
                 await db.rollback()
                 raise HTTPException(status_code=404, detail="Task not found")
+            if item.question_text is None:
+                # Already answered (a double click or a replay): never send a second turn.
+                await db.rollback()
+                raise HTTPException(status_code=409, detail="This question was already answered.")
+            if item.thread_id is None:
+                await db.rollback()
+                raise HTTPException(status_code=409, detail="This task has no conversation to answer in.")
             target_thread_id = item.thread_id
+            # Claim the question under the lock; it is put back below if the turn cannot start.
+            previous = (item.question_text, item.question_asked_at, item.column_id)
             item.question_text = None
             item.question_asked_at = None
             item.revision += 1
             item.updated_at = datetime.now(UTC)
             # Move back into In progress if a Doing column exists
             doing_col = await db.scalar(
-                __import__("sqlalchemy").select(WorkColumn).where(
+                select(WorkColumn).where(
                     WorkColumn.board_id == item.board_id,
                     WorkColumn.key == "doing",
                 )
@@ -224,7 +241,7 @@ async def reply_inbox_row(
             if doing_col is not None:
                 item.column_id = doing_col.id
             await db.commit()
-        if target_thread_id is not None:
+        try:
             await rt.send_turn(
                 target_thread_id,
                 f"Answer from the person: {text}",
@@ -234,13 +251,24 @@ async def reply_inbox_row(
                 person_label=person_label,
                 person_is_owner=person_is_owner,
             )
+        except Exception:
+            async with rt.session() as db:
+                await begin_write(db)
+                item = await db.get(WorkItem, item_id, with_for_update=True)
+                if item is not None and item.question_text is None:
+                    item.question_text, item.question_asked_at, item.column_id = previous
+                    item.revision += 1
+                    item.updated_at = datetime.now(UTC)
+                await db.commit()
+            inbox_events.publish(rt.owner_id, "inbox.changed", {"row_id": row_id})
+            raise
         async with rt.session() as db:
             await inbox_service.mark_row_read(db, rt.owner_id, row_id, True)
         inbox_events.publish(rt.owner_id, "inbox.changed", {"row_id": row_id})
         return InboxReplyResponse(ok=True, thread_id=target_thread_id, settled=True)
 
     if row_id.startswith("job_question:"):
-        job_id = int(row_id.removeprefix("job_question:"))
+        job_id = _row_number(row_id, "job_question:", "Job")
         async with rt.session() as db:
             job = await db.get(AgentJob, job_id)
             if job is None or job.owner_id != rt.owner_id:
@@ -267,7 +295,7 @@ async def reply_inbox_row(
         return InboxReplyResponse(ok=True, thread_id=target_thread_id, settled=True)
 
     if row_id.startswith("notif:"):
-        nid = int(row_id.removeprefix("notif:"))
+        nid = _row_number(row_id, "notif:", "Inbox item")
         async with rt.session() as db:
             notif = await db.get(Notification, nid)
             if notif is None or notif.owner_id != rt.owner_id:
@@ -294,7 +322,7 @@ async def reply_inbox_row(
 @router.post("/{row_id}/dismiss-question", status_code=204)
 async def dismiss_question(row_id: str, rt: ThreadRuntime = Depends(get_runtime)):
     if row_id.startswith("task_question:"):
-        item_id = int(row_id.removeprefix("task_question:"))
+        item_id = _row_number(row_id, "task_question:", "Task")
         async with rt.session() as db:
             await begin_write(db)
             item = await db.get(WorkItem, item_id, with_for_update=True)
@@ -308,7 +336,7 @@ async def dismiss_question(row_id: str, rt: ThreadRuntime = Depends(get_runtime)
             item.revision += 1
             item.updated_at = datetime.now(UTC)
             ready_col = await db.scalar(
-                __import__("sqlalchemy").select(WorkColumn).where(
+                select(WorkColumn).where(
                     WorkColumn.board_id == item.board_id,
                     WorkColumn.key == "ready",
                 )
@@ -320,7 +348,7 @@ async def dismiss_question(row_id: str, rt: ThreadRuntime = Depends(get_runtime)
         return Response(status_code=204)
 
     if row_id.startswith("job_question:"):
-        job_id = int(row_id.removeprefix("job_question:"))
+        job_id = _row_number(row_id, "job_question:", "Job")
         async with rt.session() as db:
             job = await db.get(AgentJob, job_id)
             if job is None or job.owner_id != rt.owner_id:

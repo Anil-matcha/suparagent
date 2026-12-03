@@ -177,6 +177,28 @@ def _carried_gap_after(expression: str, tz: ZoneInfo, after: datetime) -> dateti
     raise InvalidSchedule("The clock-change search exceeded its bounded window")
 
 
+def _constraint_skip_to(moment: datetime, spec: dict, tz: ZoneInfo) -> datetime | None:
+    """For a moment that fails the weekday/window constraints, the earliest moment that could pass
+    (next local midnight for a wrong weekday, the window's next opening for a wrong time of day).
+    None when no such shortcut applies. Lets next_after jump instead of walking every step."""
+    local = moment.astimezone(tz)
+    weekdays = spec.get("weekdays")
+    if isinstance(weekdays, list) and weekdays and (local.weekday() + 1) % 7 not in weekdays:
+        midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+        return midnight.astimezone(UTC)
+    win = spec.get("window")
+    if isinstance(win, dict):
+        s_h, s_m = (int(x) for x in win["start"].split(":"))
+        e_h, e_m = (int(x) for x in win["end"].split(":"))
+        here, start, end = (local.hour, local.minute), (s_h, s_m), (e_h, e_m)
+        inside = start <= here <= end if start < end else here >= start or here <= end
+        if not inside:
+            day = local.date() if here < start else local.date() + timedelta(days=1)
+            opening = datetime.combine(day, datetime.min.time(), tzinfo=tz).replace(hour=s_h, minute=s_m)
+            return opening.astimezone(UTC)
+    return None
+
+
 def _in_interval_constraints(moment: datetime, spec: dict, tz: ZoneInfo) -> bool:
     ends_at_raw = spec.get("ends_at")
     if ends_at_raw:
@@ -196,6 +218,9 @@ def _in_interval_constraints(moment: datetime, spec: dict, tz: ZoneInfo) -> bool
         e_h, e_m = (int(x) for x in win["end"].split(":"))
         here = (local.hour, local.minute)
         start, end = (s_h, s_m), (e_h, e_m)
+        # Interval windows are "between start and end", end minute included. Quiet hours
+        # (routine_service.after_quiet_hours) are a half-open "from start until end" because they
+        # name the moment work resumes; the two are deliberately different features.
         inside = start <= here <= end if start < end else here >= start or here <= end
         if not inside:
             return False
@@ -229,7 +254,13 @@ def next_after(kind: str, spec: dict, timezone: str, after: datetime) -> datetim
                 return None
             if _in_interval_constraints(candidate, spec, tz):
                 return candidate
-            candidate = candidate + step
+            jump = _constraint_skip_to(candidate, spec, tz)
+            if jump is not None and jump > candidate:
+                # Land on the next step of the grid at or after the jump; a few jumps per day
+                # instead of one iteration per step keeps a narrow window cheap.
+                candidate = anchor + -((anchor - jump) // step) * step
+            else:
+                candidate = candidate + step
         return None
     expression = _cron_expression(kind, spec)
     carried = _carried_gap_after(expression, tz, after)

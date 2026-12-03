@@ -100,4 +100,9 @@ class VpsProvider(DockerProvider):
     def mcp_launch(self, spec: Spec, grants_dir: Path, state_dir: Path, *, turn_id: int | None = None) -> McpLaunch:
         launch = mcp_launch_for(spec.name, spec.run_as, grants_dir, state_dir, self._docker, spec.kind)
         launch.env.update(self._docker_env())
+        # The MCP server's child gets a minimal environment, but `docker -H ssh://` runs the user's ssh in it:
+        # without the agent socket and HOME (for ~/.ssh/config and known_hosts) key-based hosts silently fail.
+        for key in ("SSH_AUTH_SOCK", "HOME"):
+            if os.environ.get(key):
+                launch.env.setdefault(key, os.environ[key])
         return launch

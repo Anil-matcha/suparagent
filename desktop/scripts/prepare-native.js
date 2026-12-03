@@ -318,7 +318,11 @@ async function bundleLinuxDirectSdk() {
   await fsp.writeFile(path.join(STAGE_DIR, "sdk.mjs"), sdkText, "utf8");
 }
 
-async function buildManifestAndPin(targetKey, version) {
+// The committed pin is what the app verifies at run time, so a build must prove the staged bundle matches it.
+// Only an explicit --update-pin flag (never an environment variable) may rewrite the pin, and the rewrite is announced.
+const UPDATE_PIN = process.argv.includes("--update-pin");
+
+async function buildManifestAndPin(targetKey, version, { updatePin = UPDATE_PIN } = {}) {
   const manifest = {};
   async function walk(dir) {
     const entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -338,6 +342,22 @@ async function buildManifestAndPin(targetKey, version) {
   const manifestText = JSON.stringify(sorted, null, 2) + "\n";
   await fsp.writeFile(path.join(STAGE_DIR, "manifest.json"), manifestText, "utf8");
 
+  const manifestSha256 = sha256Buffer(Buffer.from(manifestText, "utf8"));
+  if (!updatePin) {
+    let committed = null;
+    try { committed = JSON.parse(await fsp.readFile(PIN_FILE, "utf8"))?.platforms?.[targetKey] || null; } catch { /* reported below */ }
+    const fix = "Run `npm run prepare:native -- --update-pin` on a trusted machine, review the pin change and commit it.";
+    if (!committed) throw new Error(`No committed driver pin for ${targetKey}. ${fix}`);
+    if (committed.version !== version) {
+      throw new Error(`Committed driver pin for ${targetKey} is for v${committed.version}, but v${version} is staged. ${fix}`);
+    }
+    if (committed.manifestSha256 !== manifestSha256) {
+      throw new Error(`Staged driver bundle for ${targetKey} (sha256 ${manifestSha256.slice(0, 12)}...) does not match the committed pin (${String(committed.manifestSha256).slice(0, 12)}...). ${fix}`);
+    }
+    return committed;
+  }
+  console.warn(`WARNING: --update-pin is rewriting ${path.relative(DESKTOP_ROOT, PIN_FILE)} for ${targetKey}. Review the diff before committing; release builds never do this.`);
+
   let pinData = { platforms: {} };
   try {
     const existing = JSON.parse(await fsp.readFile(PIN_FILE, "utf8"));
@@ -353,7 +373,7 @@ async function buildManifestAndPin(targetKey, version) {
   }
   pinData.platforms[targetKey] = {
     version,
-    manifestSha256: sha256Buffer(Buffer.from(manifestText, "utf8")),
+    manifestSha256,
   };
   await fsp.writeFile(PIN_FILE, JSON.stringify(pinData, null, 2) + "\n", "utf8");
   return pinData.platforms[targetKey];

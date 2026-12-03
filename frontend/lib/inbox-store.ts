@@ -63,7 +63,9 @@ export async function refreshInbox(quiet = false): Promise<InboxViewResponse | n
     }
     return view;
   } catch (err) {
-    if (token === seq && !quiet) {
+    // A quiet refresh stays silent while there is a view to show, but a failed first load has nothing
+    // on screen, so it must surface the error (the panel offers a retry, and the 15s poll retries too).
+    if (token === seq && (!quiet || state.view === null)) {
       const msg = err instanceof ApiError ? err.message : "Could not load inbox.";
       setState({ loading: false, error: msg });
     }
@@ -157,75 +159,87 @@ export function toggleInboxWide() {
   setState({ panel: { ...state.panel, wide: next } });
 }
 
-function patchRow(rowId: string, updater: (row: InboxRow) => InboxRow) {
-  if (!state.view) return;
-  const rows = state.view.rows.map((r) => (r.id === rowId ? updater(r) : r));
+function recount(rows: InboxRow[], base: InboxCounts): InboxCounts {
   const active = rows.filter((r) => r.tab !== "done");
-  const counts: InboxCounts = {
-    ...state.view.counts,
+  return {
+    ...base,
     needs_you: active.filter((r) => r.tab === "needs-you").length,
     for_you: active.filter((r) => r.group === "for_you" && (r.tab === "needs-you" || r.unread)).length,
     activity_unread: active.filter((r) => r.group === "activity" && r.unread).length,
     total_done: rows.filter((r) => r.tab === "done").length,
   };
-  setState({ view: { ...state.view, rows, counts } });
+}
+
+function patchRow(rowId: string, updater: (row: InboxRow) => InboxRow) {
+  if (!state.view) return;
+  // Invalidate any refresh already in flight: it was requested before this change and would
+  // otherwise overwrite the optimistic patch with the older server view.
+  seq++;
+  const rows = state.view.rows.map((r) => (r.id === rowId ? updater(r) : r));
+  setState({ view: { ...state.view, rows, counts: recount(rows, state.view.counts) } });
+}
+
+// Undo one optimistic change by putting back just that row. Other rows (and any refresh that
+// landed meanwhile) are left alone, unlike restoring a whole earlier view.
+function restoreRows(previous: InboxRow[]) {
+  if (!state.view || previous.length === 0) return;
+  seq++;
+  const byId = new Map(previous.map((r) => [r.id, r]));
+  const rows = state.view.rows.map((r) => byId.get(r.id) ?? r);
+  setState({ view: { ...state.view, rows, counts: recount(rows, state.view.counts) } });
+}
+
+function rowById(rowId: string): InboxRow | undefined {
+  return state.view?.rows.find((r) => r.id === rowId);
 }
 
 export async function readInboxRow(row: Pick<InboxRow, "id" | "unread">): Promise<void> {
   if (!row.unread) return;
-  const previous = state.view;
+  const previous = rowById(row.id);
   patchRow(row.id, (r) => ({ ...r, unread: false }));
   try {
     await inboxApi.markRead(row.id);
     void refreshInbox(true);
   } catch {
-    if (previous) setState({ view: previous });
+    if (previous) restoreRows([previous]);
   }
 }
 
 export async function unreadInboxRow(rowId: string): Promise<void> {
-  const previous = state.view;
+  const previous = rowById(rowId);
   patchRow(rowId, (r) => ({ ...r, unread: true }));
   try {
     await inboxApi.markUnread(rowId);
     void refreshInbox(true);
   } catch {
-    if (previous) setState({ view: previous });
+    if (previous) restoreRows([previous]);
   }
 }
 
 export async function markAllInboxRead(): Promise<void> {
-  const previous = state.view;
+  // Remember only the rows this call flips, so a failure restores those and nothing else.
+  const flipped = (state.view?.rows ?? []).filter((r) => r.unread);
   if (state.view) {
-    const rows = state.view.rows.map((r) => ({ ...r, unread: false }));
-    setState({
-      view: {
-        ...state.view,
-        rows,
-        counts: {
-          ...state.view.counts,
-          for_you: state.view.counts.needs_you,
-          activity_unread: 0,
-        },
-      },
-    });
+    seq++;
+    const rows = state.view.rows.map((r) => (r.unread ? { ...r, unread: false } : r));
+    setState({ view: { ...state.view, rows, counts: recount(rows, state.view.counts) } });
   }
   try {
     await inboxApi.markAllRead();
     void refreshInbox(true);
   } catch {
-    if (previous) setState({ view: previous });
+    restoreRows(flipped);
   }
 }
 
 export async function doneInboxRow(rowId: string): Promise<void> {
-  const previous = state.view;
+  const previous = rowById(rowId);
   patchRow(rowId, (r) => ({ ...r, tab: "done", unread: false, outcome: "Done" }));
   try {
     await inboxApi.markDone(rowId);
     void refreshInbox(true);
   } catch (err) {
-    if (previous) setState({ view: previous });
+    if (previous) restoreRows([previous]);
     throw err;
   }
 }
@@ -235,7 +249,7 @@ export async function approveInboxRow(
   decision: "allow" | "deny",
   remember = false,
 ) {
-  const previous = state.view;
+  const previous = rowById(rowId);
   patchRow(rowId, (r) => ({
     ...r,
     tab: "done",
@@ -247,32 +261,32 @@ export async function approveInboxRow(
     void refreshInbox(true);
     return res;
   } catch (err) {
-    if (previous) setState({ view: previous });
+    if (previous) restoreRows([previous]);
     throw err;
   }
 }
 
 export async function replyInboxRow(rowId: string, text: string) {
-  const previous = state.view;
+  const previous = rowById(rowId);
   patchRow(rowId, (r) => ({ ...r, tab: "done", unread: false, outcome: "Answered" }));
   try {
     const res = await inboxApi.reply(rowId, text);
     void refreshInbox(true);
     return res;
   } catch (err) {
-    if (previous) setState({ view: previous });
+    if (previous) restoreRows([previous]);
     throw err;
   }
 }
 
 export async function dismissInboxQuestion(rowId: string) {
-  const previous = state.view;
+  const previous = rowById(rowId);
   patchRow(rowId, (r) => ({ ...r, tab: "done", unread: false, outcome: "Dismissed" }));
   try {
     await inboxApi.dismissQuestion(rowId);
     void refreshInbox(true);
   } catch (err) {
-    if (previous) setState({ view: previous });
+    if (previous) restoreRows([previous]);
     throw err;
   }
 }

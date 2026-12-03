@@ -28,6 +28,37 @@ router = APIRouter(prefix="/agents", tags=["Agent data"], dependencies=[Depends(
 
 _NO_STORE = {"Cache-Control": "no-store"}
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+_MAX_JSON_IMPORT_BYTES = 32 * 1024 * 1024
+
+
+def _too_large() -> HTTPException:
+    return HTTPException(status_code=413, detail="The import is larger than the allowed size.")
+
+
+def _check_declared_size(request: Request, limit: int) -> None:
+    """Refuse an oversize body before it is read or spooled. Browsers always declare it on a form post."""
+    declared = request.headers.get("content-length")
+    if declared is None:
+        raise HTTPException(status_code=411, detail="Content-Length is required for imports.")
+    try:
+        size = int(declared)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid Content-Length.") from None
+    if size > limit:
+        raise _too_large()
+
+
+async def _read_json_capped(request: Request, limit: int):
+    """Read a JSON body in chunks and stop at `limit`, so the whole payload is never held in memory."""
+    _check_declared_size(request, limit)
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise _too_large()
+        chunks.append(chunk)
+    return json.loads(b"".join(chunks) or b"null")
 
 
 def get_runtime() -> ThreadRuntime:
@@ -92,7 +123,9 @@ async def import_agent_data(agent_id: int, request: Request, response: Response,
 
     if "application/json" in content_type:
         try:
-            body = await request.json()
+            body = await _read_json_capped(request, _MAX_JSON_IMPORT_BYTES)
+        except HTTPException:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise _raise_data_error(DataFailure(code="invalid_input", message=f"Invalid JSON: {exc}")) from None
         csv_text = body.get("csv_content") if isinstance(body, dict) else None
@@ -110,6 +143,8 @@ async def import_agent_data(agent_id: int, request: Request, response: Response,
         finally:
             Path(tmp_name).unlink(missing_ok=True)
 
+    # Multipart bodies are spooled by request.form() before any check below runs, so cap by declared size first.
+    _check_declared_size(request, _MAX_UPLOAD_BYTES + 1024 * 1024)
     form = await request.form()
     upload = form.get("file")
     if upload is None or not hasattr(upload, "read"):

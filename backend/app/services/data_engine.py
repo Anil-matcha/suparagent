@@ -350,6 +350,8 @@ class AgentDatabase:
         lane = connection if connection in self._lane_locks else "bot"
         lock = self._lane_locks[lane]
         async with lock:
+            # close() (idle timer, backup, delete_agent) may have run while this call waited for the lane.
+            await self._ensure_open()
             if extensions:
                 needed = [e for e in extensions if e not in self._installed_extensions]
                 if needed:
@@ -495,6 +497,23 @@ class AgentDatabase:
             }
 
         return await self._exec(connection, _do, timeout_ms=timeout_ms, cancel_event=cancel_event)
+
+    def clear_stats_cache(self) -> None:
+        self._stats_cache.clear()
+        self._stats_revision += 1
+
+    async def prune_results(self, keep: set[str], newest: int, connection: str = "bot") -> None:
+        """Drop `q_<n>` scratch results older than the newest `newest`, except those a card still shows."""
+        res = await self.run(
+            f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{DATA_RESULTS_SCHEMA}'",
+            connection=connection,
+        )
+        numbered = sorted(
+            (int(str(r[0])[2:]), str(r[0])) for r in res["rows"] if re.fullmatch(r"q_\d+", str(r[0]))
+        )
+        for _, name in numbered[: max(0, len(numbered) - newest)]:
+            if name not in keep:
+                await self.drop_result(name, connection)
 
     async def drop_result(self, name: str, connection: str = "bot") -> None:
         if not _RESULT_NAME_RE.match(name):
@@ -808,7 +827,13 @@ class AgentDatabase:
             out: list[dict[str, Any]] = []
             for entry in entries:
                 qualified = self._qualified(entry)
-                cnt = int(conn.execute(f"SELECT count(*) FROM {qualified}").fetchone()[0])
+                try:
+                    cnt = int(conn.execute(f"SELECT count(*) FROM {qualified}").fetchone()[0])
+                except Exception as exc:  # noqa: BLE001
+                    # A view over a deleted file (or a slow one) must not take the whole panel down.
+                    if entry.table_type != "VIEW" and "interrupt" in str(exc).lower():
+                        raise
+                    cnt = 0
                 sql_name = qualified[len("main.") :] if entry.schema == "main" and qualified.startswith("main.") else qualified
                 out.append({
                     "name": entry.display_name,

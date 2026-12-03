@@ -3,6 +3,8 @@
 # Running it again repairs or updates configuration without touching existing data or encryption keys.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Anil-matcha/open-duet/main/deploy/install.sh | sudo sh -s -- --domain agents.example.com
+#   (open-duet is the repository this script was written against; the desktop checkout is named open-dots.
+#    Confirm which repository you mean to run as root before using it, or set INSTALL_REPO_URL.)
 #   ... | sudo sh -s -- --check --domain agents.example.com
 #   ... | sudo sh -s -- --uninstall
 set -eu
@@ -77,6 +79,49 @@ while [ "$#" -gt 0 ]; do
     *) fail "Unknown option: $1" ;;
   esac
 done
+
+# Everything below is written into suparagent.env and the Caddy config, so only plain values get through.
+validate_domain() {
+  [ -n "$DOMAIN" ] || return 0
+  case "$DOMAIN" in
+    *[!A-Za-z0-9.-]*) fail "--domain may only contain letters, digits, dots and hyphens (got an unsafe value)." ;;
+    .*|*.|-*|*-|*..*|*.-*|*-.*) fail "--domain is not a valid hostname: $DOMAIN" ;;
+    *.*) ;;
+    *) fail "--domain must be a full hostname such as agents.example.com (got: $DOMAIN)." ;;
+  esac
+  [ "${#DOMAIN}" -le 253 ] || fail "--domain is too long."
+}
+validate_engines() {
+  case "$ENGINES" in
+    *[!A-Za-z0-9@/._:=~^\ -]*) fail "--engines may only contain npm package names separated by spaces." ;;
+  esac
+}
+validate_install_dir() {
+  case "$INSTALL_DIR" in
+    /*) ;;
+    *) fail "--dir must be an absolute path." ;;
+  esac
+  case "$INSTALL_DIR" in
+    *[!A-Za-z0-9/._-]*) fail "--dir may only contain letters, digits and / . _ -" ;;
+  esac
+}
+validate_source() {
+  case "$REPO_URL" in
+    https://*) ;;
+    *) fail "INSTALL_REPO_URL must be an https:// URL (got: $REPO_URL)." ;;
+  esac
+  case "$BRANCH" in
+    ""|-*|*[!A-Za-z0-9/._-]*) fail "INSTALL_BRANCH is not a plain branch name (got: $BRANCH)." ;;
+  esac
+  if [ -n "${INSTALL_REPO_URL:-}" ] || [ -n "${INSTALL_BRANCH:-}" ]; then
+    note "Installing from $REPO_URL (branch $BRANCH), set by INSTALL_REPO_URL / INSTALL_BRANCH. Only continue if you trust it: it builds and runs as root."
+  else
+    note "Installing from $REPO_URL (branch $BRANCH). Check this is the repository you intend to run as root."
+  fi
+}
+validate_domain
+validate_engines
+validate_install_dir
 
 check_host() {
   say "Checking server readiness for Suparagent..."
@@ -160,6 +205,7 @@ if [ "$MODE" = "uninstall" ]; then
   exit 0
 fi
 
+validate_source
 check_host
 if [ "$MODE" = "check" ]; then
   [ "$FAILED" -eq 0 ] && say "All preflight checks passed." && exit 0
@@ -182,6 +228,8 @@ if [ ! -d "$INSTALL_DIR/.git" ]; then
   say "Cloning Suparagent into $INSTALL_DIR..."
   git clone --branch "$BRANCH" --depth 1 "$REPO_URL" "$INSTALL_DIR"
 else
+  CURRENT_ORIGIN=$(git -C "$INSTALL_DIR" remote get-url origin 2>/dev/null || true)
+  [ "$CURRENT_ORIGIN" = "$REPO_URL" ] || fail "$INSTALL_DIR tracks '$CURRENT_ORIGIN', not '$REPO_URL'. Refusing to switch repositories silently; fix the remote or set INSTALL_REPO_URL."
   say "Updating existing repository in $INSTALL_DIR..."
   git -C "$INSTALL_DIR" fetch origin "$BRANCH" --depth 1
   git -C "$INSTALL_DIR" checkout -B "$BRANCH" "origin/$BRANCH"
@@ -194,16 +242,29 @@ chmod 600 "$ENV_FILE"
 if ! grep -q '^TOKEN_ENCRYPTION_KEYS=' "$ENV_FILE"; then
   say "Generating TOKEN_ENCRYPTION_KEYS..."
   KEY=$(docker run --rm python:3.14-slim-bookworm sh -c "pip install -q cryptography && python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'")
+  [ -n "$KEY" ] || fail "Could not generate TOKEN_ENCRYPTION_KEYS; nothing was written."
   printf 'TOKEN_ENCRYPTION_KEYS=%s\n' "$KEY" >> "$ENV_FILE"
 fi
 
+# Replace or append KEY=VALUE without ever truncating the file that holds the encryption keys:
+# build the new file beside it, check each step, and only then rename it into place.
 upsert_env() {
   key="$1"
   val="$2"
-  grep -v "^${key}=" "$ENV_FILE" > "${ENV_FILE}.tmp" || true
-  printf '%s=%s\n' "$key" "$val" >> "${ENV_FILE}.tmp"
-  chmod 600 "${ENV_FILE}.tmp"
-  mv "${ENV_FILE}.tmp" "$ENV_FILE"
+  case "$val" in
+    *[![:print:]]*) fail "Refusing to write a value with control characters to $ENV_FILE ($key)." ;;
+  esac
+  tmp=$(umask 077 && mktemp "${ENV_FILE}.XXXXXX") || fail "Could not create a temporary file next to $ENV_FILE."
+  if ! awk -v k="$key" 'index($0, k "=") != 1' "$ENV_FILE" > "$tmp"; then
+    rm -f "$tmp"
+    fail "Could not rewrite $ENV_FILE; it was left unchanged."
+  fi
+  if ! printf '%s=%s\n' "$key" "$val" >> "$tmp"; then
+    rm -f "$tmp"
+    fail "Could not rewrite $ENV_FILE; it was left unchanged."
+  fi
+  chmod 600 "$tmp"
+  mv "$tmp" "$ENV_FILE" || { rm -f "$tmp"; fail "Could not replace $ENV_FILE."; }
 }
 
 upsert_env "SUPARAGENT_DOMAIN" "$DOMAIN"

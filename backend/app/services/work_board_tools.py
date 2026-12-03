@@ -102,6 +102,7 @@ async def call(rt: Any, run: Any, name: str, args: dict) -> dict:
                 tid for tid, it in existing.items() if "done" in cols and it.column_id == cols["done"].id
             }
 
+            caller_agent_id = getattr(run, "agent_id", None)
             key_to_item: dict[str, WorkItem] = {}
             created: list[dict] = []
             now = datetime.now(UTC)
@@ -113,6 +114,8 @@ async def call(rt: Any, run: Any, name: str, args: dict) -> dict:
                 labels = work_board_rules.validate_labels(spec.get("labels"))
                 target_agent_id = spec.get("agent_id")
                 if target_agent_id is not None:
+                    if type(target_agent_id) is not int:
+                        raise team_service.TeamError("invalid_input", "agent_id must be a whole number.")
                     target_agent = await db.get(Agent, target_agent_id)
                     if target_agent is None or target_agent.owner_id != owner:
                         raise team_service.TeamError("invalid_input", f"Agent #{target_agent_id} not found.")
@@ -140,7 +143,13 @@ async def call(rt: Any, run: Any, name: str, args: dict) -> dict:
                     agent_id=target_agent_id,
                     needs_ids=resolved_needs,
                     labels=labels,
-                    execution_mode="auto_dispatch",
+                    # An agent may only start work for itself. Anything it files for another agent, or for
+                    # whoever is free, waits for a person to move it (a human gate on dispatch).
+                    execution_mode=(
+                        "auto_dispatch"
+                        if caller_agent_id is not None and target_agent_id == caller_agent_id
+                        else "manual"
+                    ),
                     created_by_kind="agent",
                     created_by_id=str(run.agent_id) if getattr(run, "agent_id", None) else None,
                     position=pos,
@@ -174,6 +183,15 @@ async def call(rt: Any, run: Any, name: str, args: dict) -> dict:
             if item is None or item.owner_id != owner:
                 await db.rollback()
                 raise team_service.TeamError("not_found", "Board task not found for this turn.")
+            caller = getattr(run, "agent_id", None)
+            mine = (
+                item.thread_id is not None and item.thread_id == getattr(run, "thread_id", None)
+            ) or caller in (item.holder_agent_id, item.agent_id)
+            unassigned = item.holder_agent_id is None and item.agent_id is None
+            if not (mine or unassigned):
+                # Another agent's task: it settles its own work, and review stays with the person.
+                await db.rollback()
+                raise team_service.TeamError("forbidden", "That task belongs to another agent.")
             cols = {
                 c.key: c
                 for c in (await db.scalars(select(WorkColumn).where(WorkColumn.board_id == item.board_id))).all()
@@ -240,7 +258,11 @@ async def call(rt: Any, run: Any, name: str, args: dict) -> dict:
                 item.later_note = None
                 work_events.add(db, item, "asked_person", actor="agent", detail=item.question_text)
             elif move == "later":
-                minutes = int(args.get("minutes") or 5)
+                try:
+                    minutes = int(args.get("minutes") or 5)
+                except (TypeError, ValueError):
+                    await db.rollback()
+                    raise team_service.TeamError("invalid_input", "minutes must be a whole number.") from None
                 if minutes < 1 or minutes > work_board_rules.MAX_LATER_MINUTES:
                     await db.rollback()
                     raise team_service.TeamError("invalid_input", "minutes must be between 1 and 1440.")

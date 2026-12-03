@@ -181,3 +181,117 @@ async def test_inbox_includes_work_item_and_job_questions(db_session):
     live_map = await thread_store.thread_live_status_map(db_session, owner, [thread.id])
     assert live_map[thread.id]["is_waiting"] is True
     assert live_map[thread.id]["open_asks_count"] == 2
+
+
+class _ReplyRt:
+    def __init__(self, owner, db_session, fail=False):
+        self.owner_id, self._db, self.fail, self.sent = owner, db_session, fail, []
+
+    def session(self):
+        db = self._db
+
+        class _Ctx:
+            async def __aenter__(self_inner):
+                return db
+
+            async def __aexit__(self_inner, *args):
+                return False
+
+        return _Ctx()
+
+    async def send_turn(self, thread_id, text, **kwargs):
+        if self.fail:
+            raise RuntimeError("provider unavailable")
+        self.sent.append((thread_id, text))
+
+
+async def _asked_task(db_session, owner, *, with_thread=True):
+    agent = Agent(owner_id=owner, name="Worker", provider="claude")
+    db_session.add(agent)
+    await db_session.flush()
+    thread = Thread(owner_id=owner, title="Research", provider="claude", agent_id=agent.id)
+    db_session.add(thread)
+    await db_session.flush()
+    board = await work_planner.default_board(db_session, owner)
+    cols = {
+        c.key: c
+        for c in (await db_session.execute(
+            __import__("sqlalchemy").select(WorkColumn).where(WorkColumn.board_id == board.id)
+        )).scalars()
+    }
+    item = WorkItem(
+        owner_id=owner, board_id=board.id, column_id=cols["waiting"].id, title="Pick vendor",
+        agent_id=agent.id, thread_id=thread.id if with_thread else None, position=1,
+        question_text="A or B?", question_asked_at=datetime.now(UTC),
+    )
+    db_session.add(item)
+    await db_session.flush()
+    return item, cols
+
+
+@pytest.mark.asyncio
+async def test_task_question_reply_is_sent_once_and_restored_when_the_turn_cannot_start(db_session):
+    from app.routers import inbox as inbox_router
+    from app.schemas.inbox import InboxReplyRequest
+
+    owner = "owner-reply-test"
+    item, cols = await _asked_task(db_session, owner)
+    request = SimpleNamespace(scope={})
+    row = f"task_question:{item.id}"
+
+    # The turn cannot start: the question and its column come back, nothing is lost.
+    failing = _ReplyRt(owner, db_session, fail=True)
+    with pytest.raises(RuntimeError):
+        await inbox_router.reply_inbox_row(row, InboxReplyRequest(text="B"), request, failing)
+    await db_session.refresh(item)
+    assert item.question_text == "A or B?"
+    assert item.column_id == cols["waiting"].id
+
+    # It works, and a second submit (double click or replay) is refused instead of sending again.
+    rt = _ReplyRt(owner, db_session)
+    ok = await inbox_router.reply_inbox_row(row, InboxReplyRequest(text="B"), request, rt)
+    assert ok.thread_id == item.thread_id and len(rt.sent) == 1
+    await db_session.refresh(item)
+    assert item.question_text is None and item.column_id == cols["doing"].id
+    with pytest.raises(HTTPException) as again:
+        await inbox_router.reply_inbox_row(row, InboxReplyRequest(text="B"), request, rt)
+    assert again.value.status_code == 409 and len(rt.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_task_question_without_a_thread_is_not_reported_as_settled(db_session):
+    from app.routers import inbox as inbox_router
+    from app.schemas.inbox import InboxReplyRequest
+
+    owner = "owner-reply-nothread"
+    item, _ = await _asked_task(db_session, owner, with_thread=False)
+    await db_session.commit()  # the handler rolls back on refusal; keep the fixture rows
+    rt = _ReplyRt(owner, db_session)
+    with pytest.raises(HTTPException) as exc:
+        await inbox_router.reply_inbox_row(f"task_question:{item.id}", InboxReplyRequest(text="B"), SimpleNamespace(scope={}), rt)
+    assert exc.value.status_code == 409 and rt.sent == []
+    await db_session.refresh(item)
+    assert item.question_text == "A or B?"
+
+
+@pytest.mark.asyncio
+async def test_malformed_inbox_row_ids_are_404_not_500(db_session):
+    from app.routers import inbox as inbox_router
+    from app.schemas.inbox import InboxReplyRequest
+
+    owner = "owner-bad-ids"
+    rt = _ReplyRt(owner, db_session)
+    for row in ("task_question:abc", "job_question:", "notif:1x"):
+        with pytest.raises(HTTPException) as exc:
+            await inbox_router.reply_inbox_row(row, InboxReplyRequest(text="hi"), SimpleNamespace(scope={}), rt)
+        assert exc.value.status_code == 404
+    for row in ("task_question:abc", "job_question:xyz"):
+        with pytest.raises(HTTPException) as exc:
+            await inbox_router.dismiss_question(row, rt)
+        assert exc.value.status_code == 404
+        with pytest.raises(HTTPException) as exc:
+            await inbox_service.read_context(db_session, owner, row)
+        assert exc.value.status_code == 404
+    with pytest.raises(HTTPException) as exc:
+        await inbox_service.read_context(db_session, owner, "notif:9z")
+    assert exc.value.status_code == 404

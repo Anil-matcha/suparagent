@@ -6,6 +6,7 @@ check, so a sender elsewhere can reach it through the ingress
 is size-limited while it is read.
 """
 
+import hashlib
 import re
 
 from fastapi import APIRouter, Depends, Request
@@ -30,6 +31,11 @@ def _bearer(request: Request) -> str | None:
     if scheme.lower() != "bearer":
         return None
     return value.strip() or None
+
+
+def _timestamp(request: Request) -> str | None:
+    value = request.headers.get("x-webhook-timestamp") or request.headers.get("webhook-timestamp")
+    return value.strip() if value else None
 
 
 async def _read_limited(request: Request, limit: int) -> bytes | None:
@@ -91,7 +97,7 @@ async def _deliver(routine_id: int, request: Request, scheduler: service.Routine
     if secret is None:
         async with scheduler.session() as db:
             try:
-                await service.authorize_webhook_hmac(db, routine_id, body, hmac_sig)
+                await service.authorize_webhook_hmac(db, routine_id, body, hmac_sig, timestamp=_timestamp(request))
             except service.WebhookRejected as exc:
                 return _refuse(exc.status_code, exc.message)
     try:
@@ -104,6 +110,10 @@ async def _deliver(routine_id: int, request: Request, scheduler: service.Routine
         else (request.headers.get("x-github-delivery") or request.headers.get("webhook-id"))
     )
     event_name = request.headers.get("x-github-event") or request.headers.get("x-event-type")
+    if secret is None and delivery_id is None and hmac_sig:
+        # No delivery id to dedupe on: an identical signed body replayed within the retry window
+        # is treated as the same delivery (the signature itself is the key).
+        delivery_id = "sig-" + hashlib.sha256(hmac_sig.strip().lower().encode("utf-8")).hexdigest()
     async with scheduler.session() as db:
         try:
             if secret is not None:
@@ -117,6 +127,7 @@ async def _deliver(routine_id: int, request: Request, scheduler: service.Routine
                     db, routine_id, body, hmac_sig, payload, request.headers.get("content-type"),
                     delivery_id=delivery_id,
                     event_name=event_name,
+                    timestamp=_timestamp(request),
                 )
         except service.WebhookRejected as exc:
             return _refuse(exc.status_code, exc.message)

@@ -462,7 +462,8 @@ async def check(db, owner_id: str, routine: Routine, config: dict) -> None:
                 "connected apps, then turn the new-mail wake on.",
             )
     else:
-        if not app_level and account not in allowed_accounts:
+        # Same rule the runtime applies (thread_runtime): an app needs its app-level grant AND the account.
+        if not app_level or account not in allowed_accounts:
             raise AppEventError(
                 "agent_app_not_allowed",
                 f"Allow {app_slug} access for this agent under Connected apps before adding an event trigger.",

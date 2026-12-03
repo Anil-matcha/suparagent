@@ -23,6 +23,8 @@ DATA_LIMITS = {
     "chartMaxMarks": 10_000,
     "showTableRowsMax": 1_000_000,
     "sqlTimeoutMs": 60_000,
+    "sqlMaterialiseRowsMax": 1_000_000,
+    "sqlResultsKept": 20,
     "sheetCardsMax": 200,
 }
 

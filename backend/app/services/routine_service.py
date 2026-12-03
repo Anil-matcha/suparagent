@@ -19,7 +19,7 @@ import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, delete, exists, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -60,6 +60,10 @@ RESULT_CHARS = 4_000
 ERROR_CHARS = 2_000
 MAX_PENDING_WEBHOOK_RUNS = 3
 WEBHOOK_RECEIPT_DAYS = 7
+WEBHOOK_ATTEMPT_RETENTION_DAYS = 30
+# Delivery mode 'post' starts no run, so there is no pending-run count; cap accepted posts per minute instead.
+MAX_POST_DELIVERIES_PER_MINUTE = 60
+WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300
 # New-mail wakes (BL-177). Events a trigger accepts in a UTC day, runs it may queue in a day by default, how long a
 # wake waits for more mail before starting, how many thread ids one wake lists, how long a dedupe receipt is kept, and
 # how often an event may fail to process before it is dropped.
@@ -1162,6 +1166,10 @@ async def disable_webhook(db: AsyncSession, owner_id: str, routine_id: int, *, c
     await begin_write(db)
     routine = await get_routine(db, owner_id, routine_id, lock=True)
     routine.webhook_secret_hash = None
+    # "Webhook off" means no outside sender can trigger the routine, so the signing secret goes too.
+    # HMAC can be turned back on on its own (enable_hmac_secret); nothing re-enables it implicitly.
+    routine.webhook_hmac_secret_hash = None
+    routine.webhook_hmac_secret_enc = None
     await db.flush()
     if commit:
         await db.commit()
@@ -1228,14 +1236,29 @@ async def authorize_webhook(
     return routine
 
 
+def _signed_body(raw_body: bytes, timestamp: str | None, now: datetime) -> bytes:
+    """What the HMAC covers. A sender that sends a timestamp header signs `<timestamp>.<body>` and the
+    timestamp must be fresh, so a captured request cannot be replayed later. Without a header the
+    signature covers the body alone (GitHub's scheme)."""
+    if timestamp is None:
+        return raw_body
+    if not timestamp.isdigit() or len(timestamp) > 12:
+        raise WebhookRejected(401, "Unknown webhook or invalid HMAC signature")
+    if abs(now.timestamp() - int(timestamp)) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS:
+        raise WebhookRejected(401, "Unknown webhook or invalid HMAC signature")
+    return timestamp.encode("ascii") + b"." + raw_body
+
+
 async def authorize_webhook_hmac(
-    db: AsyncSession, routine_id: int, raw_body: bytes, signature: str | None, *, lock: bool = False
+    db: AsyncSession, routine_id: int, raw_body: bytes, signature: str | None, *, lock: bool = False,
+    timestamp: str | None = None, now: datetime | None = None,
 ) -> Routine:
     query = select(Routine).where(Routine.id == routine_id)
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
     routine = (await db.execute(query)).scalar_one_or_none()
-    if routine is None or not _hmac_matches(routine, raw_body, signature):
+    signed = _signed_body(raw_body, timestamp, now or utcnow())
+    if routine is None or not _hmac_matches(routine, signed, signature):
         raise WebhookRejected(401, "Unknown webhook or invalid HMAC signature")
     return routine
 
@@ -1251,10 +1274,11 @@ async def accept_webhook_hmac(
     now: datetime | None = None,
     delivery_id: str | None = None,
     event_name: str | None = None,
+    timestamp: str | None = None,
 ) -> RoutineRun | None:
     now = now or utcnow()
     await begin_write(db)
-    routine = await authorize_webhook_hmac(db, routine_id, raw_body, signature, lock=True)
+    routine = await authorize_webhook_hmac(db, routine_id, raw_body, signature, lock=True, timestamp=timestamp, now=now)
     return await _process_verified_webhook(
         db, routine, payload, content_type, now=now, delivery_id=delivery_id, event_name=event_name
     )
@@ -1414,9 +1438,11 @@ async def _deliver_direct_post(
         thread = await db.get(Thread, routine.results_thread_id)
         if thread is None or thread.owner_id != routine.owner_id or thread.archived_at is not None:
             raise WebhookRejected(409, "Target results conversation was not found or is archived.")
+        # Outside text must not read as something the assistant said earlier in this conversation.
+        labelled = f"[External {origin} content, not written by the assistant]\n{clean}"[:8000]
         event = await thread_store._add_event(
             db, thread.id, "assistant.message",
-            {"text": clean, "incomplete": False, "source": {"origin": origin}}, None,
+            {"text": labelled, "incomplete": False, "source": {"origin": origin, "external": True}}, None,
         )
         thread.updated_at = now
         return thread.id, event.seq
@@ -1437,6 +1463,11 @@ async def _process_verified_webhook(
     # write transaction above. A retry never consumes an admission slot.
     key_hash = payload_hash = None
     preview = payload.strip().replace("\n", " ")[:240] if payload else None
+    # The attempt log is a recent-deliveries view, not an archive.
+    await db.execute(delete(RoutineWebhookAttempt).where(
+        RoutineWebhookAttempt.routine_id == routine.id,
+        RoutineWebhookAttempt.created_at <= now - timedelta(days=WEBHOOK_ATTEMPT_RETENTION_DAYS),
+    ))
     if delivery_id is not None:
         if not (1 <= len(delivery_id) <= WEBHOOK_DELIVERY_ID_CHARS) or any(
             ord(c) < 33 or ord(c) > 126 for c in delivery_id
@@ -1490,6 +1521,36 @@ async def _process_verified_webhook(
         routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
         return None
     if (routine.delivery_mode or "run") == "post":
+        # A post has no run to hang a receipt on, so a retry is recognised from the accepted attempt.
+        if delivery_id is not None:
+            seen = await db.scalar(select(RoutineWebhookAttempt.id).where(
+                RoutineWebhookAttempt.routine_id == routine.id,
+                RoutineWebhookAttempt.delivery_id == delivery_id[:128],
+                RoutineWebhookAttempt.outcome == "accepted",
+                RoutineWebhookAttempt.created_at > now - timedelta(days=WEBHOOK_RECEIPT_DAYS),
+            ).limit(1))
+            if seen is not None:
+                _log_webhook_attempt(
+                    db, routine.id, outcome="duplicate", status_code=202,
+                    event_name=event_name, delivery_id=delivery_id, preview=preview,
+                )
+                await db.commit()
+                routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
+                return None
+        recent = await db.scalar(select(func.count()).select_from(RoutineWebhookAttempt).where(
+            RoutineWebhookAttempt.routine_id == routine.id,
+            RoutineWebhookAttempt.outcome == "accepted",
+            RoutineWebhookAttempt.created_at > now - timedelta(minutes=1),
+        ))
+        if (recent or 0) >= MAX_POST_DELIVERIES_PER_MINUTE:
+            _log_webhook_attempt(
+                db, routine.id, outcome="rejected", status_code=429,
+                event_name=event_name, delivery_id=delivery_id, preview=preview,
+                reason=f"More than {MAX_POST_DELIVERIES_PER_MINUTE} posts in the last minute",
+            )
+            await db.commit()
+            routine_events.publish(routine.owner_id, "webhook.attempt", {"routine_id": routine.id})
+            raise WebhookRejected(429, f"This routine accepts at most {MAX_POST_DELIVERIES_PER_MINUTE} posts a minute")
         raw_text = payload.strip()
         if "json" in (content_type or "json").lower():
             try:
@@ -2162,10 +2223,11 @@ class RoutineScheduler:
                 armed_at = self._armed_resets.get(routine.id) or _parse_iso_dt(spec.get("armed_reset_at"))
                 last_fired = _parse_iso_dt(spec.get("last_reset_at"))
                 should_fire = False
+                observed_tone: str | None = None
                 if snap is None:
-                    if self._saw_limited.get(routine.id) in ("out", "near"):
-                        should_fire = True
-                        self._saw_limited.pop(routine.id, None)
+                    # No reading right now: keep what we last saw. Firing on a missing snapshot would
+                    # run the routine while the limit may still be active.
+                    pass
                 else:
                     tone = snap["tone"]
                     resets_at = snap["resets_at"]
@@ -2182,7 +2244,8 @@ class RoutineScheduler:
                         should_fire = True
                     elif prev_tone in ("out", "near") and tone == "fine":
                         should_fire = True
-                    self._saw_limited[routine.id] = tone
+                    observed_tone = tone
+                fired = False
                 if should_fire and not await _has_active_run(db, routine.id):
                     run = RoutineRun(
                         routine_id=routine.id,
@@ -2198,6 +2261,7 @@ class RoutineScheduler:
                         ),
                     )
                     if await self._record(db, run):
+                        fired = True
                         spec.pop("armed_reset_at", None)
                         spec["last_reset_at"] = now.isoformat()
                         routine.schedule_spec = spec
@@ -2206,6 +2270,10 @@ class RoutineScheduler:
                             routine.paused = True
                             routine.paused_reason = "Triggered after usage limit reset."
                         changed = True
+                # Consume the out/near -> fine transition only once its run exists; if a run was
+                # still active (or recording failed) the next tick sees the same transition again.
+                if observed_tone is not None and (fired or not should_fire):
+                    self._saw_limited[routine.id] = observed_tone
             if changed:
                 await db.commit()
             else:

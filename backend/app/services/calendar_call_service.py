@@ -171,7 +171,22 @@ async def update_call(db: AsyncSession, owner_id: str, call_id: int, changes: di
         call.duration_minutes = dur
     if "paused" in changes and changes["paused"] is not None:
         call.paused = bool(changes["paused"])
-    if any(k in changes for k in ("schedule_kind", "schedule_spec", "timezone", "paused")):
+    if "paused" in changes and not any(k in changes for k in ("schedule_kind", "schedule_spec", "timezone")):
+        # Only the switch moved: keep the stored schedule instead of re-validating it as new input
+        # (a one-time call whose time has passed would otherwise fail or silently lose its next run).
+        if call.paused:
+            call.next_run_at = None
+        else:
+            try:
+                upcoming = schedules.next_after(call.schedule_kind, call.schedule_spec, call.timezone, now)
+            except (schedules.InvalidSchedule, KeyError, ValueError):
+                upcoming = None
+            if upcoming is None:
+                raise CalendarCallError(
+                    "call_finished", "This call has no upcoming time. Pick a new time to schedule it again.", 409
+                )
+            call.next_run_at = upcoming
+    elif any(k in changes for k in ("schedule_kind", "schedule_spec", "timezone", "paused")):
         kind = changes.get("schedule_kind") or call.schedule_kind
         spec = changes.get("schedule_spec") if "schedule_spec" in changes else call.schedule_spec
         tz = (changes.get("timezone") or call.timezone).strip()

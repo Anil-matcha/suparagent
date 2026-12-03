@@ -501,3 +501,184 @@ async def test_multi_app_catalog_and_solo_agent_routine_tools_and_sse(api, rt, s
         await gen.aclose()
 
     await check_sse()
+
+
+def _sign(secret: str, body: bytes, timestamp: str | None = None) -> str:
+    signed = body if timestamp is None else timestamp.encode("ascii") + b"." + body
+    return "sha256=" + hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+
+
+async def _post_routine_with_hmac(api, agent_id, thread_id, **extra):
+    created = (
+        await api.post(
+            "/api/v1/routines",
+            json={
+                "agent_id": agent_id,
+                "name": "Slice C poster",
+                "prompt": "Post incoming events directly",
+                "schedule_kind": "manual",
+                "delivery_mode": "post",
+                "results_thread_id": thread_id,
+                **extra,
+            },
+        )
+    ).json()
+    secret = (await api.post(f"/api/v1/routines/{created['id']}/webhook/hmac")).json()["hmac_secret"]
+    return created["id"], secret
+
+
+async def test_post_mode_webhooks_are_idempotent_rate_limited_and_labelled(api, rt, sessions, agents, monkeypatch):
+    a1, _ = agents
+    thread = await rt.create_thread(agent_id=a1.id, title="Target Thread")
+    rid, secret = await _post_routine_with_hmac(api, a1.id, thread.id)
+    raw = json.dumps({"text": "Deploy #7 done"}).encode("utf-8")
+    headers = {"X-Hub-Signature-256": _sign(secret, raw), "X-GitHub-Delivery": "deliv-1"}
+
+    first = await api.post(f"/hooks/{rid}/github", headers=headers, content=raw)
+    retry = await api.post(f"/hooks/{rid}/github", headers=headers, content=raw)
+    assert first.status_code == retry.status_code == 202
+
+    async with sessions() as db:
+        events = list((await db.execute(select(Event).where(Event.thread_id == thread.id))).scalars().all())
+    posted = [e for e in events if e.type == "assistant.message"]
+    assert len(posted) == 1, "a retried delivery must not post twice"
+    # Outside text is marked so it cannot pass for something the assistant wrote.
+    assert posted[0].data["text"].startswith("[External webhook content, not written by the assistant]")
+    assert posted[0].data["source"]["external"] is True
+    assert "Deploy #7 done" in posted[0].data["text"]
+
+    attempts = (await api.get(f"/api/v1/routines/{rid}/webhook/attempts")).json()
+    assert sorted(a["outcome"] for a in attempts) == ["accepted", "duplicate"]
+
+    # Admission control: past the per-minute cap a post is refused with 429.
+    monkeypatch.setattr(service, "MAX_POST_DELIVERIES_PER_MINUTE", 2)
+    statuses = []
+    for n in range(2, 5):
+        body = json.dumps({"text": f"event {n}"}).encode("utf-8")
+        res = await api.post(
+            f"/hooks/{rid}/github",
+            headers={"X-Hub-Signature-256": _sign(secret, body), "X-GitHub-Delivery": f"deliv-{n}"},
+            content=body,
+        )
+        statuses.append(res.status_code)
+    assert statuses == [202, 429, 429]
+
+
+async def test_hmac_replay_and_timestamp_protection(api, rt, agents):
+    a1, _ = agents
+    created = (
+        await api.post(
+            "/api/v1/routines",
+            json={"agent_id": a1.id, "name": "Signed run", "prompt": "Handle it", "schedule_kind": "manual"},
+        )
+    ).json()
+    rid = created["id"]
+    secret = (await api.post(f"/api/v1/routines/{rid}/webhook/hmac")).json()["hmac_secret"]
+
+    # No delivery id and no timestamp: an identical signed request replayed is the same delivery.
+    raw = b'{"event":"build"}'
+    headers = {"X-Hub-Signature-256": _sign(secret, raw)}
+    one = await api.post(f"/hooks/{rid}/github", headers=headers, content=raw)
+    two = await api.post(f"/hooks/{rid}/github", headers=headers, content=raw)
+    assert one.status_code == two.status_code == 202
+    assert one.json()["run_id"] is not None and one.json()["run_id"] == two.json()["run_id"]
+
+    now = int(datetime.now(UTC).timestamp())
+    body = b'{"event":"timed"}'
+    fresh = str(now)
+    ok = await api.post(
+        f"/hooks/{rid}/github",
+        headers={"X-Hub-Signature-256": _sign(secret, body, fresh), "X-Webhook-Timestamp": fresh},
+        content=body,
+    )
+    assert ok.status_code == 202
+
+    stale = str(now - 3600)
+    old = await api.post(
+        f"/hooks/{rid}/github",
+        headers={"X-Hub-Signature-256": _sign(secret, body, stale), "X-Webhook-Timestamp": stale},
+        content=body,
+    )
+    assert old.status_code == 401
+
+    # A timestamp header the signature does not cover is not accepted (it could be rewritten in a replay).
+    unsigned_ts = await api.post(
+        f"/hooks/{rid}/github",
+        headers={"X-Hub-Signature-256": _sign(secret, body), "X-Webhook-Timestamp": fresh},
+        content=body,
+    )
+    assert unsigned_ts.status_code == 401
+
+
+async def test_disabling_the_webhook_also_stops_hmac_deliveries(api, agents):
+    a1, _ = agents
+    created = (
+        await api.post(
+            "/api/v1/routines",
+            json={"agent_id": a1.id, "name": "Off means off", "prompt": "Handle it", "schedule_kind": "manual"},
+        )
+    ).json()
+    rid = created["id"]
+    await api.post(f"/api/v1/routines/{rid}/webhook")
+    secret = (await api.post(f"/api/v1/routines/{rid}/webhook/hmac")).json()["hmac_secret"]
+    raw = b'{"event":"x"}'
+    headers = {"X-Hub-Signature-256": _sign(secret, raw), "X-GitHub-Delivery": "d-1"}
+    assert (await api.post(f"/hooks/{rid}/github", headers=headers, content=raw)).status_code == 202
+
+    off = await api.delete(f"/api/v1/routines/{rid}/webhook")
+    assert off.status_code == 200
+    assert off.json()["webhook_enabled"] is False and off.json()["webhook_hmac_enabled"] is False
+    headers["X-GitHub-Delivery"] = "d-2"
+    assert (await api.post(f"/hooks/{rid}/github", headers=headers, content=raw)).status_code == 401
+
+
+async def test_a_missing_limit_snapshot_neither_fires_nor_forgets(api, scheduler, rt, agents, monkeypatch):
+    a1, _ = agents
+
+    async def no_limits(engine_id: str):
+        return None
+
+    monkeypatch.setattr(engine_usage_limits, "get_engine_usage_limits", no_limits)
+    lr = (
+        await api.post(
+            "/api/v1/routines",
+            json={
+                "agent_id": a1.id,
+                "name": "Resume after reset",
+                "prompt": "Continue",
+                "schedule_kind": "limit_reset",
+                "schedule_spec": {"engine": "antigravity", "repeat": "once"},
+                "timezone": "UTC",
+            },
+        )
+    ).json()
+    scheduler._saw_limited[lr["id"]] = "out"
+    await scheduler.tick()
+    assert (await api.get(f"/api/v1/routines/{lr['id']}/runs")).json() == []
+    assert scheduler._saw_limited[lr["id"]] == "out"
+
+
+async def test_pausing_and_resuming_a_scheduled_call_keeps_its_stored_schedule(api, agents):
+    a1, a2 = agents
+    when = datetime.now(UTC) + timedelta(hours=2)
+    made = await api.post(
+        "/api/v1/calendar-calls",
+        json={"name": "Standup", "agent_ids": [a1.id, a2.id], "schedule_kind": "once",
+              "schedule_spec": {"at": when.isoformat()}, "timezone": "UTC"},
+    )
+    assert made.status_code == 201, made.text
+    call = made.json()
+    paused = await api.patch(f"/api/v1/calendar-calls/{call['id']}", json={"paused": True})
+    assert paused.status_code == 200 and paused.json()["next_run_at"] is None
+    resumed = await api.patch(f"/api/v1/calendar-calls/{call['id']}", json={"paused": False})
+    assert resumed.status_code == 200
+    assert datetime.fromisoformat(resumed.json()["next_run_at"]) == when
+
+    # A one-time call whose time has passed can be paused, but resuming it says plainly that it is finished.
+    async with api._transport.app.dependency_overrides[service.get_scheduler]().session() as db:
+        row = await db.get(CalendarCall, call["id"])
+        row.schedule_spec = {**row.schedule_spec, "at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
+        row.paused, row.next_run_at = True, None
+        await db.commit()
+    again = await api.patch(f"/api/v1/calendar-calls/{call['id']}", json={"paused": False})
+    assert again.status_code == 409
