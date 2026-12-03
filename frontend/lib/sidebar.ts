@@ -179,7 +179,7 @@ export function recentVisible<T extends { id: number }>(
   });
 }
 
-// Top "Recent conversations" strip across all agents & plain chats.
+// Top "Recent conversations" strip for recent plain/direct chats (agent threads stay grouped under Agents).
 export function recentConversations<T extends ThreadLike>(
   threads: readonly T[] | null,
   limit = RECENT_CONVERSATIONS_LIMIT,
@@ -188,6 +188,7 @@ export function recentConversations<T extends ThreadLike>(
   return [...(threads ?? [])]
     .filter(
       (thread) =>
+        thread.agent_id == null &&
         thread.archived_at === null &&
         !thread.closed_at &&
         !isSnoozedThread(thread, now) &&

@@ -35,9 +35,10 @@ import { WaitingRoutineQuestions } from "./WaitingRoutineQuestions";
 import { NeedsYouCard } from "./NeedsYouCard";
 import { ChatHeader } from "./ChatHeader";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import { NavRail } from "@/components/shell/NavRail";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { ICON_RAIL_WIDTH, SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
-import { clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
+import { NAV_RAIL_WIDTH, clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
 import {
   isSidebarToggleShortcut,
   readInterfaceMode,
@@ -354,7 +355,7 @@ export function ChatApp() {
   const forkThreadId = !panel && forkState.threadId === threadId ? forkState.forkId : null;
   const setForkThreadId = useCallback((forkId: number | null) => setForkState({ threadId, forkId }), [threadId]);
   const rightSidebarVisible = (panel !== null && inspectorInline) || (forkThreadId !== null && forkInline);
-  const clampedSidebarWidth = clampSidebarWidth(sidebarWidth, viewportWidth, rightSidebarVisible);
+  const clampedSidebarWidth = clampSidebarWidth(sidebarWidth, viewportWidth, rightSidebarVisible, sidebarInline ? NAV_RAIL_WIDTH : 0);
 
   const [findState, setFindState] = useState<{ threadId: number | null; open: boolean }>({ threadId: null, open: false });
   const findOpen = findState.threadId === threadId ? findState.open : false;
@@ -1717,6 +1718,7 @@ export function ChatApp() {
       onOpenPlanner={ready && fullAccess && agents !== null ? () => setPlannerOpen(true) : undefined}
       onOpenWorkflows={ready && fullAccess && agents !== null ? () => setWorkflowsOpen(true) : undefined}
       showApps={fullAccess}
+      showToolsFooter={!sidebarInline}
       onNavigate={() => { setDrawerOpen(false); setModelDraft(null); }}
     />
   );
@@ -1782,22 +1784,43 @@ export function ChatApp() {
       </a>
       {ready && <CommandPalette agents={agents} threads={threads} onNewChat={startChat} />}
       {sidebarInline ? (
-        <aside
-          ref={sidebarRef}
-          suppressHydrationWarning
-          style={{ width: sidebarDensity === "icons" ? ICON_RAIL_WIDTH : clampedSidebarWidth }}
-          className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-150"
-        >
-          {sidebar}
-          <SidebarResizeHandle
-            sidebarRef={sidebarRef}
-            width={clampedSidebarWidth}
-            rightPanelOpen={rightSidebarVisible}
-            iconRail={sidebarDensity === "icons"}
-            onIconRailChange={(icons) => saveSidebarDensity(icons ? "icons" : "comfortable")}
-            onWidthChange={setSidebarWidth}
+        <>
+          <NavRail
+            onSelectChat={() => {
+              setRoutinesOpen(false);
+              setPlannerOpen(false);
+              setWorkflowsOpen(false);
+            }}
+            onOpenWorkflows={ready && fullAccess && agents !== null ? () => setWorkflowsOpen(true) : undefined}
+            onOpenPlanner={ready && fullAccess && agents !== null ? () => setPlannerOpen(true) : undefined}
+            onOpenRoutines={ready && fullAccess && agents !== null ? () => setRoutinesOpen(true) : undefined}
+            automationsAttentionCount={automationsAttention}
+            workflowsOpen={workflowsOpen}
+            plannerOpen={plannerOpen}
+            routinesOpen={routinesOpen}
+            showApps={fullAccess}
+            onUsage={ready && fullAccess ? () => setPanel("usage") : undefined}
+            onToday={ready && fullAccess ? () => void refreshToday() : undefined}
+            onApprovals={ready && fullAccess ? () => setApprovalsOpen(true) : undefined}
           />
-        </aside>
+          <aside
+            ref={sidebarRef}
+            suppressHydrationWarning
+            style={{ width: sidebarDensity === "icons" ? ICON_RAIL_WIDTH : clampedSidebarWidth }}
+            className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-150"
+          >
+            {sidebar}
+            <SidebarResizeHandle
+              sidebarRef={sidebarRef}
+              width={clampedSidebarWidth}
+              rightPanelOpen={rightSidebarVisible}
+              navRailWidth={NAV_RAIL_WIDTH}
+              iconRail={sidebarDensity === "icons"}
+              onIconRailChange={(icons) => saveSidebarDensity(icons ? "icons" : "comfortable")}
+              onWidthChange={setSidebarWidth}
+            />
+          </aside>
+        </>
       ) : (
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} label={t("shell.conversations")}>{sidebar}</Drawer>
       )}
