@@ -13,6 +13,7 @@ CREATE TABLE thread (
 	job_id BIGINT,
 	room_id BIGINT,
 	last_seq BIGINT DEFAULT '0' NOT NULL,
+	last_read_seq BIGINT DEFAULT '0' NOT NULL,
 	pinned BOOLEAN DEFAULT false NOT NULL,
 	folder_id VARCHAR(64),
 	closed_at TIMESTAMP WITH TIME ZONE,

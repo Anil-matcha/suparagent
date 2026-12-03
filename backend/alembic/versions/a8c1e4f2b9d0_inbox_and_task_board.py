@@ -135,7 +135,14 @@ def downgrade() -> None:
         if table_name not in tables:
             continue
         cols = {c["name"] for c in inspector.get_columns(table_name)}
-        with op.batch_alter_table(table_name) as batch:
-            for name, _ in reversed(specs):
-                if name in cols:
-                    batch.drop_column(name)
+        names = [name for name, _ in reversed(specs) if name in cols]
+        if op.get_bind().dialect.name == "sqlite":
+            # batch_alter_table would rebuild the table (copy, DROP TABLE, rename). That DROP fails with
+            # "FOREIGN KEY constraint failed" for a parent table such as thread, and it would also lose the
+            # AUTOINCREMENT of the earlier thread-ids migration. None of these columns is indexed or keyed, so
+            # SQLite (3.35+) can drop them in place.
+            for name in names:
+                op.execute(sa.text(f'ALTER TABLE {table_name} DROP COLUMN "{name}"'))
+        else:
+            for name in names:
+                op.drop_column(table_name, name)

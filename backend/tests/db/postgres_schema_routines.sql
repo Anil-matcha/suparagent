@@ -28,7 +28,14 @@ CREATE TABLE notification (
 	routine_id BIGINT,
 	run_id BIGINT,
 	thread_id BIGINT,
+	agent_id BIGINT,
+	job_id BIGINT,
+	work_item_id BIGINT,
+	group_kind VARCHAR DEFAULT 'for_you' NOT NULL,
+	reason VARCHAR,
+	dedup_key VARCHAR,
 	read_at TIMESTAMP WITH TIME ZONE,
+	done_at TIMESTAMP WITH TIME ZONE,
 	created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
 	PRIMARY KEY (id)
 );
