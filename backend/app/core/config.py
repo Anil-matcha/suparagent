@@ -167,6 +167,10 @@ class Settings(BaseSettings):
     # A hosted account's own sandbox: the app runs engines here, but the sandbox is small, so agents
     # get no Docker computer inside it (the Computer panel says so).
     HOSTED_SANDBOX: bool = False
+    # Dedicated always-on single-owner cloud server (e.g. Fly.io cloud-home container).
+    SUPARAGENT_CLOUD_HOME: bool = False
+    # Optional SSH config alias (~/.ssh/config) for Bring Your Own VPS Docker computers.
+    SUPARAGENT_VPS_SSH_ALIAS: str = ""
     # Hosted workspace grants (auth/grant.py). When both are set, every request must carry a grant signed by the
     # hosted control plane for exactly this workspace, and cookie sessions are refused. Unset: nothing changes.
     # HOSTED_GRANT_PUBLIC_KEYS is JSON {"<key id>": "<base64url Ed25519 public key>"} or "<key id>=<key>,...".

@@ -2,35 +2,40 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { CalendarDays, ChevronLeft, ChevronRight, Columns3, List, Plus, RefreshCw } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Columns3, Cpu, List, Plus, RefreshCw } from "lucide-react";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { WorkItemEditor } from "./WorkItemEditor";
 import { WorkExecutionPanel } from "./WorkExecutionPanel";
+import { JobCard } from "./TeamPanel";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
 import { ApiError, type Agent, type Thread } from "@/lib/api";
-import { collaboration } from "@/lib/collaboration";
+import { collaboration, type TeamAgent, type TeamJob } from "@/lib/collaboration";
+import { openInboxStream } from "@/lib/inbox-api";
+import { openInbox as openInboxDrawer } from "@/lib/inbox-store";
 import { browserTimezone } from "@/lib/routines";
 import { addDays, calendarDays, dateKey, deadlineDay, isOverdue, rescheduleDeadline } from "@/lib/planner";
 import { planner, type CalendarEvent, type RoutineCalendar, type WorkBoard, type WorkChanges, type WorkInput, type WorkItem } from "@/lib/planner-api";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/use-i18n";
 
-type View = "board" | "month" | "week" | "list";
+type View = "board" | "jobs" | "month" | "week" | "list";
 type Editor = { item: WorkItem | null; seedDate?: string; seedColumn?: number };
 const control = "rounded-field border border-line bg-surface px-2 py-1.5 text-sm disabled:opacity-50";
 const dragType = "application/x-suparagent-work-item";
 const priorities = ["low", "normal", "high", "urgent"] as const;
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
-export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId = null }: {
-  agents: Agent[]; threads: Thread[]; onClose: () => void; onOpenRoutines: () => void; taskId?: number | null;
+export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId = null, embedded = false }: {
+  agents: Agent[]; threads: Thread[]; onClose: () => void; onOpenRoutines: () => void; taskId?: number | null; embedded?: boolean;
 }) {
   const t = useT();
   const [board, setBoard] = useState<WorkBoard | null>(null);
   const [items, setItems] = useState<WorkItem[] | null>(null);
   const [team, setTeam] = useState<{ id: number; name: string } | null>(null);
+  const [teamAgents, setTeamAgents] = useState<TeamAgent[]>([]);
+  const [teamJobs, setTeamJobs] = useState<TeamJob[] | null>(null);
   const [view, setView] = useState<View>("board");
   const [anchor, setAnchor] = useState(() => new Date());
   const [query, setQuery] = useState("");
@@ -58,7 +63,13 @@ export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId 
   useEffect(() => {
     let cancelled = false;
     planner.board().then(value => { if (!cancelled) setBoard(value); }).catch(error => { if (!cancelled) setError(errorMessage(error, t("appSettings.planner.loadError"))); });
-    collaboration.team().then(value => { if (!cancelled) setTeam(value.team); }).catch(() => { /* Assignment to agents remains available. */ });
+    collaboration.team().then(value => {
+      if (!cancelled) {
+        setTeam(value.team);
+        setTeamAgents(value.agents ?? []);
+      }
+    }).catch(() => { /* Assignment to agents remains available. */ });
+    collaboration.jobs().then(list => { if (!cancelled) setTeamJobs(list); }).catch(() => { if (!cancelled) setTeamJobs([]); });
     return () => { cancelled = true; };
   }, [tick, t]);
 
@@ -68,6 +79,14 @@ export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId 
     const values = await planner.items(board.id, archived);
     if (version === mutationVersion.current) setItems(values);
   }, [board, archived]);
+
+  useEffect(() => {
+    const stop = openInboxStream(() => {
+      void refreshItems().catch(() => {});
+      void collaboration.jobs().then(setTeamJobs).catch(() => {});
+    });
+    return stop;
+  }, [refreshItems]);
 
   useEffect(() => {
     if (!board) return;
@@ -170,9 +189,46 @@ export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId 
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
         <span className={cn(item.priority === "urgent" ? "text-danger" : item.priority === "high" ? "text-warning" : "")}>{t(`appSettings.planner.priority.${item.priority}`)}</span>
         <span className={isOverdue(item) ? "text-danger" : ""}>{isOverdue(item) ? `${t("appSettings.planner.overdue")} · ` : ""}{deadlineLabel(item)}</span>
+        {item.execution_mode === "auto_dispatch" && (
+          <span className="rounded bg-accent/15 px-1.5 py-0.25 text-[10px] font-medium text-accent">Auto</span>
+        )}
       </div>
-      <button type="button" className="mt-2 text-xs text-accent hover:underline" onClick={() => setExecutionItem(item)}>{t("planner.runHistory")}</button>
-      {item.execution_state && <p className="mt-1 text-xs text-muted">{t("appSettings.planner.attempt", { count: item.execution_attempt ?? 1 })} · {item.execution_state === "needs_input" ? t("appSettings.planner.waitingApproval") : item.execution_state}</p>}
+      {(item.question_text || (item.pending_approvals_count ?? 0) > 0) && (
+        <button
+          type="button"
+          onClick={() => openInboxDrawer({ reading: item.question_text ? `task_question:${item.id}` : undefined })}
+          className="mt-1.5 inline-flex cursor-pointer items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning hover:bg-warning/25"
+        >
+          <span>{item.question_text ? "Waiting on your answer" : `${item.pending_approvals_count} approval(s) waiting`}</span>
+        </button>
+      )}
+      {item.later_at && (
+        <p className="mt-1 text-[11px] text-muted">Snoozed until {new Date(item.later_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>
+      )}
+      {(item.blocked_by_titles?.length ?? 0) > 0 && (
+        <p className="mt-1 text-[11px] text-warning">Blocked by: {item.blocked_by_titles!.join(", ")}</p>
+      )}
+      {item.labels && Object.keys(item.labels).length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {Object.entries(item.labels).map(([k, v]) => (
+            <span key={k} className="rounded bg-inset px-1.5 py-0.25 text-[10px] text-muted">{k}={v}</span>
+          ))}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="text-xs text-accent hover:underline" onClick={() => setExecutionItem(item)}>{t("planner.runHistory")}</button>
+        {item.thread_id != null && (
+          <Link href={`/chat?thread=${item.thread_id}`} onClick={embedded ? undefined : onClose} className="text-xs text-muted hover:text-ink hover:underline">
+            Open chat
+          </Link>
+        )}
+      </div>
+      {(item.execution_state || (item.attempts ?? 0) > 0) && (
+        <p className="mt-1 text-xs text-muted">
+          {t("appSettings.planner.attempt", { count: item.execution_attempt ?? item.attempts ?? 1 })}
+          {item.execution_state ? ` · ${item.execution_state === "needs_input" ? t("appSettings.planner.waitingApproval") : item.execution_state}` : ""}
+        </p>
+      )}
       {!compact && <>
         <p className="mt-2 truncate text-xs text-muted">{assigneeLabel(item)}</p>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -196,92 +252,126 @@ export function PlannerPanel({ agents, threads, onClose, onOpenRoutines, taskId 
   );
 
   const calendarMode = view === "month" || view === "week";
-  return <>
-    <Dialog open onOpenChange={open => { if (!open) onClose(); }} title={t("planner.title")} description={t("planner.description")} size="xl" flush>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="space-y-3 border-b border-line p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-field border border-line p-0.5" aria-label={t("planner.views")}>
-              {([["board", t("planner.viewBoard"), Columns3], ["month", t("planner.viewMonth"), CalendarDays], ["week", t("planner.viewWeek"), CalendarDays], ["list", t("planner.viewUpcoming"), List]] as const).map(([value, label, Icon]) =>
-                <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={cn("flex items-center gap-1.5 rounded px-2 py-1.5 text-sm", view === value ? "bg-accent text-accent-fg" : "text-muted hover:bg-hover")}><Icon size={14} aria-hidden="true" />{label}</button>)}
-            </div>
-            <span className="mr-auto text-xs text-muted">{t("planner.taskCount", { count: filtered.length })} · {timezone}</span>
-            <Button disabled={busy} onClick={() => { setTick(value => value + 1); }} icon={<RefreshCw size={14} aria-hidden="true" />}>{t("planner.refresh")}</Button>
-            <Button variant="primary" disabled={!board || busy} onClick={() => setEditor({ item: null })} icon={<Plus size={14} aria-hidden="true" />}>{t("planner.newTask")}</Button>
+  const content = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="space-y-3 border-b border-line p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-field border border-line p-0.5" aria-label={t("planner.views")}>
+            {([
+              ["board", t("planner.viewBoard"), Columns3],
+              ["jobs", "Agent jobs", Cpu],
+              ["month", t("planner.viewMonth"), CalendarDays],
+              ["week", t("planner.viewWeek"), CalendarDays],
+              ["list", t("planner.viewUpcoming"), List],
+            ] as const).map(([value, label, Icon]) =>
+              <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={cn("flex items-center gap-1.5 rounded px-2 py-1.5 text-sm", view === value ? "bg-accent text-accent-fg" : "text-muted hover:bg-hover")}><Icon size={14} aria-hidden="true" />{label}</button>)}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <input aria-label={t("planner.searchTasks")} type="search" placeholder={t("planner.searchTasks")} value={query} onChange={event => setQuery(event.target.value)} className={`${control} min-w-32 flex-1`} />
-            <Select aria-label={t("planner.assignment")} className={control} value={assignee} onChange={event => setAssignee(event.target.value)}>
-              <option value="">{t("planner.allAssignments")}</option><option value="unassigned">{t("planner.unassigned")}</option>
-              {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-              {team && <option value={`team:${team.id}`}>{team.name} ({t("appSettings.planner.teamSuffix")})</option>}
-            </Select>
-            <Select aria-label={t("planner.priority")} className={control} value={priority} onChange={event => setPriority(event.target.value)}>
-              <option value="">{t("planner.allPriorities")}</option>{priorities.map(value => <option key={value} value={value}>{t(`appSettings.planner.priority.${value}`)}</option>)}
-            </Select>
-            <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={onlyOverdue} onChange={event => setOnlyOverdue(event.target.checked)} />{t("planner.overdue")}</label>
-            <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={archived} disabled={busy} onChange={event => { setItems(null); setArchived(event.target.checked); }} />{t("planner.archived")}</label>
-          </div>
+          <span className="mr-auto text-xs text-muted">{t("planner.taskCount", { count: filtered.length })} · {timezone}</span>
+          <Button disabled={busy} onClick={() => { setTick(value => value + 1); }} icon={<RefreshCw size={14} aria-hidden="true" />}>{t("planner.refresh")}</Button>
+          <Button variant="primary" disabled={!board || busy} onClick={() => setEditor({ item: null })} icon={<Plus size={14} aria-hidden="true" />}>{t("planner.newTask")}</Button>
         </div>
-        <div aria-live="polite" className="px-4 text-sm">
-          {error && <ErrorState className="my-2" message={error} onRetry={() => { setError(null); setTick(value => value + 1); }} />}
-          {!items && !error && <LoadingState className="py-4" rows={4} />}
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          {items && board && view === "board" && <div className="grid min-h-[45dvh] grid-cols-1 gap-3 sm:grid-cols-[repeat(6,minmax(210px,1fr))]">
-            {board.columns.map(column => {
-              const cards = filtered.filter(item => item.column_id === column.id).sort((a, b) => a.position - b.position || a.id - b.id);
-              return <section key={column.id} aria-label={column.name} onDragOver={acceptDrop} onDrop={event => drop(event, () => ({ column_id: column.id }))} className="min-w-0 rounded-card border border-line bg-inset p-2">
-                <div className="mb-3 flex items-center gap-2 px-1"><h3 className="text-sm font-semibold">{column.name}</h3><span className="text-xs text-muted">{cards.length}</span>
-                  <button type="button" aria-label={t("planner.addToColumn", { name: column.name })} disabled={busy} onClick={() => setEditor({ item: null, seedColumn: column.id })} className="ml-auto rounded p-1 hover:bg-hover"><Plus size={15} aria-hidden="true" /></button></div>
-                <div className="space-y-2">{cards.map(item => taskCard(item))}{cards.length === 0 && <p className="p-3 text-xs text-muted">{t("planner.noTasksHere")}</p>}</div>
-              </section>;
-            })}
-          </div>}
-          {items && view === "list" && <div className="space-y-3">
-            <p className="text-xs text-muted">{t("planner.deadlinesFirst")}</p>
-            {upcoming.length === 0 ? <EmptyPanel title={t("planner.noMatchingTasks")} description={t("planner.createOrAdjust")} />
-              : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{upcoming.map(item => taskCard(item))}</div>}
-          </div>}
-          {calendarMode && <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button className={control} aria-label={t("planner.previousPeriod")} onClick={() => setAnchor(value => view === "week" ? addDays(value, -7) : new Date(value.getFullYear(), value.getMonth() - 1, 1))}><ChevronLeft size={16} aria-hidden="true" /></button>
-              <button className={control} onClick={() => setAnchor(new Date())}>{t("planner.today")}</button>
-              <button className={control} aria-label={t("planner.nextPeriod")} onClick={() => setAnchor(value => view === "week" ? addDays(value, 7) : new Date(value.getFullYear(), value.getMonth() + 1, 1))}><ChevronRight size={16} aria-hidden="true" /></button>
-              <h3 className="mr-auto text-sm font-semibold">{view === "month" ? anchor.toLocaleDateString([], { month: "long", year: "numeric" }) : `${days[0].toLocaleDateString([], { month: "short", day: "numeric" })} – ${days[6].toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}`}</h3>
-              <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={showRoutines} onChange={event => setShowRoutines(event.target.checked)} />{t("planner.routinesAndRuns")}</label>
-              <button className={`${control} text-xs`} onClick={onOpenRoutines}>{t("planner.manageRoutines")}</button>
-            </div>
-            {showRoutines && calendarError && <p role="alert" className="text-sm text-danger">{t("planner.routineCalendar")}: {calendarError}</p>}
-            {showRoutines && calendar?.warnings.map(warning => <p key={warning} className="text-xs text-warning">{warning}</p>)}
-            <p className="text-xs text-muted">{t("planner.deadlinesRoutinesLegend")}. {t("planner.timesInTimezone", { timezone })}</p>
-            <div className="overflow-x-auto rounded-field border border-line">
-              <div className="min-w-[700px]">
-                <div className="grid grid-cols-7 border-b border-line bg-inset">{[0, 1, 2, 3, 4, 5, 6].map(index => <div key={index} className="p-2 text-center text-xs font-semibold text-muted">{t(`appSettings.planner.weekday.${index}`)}</div>)}</div>
-                <div className="grid grid-cols-7">
-                  {days.map(day => {
-                    const key = dateKey(day);
-                    const cards = filtered.filter(item => deadlineDay(item) === key);
-                    const events = showRoutines ? (calendar?.events ?? []).filter(event => dateKey(new Date(event.at)) === key) : [];
-                    return <section key={key} aria-label={day.toLocaleDateString([], { dateStyle: "full" })} onDragOver={acceptDrop} onDrop={event => drop(event, item => rescheduleDeadline(item, key, timezone))}
-                      className={cn("min-h-28 border-b border-r border-line p-1.5", view === "week" && "min-h-[40dvh]", view === "month" && day.getMonth() !== anchor.getMonth() && "bg-inset/50")}>
-                      <div className="mb-1 flex items-center justify-between gap-1"><span className={cn("inline-flex size-6 items-center justify-center rounded-full text-xs", key === dateKey(new Date()) && "bg-accent font-semibold text-accent-fg")}>{day.getDate()}</span>
-                        <button type="button" aria-label={t("planner.addOnDate", { date: key })} disabled={!board || busy} className="rounded p-1 text-muted hover:bg-hover" onClick={() => setEditor({ item: null, seedDate: key })}><Plus size={13} aria-hidden="true" /></button></div>
-                      <div className="space-y-1">{cards.slice(0, 3).map(item => taskCard(item, true))}{events.slice(0, 2).map(routineEntry)}
-                        {(cards.length > 3 || events.length > 2) && <details><summary className="cursor-pointer py-1 text-xs text-muted">{t("planner.more", { count: Math.max(0, cards.length - 3) + Math.max(0, events.length - 2) })}</summary><div className="space-y-1">{cards.slice(3).map(item => taskCard(item, true))}{events.slice(2).map(routineEntry)}</div></details>}
-                      </div>
-                    </section>;
-                  })}
-                </div>
-              </div>
-            </div>
-            {filtered.some(item => !deadlineDay(item)) && <details><summary className="cursor-pointer text-sm text-muted">{t("planner.noDueDate", { count: filtered.filter(item => !deadlineDay(item)).length })}</summary><div className="mt-2 grid gap-2 sm:grid-cols-3">{filtered.filter(item => !deadlineDay(item)).map(item => taskCard(item))}</div></details>}
-          </div>}
+        <div className="flex flex-wrap gap-2">
+          <input aria-label={t("planner.searchTasks")} type="search" placeholder={t("planner.searchTasks")} value={query} onChange={event => setQuery(event.target.value)} className={`${control} min-w-32 flex-1`} />
+          <Select aria-label={t("planner.assignment")} className={control} value={assignee} onChange={event => setAssignee(event.target.value)}>
+            <option value="">{t("planner.allAssignments")}</option><option value="unassigned">{t("planner.unassigned")}</option>
+            {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+            {team && <option value={`team:${team.id}`}>{team.name} ({t("appSettings.planner.teamSuffix")})</option>}
+          </Select>
+          <Select aria-label={t("planner.priority")} className={control} value={priority} onChange={event => setPriority(event.target.value)}>
+            <option value="">{t("planner.allPriorities")}</option>{priorities.map(value => <option key={value} value={value}>{t(`appSettings.planner.priority.${value}`)}</option>)}
+          </Select>
+          <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={onlyOverdue} onChange={event => setOnlyOverdue(event.target.checked)} />{t("planner.overdue")}</label>
+          <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={archived} disabled={busy} onChange={event => { setItems(null); setArchived(event.target.checked); }} />{t("planner.archived")}</label>
         </div>
       </div>
-    </Dialog>
-    {editor && board && <WorkItemEditor key={editor.item?.id ?? "new"} item={editor.item} board={board} agents={agents} threads={threads} team={team}
+      <div aria-live="polite" className="px-4 text-sm">
+        {error && <ErrorState className="my-2" message={error} onRetry={() => { setError(null); setTick(value => value + 1); }} />}
+        {!items && !error && <LoadingState className="py-4" rows={4} />}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto p-4">
+        {items && board && view === "board" && <div className="grid min-h-[45dvh] grid-cols-1 gap-3 sm:grid-cols-[repeat(6,minmax(210px,1fr))]">
+          {board.columns.map(column => {
+            const cards = filtered.filter(item => item.column_id === column.id).sort((a, b) => a.position - b.position || a.id - b.id);
+            return <section key={column.id} aria-label={column.name} onDragOver={acceptDrop} onDrop={event => drop(event, () => ({ column_id: column.id }))} className="min-w-0 rounded-card border border-line bg-inset p-2">
+              <div className="mb-3 flex items-center gap-2 px-1"><h3 className="text-sm font-semibold">{column.name}</h3><span className="text-xs text-muted">{cards.length}</span>
+                <button type="button" aria-label={t("planner.addToColumn", { name: column.name })} disabled={busy} onClick={() => setEditor({ item: null, seedColumn: column.id })} className="ml-auto rounded p-1 hover:bg-hover"><Plus size={15} aria-hidden="true" /></button></div>
+              <div className="space-y-2">{cards.map(item => taskCard(item))}{cards.length === 0 && <p className="p-3 text-xs text-muted">{t("planner.noTasksHere")}</p>}</div>
+            </section>;
+          })}
+        </div>}
+        {view === "jobs" && (
+          <div className="space-y-3">
+            {teamJobs === null ? <LoadingState rows={3} /> : teamJobs.length === 0 ? (
+              <EmptyPanel title="No agent delegations yet" description="When agents delegate work or ask teammates for help, live jobs appear here." />
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {teamJobs.map((job) => (
+                  <JobCard key={job.id} job={job} agents={teamAgents} onChanged={() => setTick((n) => n + 1)} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {items && view === "list" && <div className="space-y-3">
+          <p className="text-xs text-muted">{t("planner.deadlinesFirst")}</p>
+          {upcoming.length === 0 ? <EmptyPanel title={t("planner.noMatchingTasks")} description={t("planner.createOrAdjust")} />
+            : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{upcoming.map(item => taskCard(item))}</div>}
+        </div>}
+        {calendarMode && <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button className={control} aria-label={t("planner.previousPeriod")} onClick={() => setAnchor(value => view === "week" ? addDays(value, -7) : new Date(value.getFullYear(), value.getMonth() - 1, 1))}><ChevronLeft size={16} aria-hidden="true" /></button>
+            <button className={control} onClick={() => setAnchor(new Date())}>{t("planner.today")}</button>
+            <button className={control} aria-label={t("planner.nextPeriod")} onClick={() => setAnchor(value => view === "week" ? addDays(value, 7) : new Date(value.getFullYear(), value.getMonth() + 1, 1))}><ChevronRight size={16} aria-hidden="true" /></button>
+            <h3 className="mr-auto text-sm font-semibold">{view === "month" ? anchor.toLocaleDateString([], { month: "long", year: "numeric" }) : `${days[0].toLocaleDateString([], { month: "short", day: "numeric" })} – ${days[6].toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}`}</h3>
+            <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={showRoutines} onChange={event => setShowRoutines(event.target.checked)} />{t("planner.routinesAndRuns")}</label>
+            <button className={`${control} text-xs`} onClick={onOpenRoutines}>{t("planner.manageRoutines")}</button>
+          </div>
+          {showRoutines && calendarError && <p role="alert" className="text-sm text-danger">{t("planner.routineCalendar")}: {calendarError}</p>}
+          {showRoutines && calendar?.warnings.map(warning => <p key={warning} className="text-xs text-warning">{warning}</p>)}
+          <p className="text-xs text-muted">{t("planner.deadlinesRoutinesLegend")}. {t("planner.timesInTimezone", { timezone })}</p>
+          <div className="overflow-x-auto rounded-field border border-line">
+            <div className="min-w-[700px]">
+              <div className="grid grid-cols-7 border-b border-line bg-inset">{[0, 1, 2, 3, 4, 5, 6].map(index => <div key={index} className="p-2 text-center text-xs font-semibold text-muted">{t(`appSettings.planner.weekday.${index}`)}</div>)}</div>
+              <div className="grid grid-cols-7">
+                {days.map(day => {
+                  const key = dateKey(day);
+                  const cards = filtered.filter(item => deadlineDay(item) === key);
+                  const events = showRoutines
+                    ? (calendar?.events ?? []).filter((event) => {
+                        if (dateKey(new Date(event.at)) !== key) return false;
+                        if (!assignee) return true;
+                        if (assignee === "unassigned") return !event.agent_id;
+                        if (assignee.startsWith("team:")) return false;
+                        return String(event.agent_id ?? "") === assignee;
+                      })
+                    : [];
+                  return <section key={key} aria-label={day.toLocaleDateString([], { dateStyle: "full" })} onDragOver={acceptDrop} onDrop={event => drop(event, item => rescheduleDeadline(item, key, timezone))}
+                    className={cn("min-h-28 border-b border-r border-line p-1.5", view === "week" && "min-h-[40dvh]", view === "month" && day.getMonth() !== anchor.getMonth() && "bg-inset/50")}>
+                    <div className="mb-1 flex items-center justify-between gap-1"><span className={cn("inline-flex size-6 items-center justify-center rounded-full text-xs", key === dateKey(new Date()) && "bg-accent font-semibold text-accent-fg")}>{day.getDate()}</span>
+                      <button type="button" aria-label={t("planner.addOnDate", { date: key })} disabled={!board || busy} className="rounded p-1 text-muted hover:bg-hover" onClick={() => setEditor({ item: null, seedDate: key })}><Plus size={13} aria-hidden="true" /></button></div>
+                    <div className="space-y-1">{cards.slice(0, 3).map(item => taskCard(item, true))}{events.slice(0, 2).map(routineEntry)}
+                      {(cards.length > 3 || events.length > 2) && <details><summary className="cursor-pointer py-1 text-xs text-muted">{t("planner.more", { count: Math.max(0, cards.length - 3) + Math.max(0, events.length - 2) })}</summary><div className="space-y-1">{cards.slice(3).map(item => taskCard(item, true))}{events.slice(2).map(routineEntry)}</div></details>}
+                    </div>
+                  </section>;
+                })}
+              </div>
+            </div>
+          </div>
+          {filtered.some(item => !deadlineDay(item)) && <details><summary className="cursor-pointer text-sm text-muted">{t("planner.noDueDate", { count: filtered.filter(item => !deadlineDay(item)).length })}</summary><div className="mt-2 grid gap-2 sm:grid-cols-3">{filtered.filter(item => !deadlineDay(item)).map(item => taskCard(item))}</div></details>}
+        </div>}
+      </div>
+    </div>
+  );
+
+  return <>
+    {embedded ? content : (
+      <Dialog open onOpenChange={open => { if (!open) onClose(); }} title={t("planner.title")} description={t("planner.description")} size="xl" flush>
+        {content}
+      </Dialog>
+    )}
+    {editor && board && <WorkItemEditor key={editor.item?.id ?? "new"} item={editor.item} allItems={items ?? []} board={board} agents={agents} threads={threads} team={team}
       onRun={item => { setEditor(null); setExecutionItem(item); }}
+      onMoved={() => void refreshItems()}
       seedDate={editor.seedDate} seedColumn={editor.seedColumn} latestItem={conflictItem && conflictItem.id === editor.item?.id ? conflictItem : items?.find(item => item.id === editor.item?.id)} onReload={item => { setEditor({ item }); setConflictItem(null); }} onSave={save} onOpenThread={onClose} onClose={() => { if (!busy) { setEditor(null); setConflictItem(null); } }} />}
     {executionItem && <WorkExecutionPanel key={executionItem.id} item={executionItem} agents={agents} onOpenThread={onClose}
       onClose={() => { setExecutionItem(null); setTick(value => value + 1); }} onReview={async () => {

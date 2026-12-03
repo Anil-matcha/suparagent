@@ -23,6 +23,7 @@ declare global {
       openGoogleSignIn(url: string): Promise<void>;
       openComposioLink(url: string): Promise<void>;
       nativeControl(request: import("@/components/chat/NativeComputer").NativeRequest): Promise<import("@/components/chat/NativeComputer").NativeStatus | { held: boolean }>;
+      screenFrame?(): Promise<string | null>;
       updates?: import("@/components/AppUpdates").UpdatesBridge;
       environments?: import("@/components/settings/ConnectedWorkspacesSettings").EnvironmentsBridge;
       copyText?(text: string): Promise<boolean>;

@@ -29,6 +29,7 @@ html {
   --focus: #3151c8;
   --bubble-user: #ebe7dd;
   --code-bg: #f0ede6;
+  --scrollbar: #c9c0ae;
   --scrim: rgb(20 18 14 / 0.45);
   color-scheme: light;
 }
@@ -51,6 +52,7 @@ html {
   --focus: #93a8ff;
   --bubble-user: #2a2a30;
   --code-bg: #19191c;
+  --scrollbar: #3d3d3d;
   --scrim: rgb(0 0 0 / 0.6);
   color-scheme: dark;
 }
@@ -189,5 +191,36 @@ body {
 [data-setting-id],
 [data-setting-container] {
   scroll-margin-top: 1.5rem;
+}
+
+/* Slim floating pill scrollbars across sidebar, panels and scrollable lists. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: var(--scrollbar);
+}
+::-webkit-scrollbar-thumb:vertical { min-height: 40px; }
+::-webkit-scrollbar-thumb:horizontal { min-width: 40px; }
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
+  background-color: color-mix(in srgb, var(--scrollbar) 55%, var(--ink));
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports (-moz-appearance: none) {
+  :is(.overflow-y-auto, .overflow-auto, .overflow-x-auto, .overflow-y-scroll, .overflow-x-scroll, .overflow-scroll) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
 }
 

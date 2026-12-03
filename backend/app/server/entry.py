@@ -2,6 +2,7 @@
 
     python -m app.server migrate               # create or update the database first (copies SQLite aside)
     python -m app.server doctor                # check that this machine is ready (changes nothing)
+    python -m app.server sentinel [--hours 24] # read-only failure/denial health scan for cron/CLI
     python -m app.server backup [--out DIR]    # one archive of the database, attachments, decision log and workspace
     python -m app.server restore ARCHIVE       # fill an empty data folder from an archive
     python -m app.server service [--user NAME] # print a systemd unit for this installation
@@ -190,6 +191,10 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         from app.server import doctor
 
         return doctor.main(arguments[1:], os.environ if environ is None else environ)
+    if arguments[:1] == ["sentinel"]:
+        from app.services import sentinel
+
+        return sentinel.main(arguments[1:])
     try:
         options = read_options(arguments, os.environ if environ is None else environ)
     except ServerConfigError as exc:

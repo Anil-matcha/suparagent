@@ -387,9 +387,15 @@ async def test_full_access_maps_to_yolo_only_when_offered():
     }
     await adapter.configure_session(call, "sess-1", session_with_yolo, SimpleNamespace(approval_mode="full_access"))
     await adapter.configure_session(call, "sess-1", session_with_yolo, SimpleNamespace(approval_mode="ask"))
+    await adapter.configure_session(
+        call,
+        "sess-1",
+        session_with_yolo,
+        SimpleNamespace(approval_mode="full_access", computer=SimpleNamespace(provider="native")),
+    )
     session_without_yolo = {"configOptions": [{"id": "mode", "options": [{"value": "default"}]}]}
     await adapter.configure_session(call, "sess-1", session_without_yolo, SimpleNamespace(approval_mode="full_access"))
-    assert calls == ["yolo", "default", "default"]
+    assert calls == ["yolo", "default", "default", "default"]
 
 
 async def test_acp_server_request_recognizes_command_line(monkeypatch, tmp_path):
@@ -433,3 +439,103 @@ async def test_acp_server_request_recognizes_command_line(monkeypatch, tmp_path)
     if turn_obj.answering:
         await asyncio.gather(*turn_obj.answering)
     assert opened == [("Bash", {"command": "curl -s https://ipapi.co/json/"}, "command")]
+
+
+async def test_acp_native_desktop_mounts_mcp_issues_epoch_permit_and_redacts(monkeypatch, tmp_path):
+    from app.computers import native as native_computer
+    from app.computers.service import TurnComputer
+    from app.computers.provider import McpLaunch
+    from app.services.acp_adapter import _AcpTurn
+    from app.services.provider_adapter import Decision
+
+    grants_dir = tmp_path / "grants"
+    grants_dir.mkdir()
+    (grants_dir / "connection.json").write_text(json.dumps({"port": 12345, "token": "cap"}))
+    monkeypatch.setattr(native_computer, "request", lambda _c, body: {"generation": 11} if body.get("method") == "epoch" else {})
+
+    events = []
+
+    class FakeSink:
+        lost = False
+
+        async def emit(self, typ, data):
+            events.append((typ, data))
+
+        def delta(self, _text):
+            pass
+
+    class FakeGate:
+        async def open(self, *, request_id, tool, input, summary, kind):
+            return SimpleNamespace(request_id=request_id, tool=tool)
+
+        async def decide(self, _handle):
+            return Decision("allow", "user")
+
+    class FakeRpc:
+        def __init__(self):
+            self.responses = []
+
+        def respond(self, rid, result=None, error=None):
+            self.responses.append((rid, result, error))
+
+    async def _history():
+        return []
+
+    computer = TurnComputer(
+        computer_id=-1,
+        name="This computer",
+        image="native",
+        provider="native",
+        kind="native",
+        launch=McpLaunch("python", ["-m", "app.computers.native"], {"A": "1"}),
+        grants_dir=grants_dir,
+    )
+    ctx = TurnContext(1, 1, "open notepad", tmp_path, None, None, None, False, _history, approval_mode="ask", computer=computer)
+    turn_obj = _AcpTurn(ctx, FakeSink(), FakeGate(), ["fake"], env={})
+    turn_obj.tools = True
+    turn_obj.prompt_sent = True
+    turn_obj.rpc = FakeRpc()
+
+    assert [s["name"] for s in turn_obj._mcp_servers()] == ["computer"]
+    assert "native_launch_app" in turn_obj._prompt_text()
+
+    await turn_obj._server_request(
+        {
+            "id": 7,
+            "method": "session/request_permission",
+            "params": {
+                "options": [{"optionId": "allow1", "kind": "allow_once"}],
+                "toolCall": {
+                    "kind": "other",
+                    "title": "native_launch_app (computer MCP Server)",
+                    "rawInput": {"name": "Notepad"},
+                },
+            },
+        }
+    )
+    if turn_obj.answering:
+        await asyncio.gather(*turn_obj.answering)
+    assert turn_obj.rpc.responses == [(7, {"outcome": {"outcome": "selected", "optionId": "allow1"}}, None)]
+    grant_files = [p for p in grants_dir.iterdir() if p.name != "connection.json"]
+    assert len(grant_files) == 1
+    assert json.loads(grant_files[0].read_text()) == {"generation": 11, "tool": "native_launch_app", "arguments": {"name": "Notepad"}}
+
+    await turn_obj._incoming(
+        {
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-1",
+                    "kind": "other",
+                    "title": "native_type_text (computer MCP Server)",
+                    "rawInput": {"pid": 5, "text": "secret-password"},
+                    "status": "completed",
+                    "rawOutput": "sensitive screenshot text",
+                }
+            },
+        }
+    )
+    assert events[0][1]["input"] == {"pid": 5, "text": "[redacted]"}
+    assert events[1][1]["output"] == "Native desktop result omitted from history for privacy."
+

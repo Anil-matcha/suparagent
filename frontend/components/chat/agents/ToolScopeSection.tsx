@@ -8,6 +8,7 @@ const TOOL_GROUPS = [
   { id: "speech", label: "Voice & audio", tokens: 350, help: "Disable voice synthesis / audio output tools." },
   { id: "computers", label: "Browser & remote computers", tokens: 600, help: "Disable browser / desktop computer toolsets for text-only tasks." },
   { id: "memory_tools", label: "Past conversation recall tools", tokens: 400, help: "Disable session_search and session_read MCP lookup tools." },
+  { id: "data_tools", label: "Data analytics & charting tools", tokens: 650, help: "Disable DuckDB SQL workspace, file import, and chart tools." },
 ];
 
 export function ToolScopeSection({

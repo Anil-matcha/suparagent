@@ -67,9 +67,22 @@ export const PAGE_HEIGHT_MAX = 720;
 export const PAGE_HEIGHT_DEFAULT = 360;
 export const PAGE_VERSIONS_KEPT = 10;
 
+export type DataResultItem = {
+  kind: "data_result";
+  key: string;
+  turnId: number | null;
+  agentId: number;
+  cardId: string;
+  title: string;
+  resultKind: "table" | "chart";
+  sql?: string;
+  revision: number;
+};
+
 export type TranscriptItem =
   | TeamJobItem
   | PageItem
+  | DataResultItem
   | NeedsYouItem
   | { kind: "team_notice"; key: string; turnId: number | null; tone: "incident" | "escalation" | "refused" | "retried"; text: string; threadId: number | null }
   | { kind: "team_setup"; key: string; turnId: number | null; requestId: string; state: "pending" | "rejected" | "applied"; version?: number; plan?: TeamSetupPlan; undoAvailable: boolean; rows: { action: string; agentId: number; name: string; firstTask?: string; changes?: { field: string; before: unknown; after: unknown }[] }[] }
@@ -560,6 +573,32 @@ export function applyEvent(state: Transcript, event: ThreadEvent): Transcript {
       const versions = [...(previous?.versions ?? []), revision].slice(-PAGE_VERSIONS_KEPT);
       const item: PageItem = { ...revision, kind: "page", key: previous?.key ?? key, turnId: previous?.turnId ?? id, pageId: data.page_id, versions };
       return { ...base, items: previous ? state.items.map((entry) => (entry === previous ? item : entry)) : [...state.items, item] };
+    }
+
+    case "data.shown": {
+      if (typeof data.card_id !== "string" || !data.card_id || typeof data.agent_id !== "number") return base;
+      const resultKind = data.kind === "chart" ? "chart" : "table";
+      const item: DataResultItem = {
+        kind: "data_result",
+        key,
+        turnId: id,
+        agentId: data.agent_id,
+        cardId: data.card_id,
+        title: text(data.title) || "Query result",
+        resultKind,
+        ...(typeof data.sql === "string" ? { sql: data.sql } : {}),
+        revision: event.seq,
+      };
+      const previous = state.items.find(
+        (entry): entry is DataResultItem =>
+          entry.kind === "data_result" && entry.cardId === item.cardId && entry.turnId === id,
+      );
+      return {
+        ...base,
+        items: previous
+          ? state.items.map((entry) => (entry === previous ? { ...item, key: previous.key } : entry))
+          : [...state.items, item],
+      };
     }
 
     case "context.compacted":

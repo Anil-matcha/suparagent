@@ -5,13 +5,51 @@ import { Dialog } from "@/components/ui/Dialog";
 import { settingsTabForAnchor } from "@/lib/settings-registry";
 import { tabTargetForKey } from "@/lib/tab-navigation";
 import { useT } from "@/lib/use-i18n";
+import { useInboxSnapshot } from "@/lib/inbox-store";
+import { InboxRowItem } from "@/components/inbox/InboxRow";
+import { InboxAnswer } from "@/components/inbox/InboxAnswer";
 import { ApprovalRules } from "./ApprovalRules";
 import { DecisionLog } from "./DecisionLog";
 import { HealthScan } from "./HealthScan";
 
-const TABS = ["rules", "decisions", "health"] as const;
+const TABS = ["pending", "rules", "decisions", "health"] as const;
 
 type Tab = (typeof TABS)[number];
+
+function PendingApprovalsList() {
+  const { view } = useInboxSnapshot();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const pendingRows = (view?.rows ?? []).filter((r) => r.tab === "needs-you");
+  const active = selectedId ? pendingRows.find((r) => r.id === selectedId) ?? null : null;
+
+  if (pendingRows.length === 0) {
+    return (
+      <p className="py-6 text-center text-sm text-muted">
+        All caught up — no approvals or questions are waiting right now.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {pendingRows.map((row) => (
+        <div key={row.id} className="rounded-xl border border-line bg-surface">
+          <InboxRowItem
+            row={row}
+            selected={active?.id === row.id}
+            onOpen={(r) => setSelectedId(active?.id === r.id ? null : r.id)}
+            onQuickAction={(r) => setSelectedId(r.id)}
+          />
+          {active?.id === row.id && (
+            <div className="border-t border-line/60 p-3">
+              <InboxAnswer row={row} onSettled={() => setSelectedId(null)} />
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function ApprovalsTabs({
   threadId = null,
@@ -21,13 +59,16 @@ export function ApprovalsTabs({
   workspace?: string | null;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<Tab>("rules");
+  const { view } = useInboxSnapshot();
+  const pendingCount = (view?.rows ?? []).filter((r) => r.tab === "needs-you").length;
+  const [tab, setTab] = useState<Tab>("pending");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     const syncTabToAnchor = () => {
+      if (!window.location.hash.slice(1)) return;
       const nextTab = settingsTabForAnchor(window.location.hash.slice(1));
-      setTab(TABS.some((candidate) => candidate === nextTab) ? nextTab as Tab : "rules");
+      setTab(TABS.some((candidate) => candidate === nextTab) ? nextTab as Tab : "pending");
     };
     syncTabToAnchor();
     window.addEventListener("hashchange", syncTabToAnchor);
@@ -64,11 +105,14 @@ export function ApprovalsTabs({
                 : "border-transparent text-muted hover:text-ink"
             }`}
           >
-            {t(id === "rules" ? "approvals.allowedTab" : id === "decisions" ? "approvals.decisionsTab" : "approvals.healthTab")}
+            {id === "pending"
+              ? `Pending${pendingCount > 0 ? ` (${pendingCount})` : ""}`
+              : t(id === "rules" ? "approvals.allowedTab" : id === "decisions" ? "approvals.decisionsTab" : "approvals.healthTab")}
           </button>
         ))}
       </div>
       <div id="approvals-tabpanel" role="tabpanel" aria-labelledby={`approvals-tab-${tab}`}>
+        {tab === "pending" && <PendingApprovalsList />}
         {tab === "rules" && <ApprovalRules workspace={workspace} threadId={threadId} />}
         {tab === "decisions" && <DecisionLog threadId={threadId} />}
         {tab === "health" && <HealthScan />}

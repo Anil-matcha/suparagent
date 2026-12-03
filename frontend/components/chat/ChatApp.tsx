@@ -5,7 +5,7 @@ import { RefreshCw, X } from "lucide-react";
 import { useVersionUpdate } from "@/lib/use-version-update";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, ApiError, isLaunchTokenMissing, type Agent, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
+import { api, ApiError, isLaunchTokenMissing, type Agent, type AgentFolder, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
 import { notifyApprovalNeeded, notifyTurnCompletion } from "@/lib/desktop-notifications";
 import { activeAgents, approvalModeLabel, modelLabel } from "@/lib/agents";
 import { pendingApprovals, type NeedsYouItem } from "@/lib/transcript";
@@ -21,6 +21,7 @@ import { AgentsPanel } from "./AgentsPanel";
 import { NotificationBell } from "./NotificationBell";
 import { LanguageSelect } from "@/components/settings/LanguageSelect";
 import { RoutinesPanel } from "./RoutinesPanel";
+import { attentionCountForRoutines } from "@/lib/automations";
 import { WorkflowsPanel } from "@/components/workflows/WorkflowsPanel";
 import { PlannerPanel } from "./PlannerPanel";
 import { EngineModelFields } from "./EngineModelFields";
@@ -35,13 +36,27 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { ChatHeader } from "./ChatHeader";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { ICON_RAIL_WIDTH, SidebarResizeHandle } from "@/components/shell/SidebarResizeHandle";
+import { clampSidebarWidth, readSidebarWidth } from "@/lib/sidebar-resize";
+import {
+  isSidebarToggleShortcut,
+  readInterfaceMode,
+  readRememberedRightPanel,
+  readSidebarDensity,
+  saveRememberedRightPanel,
+  saveSidebarDensity,
+  subscribeSidebarPrefs,
+  type InterfaceMode,
+  type RememberedRightPanel,
+  type SidebarDensity,
+} from "@/lib/sidebar-preferences";
 import { Drawer } from "@/components/ui/Drawer";
 import { SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { useT } from "@/lib/use-i18n";
 import { reportPresence } from "@/lib/presence";
 import { readCachedPreference, resolveEngineModel, writeCachedPreference } from "@/lib/engine-selection";
 import { EMPTY_QUEUED_FOLLOW_UPS, loadQueuedFollowUps, MAX_FOLLOW_UP_TEXT_CHARS, MAX_QUEUED_FOLLOW_UPS, newQueuedFollowUp, saveQueuedFollowUps, subscribeQueuedFollowUps, type QueuedFollowUp } from "@/lib/queued-follow-ups";
-import { chatHref, parsePanel, type Panel } from "@/lib/panel";
+import { chatRouteHref, parsePanel, type Panel } from "@/lib/panel";
 import { parseSkillCommand, skillErrorText, toggleSkill, learnableTurn, type SkillSummary, type SkillLearnSource } from "@/lib/skills";
 import { RoomList } from "./RoomList";
 import { RoomView } from "./RoomView";
@@ -76,6 +91,11 @@ import { canUndo, latestTaskSnapshot, undoImpact } from "@/lib/workspace-undo";
 import { BASE_PATH } from "@/lib/paths";
 import { useThreadStream } from "./useThreadStream";
 import type { NeedsYouSnapshot } from "@/lib/needs-you";
+import { WorkspacePanel } from "./WorkspacePanel";
+import { InboxPanel } from "@/components/inbox/InboxPanel";
+import { AgentDrawerPanel } from "./AgentDrawerPanel";
+import { AgentSettingsSidePanel } from "./AgentSettingsSidePanel";
+import { useWorkspaceTab } from "@/lib/use-workspace-tab";
 
 const LIST_REFRESH_MS = 15_000;
 const COMPUTER_STATUS_REFRESH_MS = 15_000;
@@ -162,6 +182,7 @@ export function ChatApp() {
   }, [roomId]);
   const [teamState, setTeamState] = useState<TeamState | null>(null);
   const [editAgent, setEditAgent] = useState<Agent | null>(null);
+  const [inspectedAgentId, setInspectedAgentId] = useState<number | null>(null);
   const { session } = useSession();
   // Notifications, "needs you", setup progress and audio settings belong to the workspace's admins: a member's
   // session is refused them, so the page does not ask. An unknown session (null) behaves as before.
@@ -178,13 +199,63 @@ export function ChatApp() {
   const [listTick, setListTick] = useState(0);
   // Below the sidebar breakpoint the conversation list is a drawer.
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readSidebarWidth());
+  const sidebarDensity = useSyncExternalStore<SidebarDensity>(
+    subscribeSidebarPrefs,
+    () => readSidebarDensity(),
+    () => "comfortable",
+  );
+  const interfaceMode = useSyncExternalStore<InterfaceMode>(
+    subscribeSidebarPrefs,
+    () => readInterfaceMode(),
+    () => "simple",
+  );
+  const [customSections, setCustomSections] = useState<string[]>([]);
+  const [newFolderId, setNewFolderId] = useState<string | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number | undefined>(
+    typeof window !== "undefined" ? window.innerWidth : undefined,
+  );
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE);
-  const inspectorInline = useMediaQuery(SIDEBAR_AND_PANEL_FIT);
+  const widePanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT);
   const forkInline = useMediaQuery("(min-width: 960px)");
-  // The right-hand inspector page, kept in the address (?panel=usage) so a reload reopens it.
-  const panel = parsePanel(params.get("panel"));
-  const setPanel = (next: Panel | null) => router.replace(chatHref(params.toString(), next));
-  const [draft, setDraft] = useState("");
+  // In collapsed Icon Rail mode (72px wide), side-by-side right panels comfortably fit from 960px up.
+  const inspectorInline = sidebarDensity === "icons" ? forkInline : widePanelFit;
+  const rememberedPanel = useSyncExternalStore<RememberedRightPanel | null>(
+    subscribeSidebarPrefs,
+    readRememberedRightPanel,
+    () => null,
+  );
+  // The right-hand inspector page: URL (?panel=...) wins; otherwise keep the last open desktop panel alive across thread switches/new chats.
+  const urlPanel = parsePanel(params.get("panel"));
+  const panel: Panel | null = urlPanel ?? (sidebarInline ? rememberedPanel : null);
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSidebarToggleShortcut(event)) return;
+      event.preventDefault();
+      saveSidebarDensity(readSidebarDensity() === "icons" ? "comfortable" : "icons");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const setPanel = (next: Panel | null) => {
+    saveRememberedRightPanel(
+      next === "inbox" || next === "agent" || next === "computer" || next === "usage" ? next : null,
+    );
+    router.replace(chatRouteHref(params.toString(), next));
+  };
+  const persistentPanel: Panel | null = inspectorInline ? panel : null;
+  const openThreadInPlace = (nextThreadId: number) => {
+    setDrawerOpen(false);
+    setModelDraft(null);
+    router.push(chatRouteHref(`thread=${nextThreadId}`, persistentPanel));
+  };
+  const [draft, setDraft] = useState(() => params.get("draft") ?? "");
   const [pendingFirstTask, setPendingFirstTask] = useState<string | null>(null);
   const [firstTaskSuggestion, setFirstTaskSuggestion] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -241,9 +312,10 @@ export function ChatApp() {
   // The Agents panel opened from New agent starts on the form.
   const [agentsCreate, setAgentsCreate] = useState(false);
   const [routinesShown, showRoutines] = useState(false);
+  const [automationsAttention, setAutomationsAttention] = useState(0);
   const [plannerShown, showPlanner] = useState(false);
   const [workflowsShown, showWorkflows] = useState(false);
-  const routinesOpen = routinesShown || params.get("view") === "routines";
+  const routinesOpen = routinesShown || params.get("view") === "routines" || params.get("view") === "automations";
   const plannerOpen = plannerShown || params.get("view") === "planner";
   const workflowsOpen = workflowsShown || params.get("view") === "workflows";
   const clearBriefTarget = () => {
@@ -251,7 +323,7 @@ export function ChatApp() {
     query.delete("view"); query.delete("routine"); query.delete("task");
     router.replace(`/chat?${query.toString()}`);
   };
-  const setRoutinesOpen = (open: boolean) => { showRoutines(open); if (!open && params.get("view") === "routines") clearBriefTarget(); };
+  const setRoutinesOpen = (open: boolean) => { showRoutines(open); if (!open && (params.get("view") === "routines" || params.get("view") === "automations")) clearBriefTarget(); };
   const setPlannerOpen = (open: boolean) => { showPlanner(open); if (!open && params.get("view") === "planner") clearBriefTarget(); };
   const setWorkflowsOpen = (open: boolean) => { showWorkflows(open); if (!open && params.get("view") === "workflows") clearBriefTarget(); };
   const [approvalsOpen, setApprovalsOpen] = useState(false);
@@ -281,6 +353,8 @@ export function ChatApp() {
   const [forkState, setForkState] = useState<{ threadId: number | null; forkId: number | null }>({ threadId: null, forkId: null });
   const forkThreadId = !panel && forkState.threadId === threadId ? forkState.forkId : null;
   const setForkThreadId = useCallback((forkId: number | null) => setForkState({ threadId, forkId }), [threadId]);
+  const rightSidebarVisible = (panel !== null && inspectorInline) || (forkThreadId !== null && forkInline);
+  const clampedSidebarWidth = clampSidebarWidth(sidebarWidth, viewportWidth, rightSidebarVisible);
 
   const [findState, setFindState] = useState<{ threadId: number | null; open: boolean }>({ threadId: null, open: false });
   const findOpen = findState.threadId === threadId ? findState.open : false;
@@ -324,11 +398,28 @@ export function ChatApp() {
   const newAgentIdRef = useRef(newAgentId);
   useLayoutEffect(() => { newAgentIdRef.current = newAgentId; }, [newAgentId]);
   const [engines, setEngines] = useState<Engine[] | null>(null);
+  const enginesRef = useRef<Engine[] | null>(null);
+  useLayoutEffect(() => { enginesRef.current = engines; }, [engines]);
   const cachedPref = readCachedPreference();
+  const useUrlAgent = params.get("agent") !== null;
   const [newProvider, setNewProvider] = useState(() => params.get("engine") || cachedPref?.provider || "claude");
-  const [newProviderOverride, setNewProviderOverride] = useState<string | null>(() => params.get("engine"));
-  const [newModel, setNewModel] = useState<string | null>(() => params.get("model") || (newAgentId === null && params.get("engine") === null ? cachedPref?.model ?? null : null));
-  const [newEffort, setNewEffort] = useState<string | null>(() => params.get("effort") || (newAgentId === null && params.get("engine") === null ? cachedPref?.effort ?? null : null));
+  const [newProviderOverride, setNewProviderOverride] = useState<string | null>(() =>
+    params.get("engine") || (!useUrlAgent ? cachedPref?.provider ?? null : null),
+  );
+  const [newModel, setNewModel] = useState<string | null>(() =>
+    params.get("model") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.model ?? null : null),
+  );
+  const [newEffort, setNewEffort] = useState<string | null>(() =>
+    params.get("effort") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.effort ?? null : null),
+  );
+  const newProviderRef = useRef(newProvider);
+  const newModelRef = useRef(newModel);
+  const newEffortRef = useRef(newEffort);
+  useLayoutEffect(() => {
+    newProviderRef.current = newProvider;
+    newModelRef.current = newModel;
+    newEffortRef.current = newEffort;
+  }, [newProvider, newModel, newEffort]);
 
   const [modelDraft, setModelDraft] = useState<{ threadId: number | null; agentId: number | null; provider: string; model: string | null; effort: string | null } | null>(null);
   // A dropdown selection can reach the submit click before the parent render commits.
@@ -387,8 +478,9 @@ export function ChatApp() {
     api.getEnginePreference().then((saved) => {
       if (!live || !saved?.provider) return;
       writeCachedPreference({ provider: saved.provider, model: saved.model, effort: saved.effort });
-      if (!params.get("engine") && threadId === null && newAgentIdRef.current === null) {
+      if (!params.get("engine") && !params.get("agent") && threadId === null) {
         setNewProvider(saved.provider);
+        setNewProviderOverride(saved.provider);
         if (!params.get("model")) setNewModel(saved.model);
         if (!params.get("effort")) setNewEffort(saved.effort ?? null);
       }
@@ -397,25 +489,56 @@ export function ChatApp() {
   }, [threadId, transcript.runningTurnId, transcript.items]);
 
   useEffect(() => {
+    if (!fullAccess) return;
     let cancelled = false;
-    // The chat opens on the status alone; the engine list (it checks every CLI, so it can take seconds)
-    // fills in when it arrives and nothing waits for it.
-    api.getEngines().then((items) => {
-      if (cancelled) return;
-      setEngines(items);
-      if (!params.get("engine") && threadId === null && newAgentIdRef.current === null) {
-        setNewProvider((current) => {
-          const resolved = resolveEngineModel({ provider: current, model: newModel, effort: newEffort }, items);
-          if (resolved.model !== newModel && !params.get("model")) {
+    api
+      .listRoutines()
+      .then((list) => {
+        if (!cancelled) setAutomationsAttention(attentionCountForRoutines(list));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [fullAccess, routinesOpen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let engineAttempts = 0;
+    const fetchEngines = () => {
+      api.getEngines().then((items) => {
+        if (cancelled) return;
+        setEngines(items);
+        if (!params.get("engine") && !params.get("agent") && threadId === null) {
+          const currentProvider = newProviderRef.current;
+          const resolved = resolveEngineModel(
+            { provider: currentProvider, model: newModelRef.current, effort: newEffortRef.current },
+            items,
+          );
+          if (resolved.provider !== currentProvider) {
+            setNewProvider(resolved.provider);
+            setNewProviderOverride(resolved.provider);
+          }
+          if (resolved.model !== newModelRef.current && !params.get("model")) {
             setNewModel(resolved.model);
           }
-          if (resolved.effort !== newEffort && !params.get("effort")) {
+          if (resolved.effort !== newEffortRef.current && !params.get("effort")) {
             setNewEffort(resolved.effort ?? null);
           }
-          return resolved.provider;
-        });
-      }
-    }).catch(() => { if (!cancelled) setEngines(null); });
+        }
+      }).catch(() => {
+        if (cancelled) return;
+        if (engineAttempts < 3) {
+          engineAttempts += 1;
+          setTimeout(() => {
+            if (!cancelled) fetchEngines();
+          }, 1500);
+          return;
+        }
+        if (enginesRef.current === null) setEngines(null);
+      });
+    };
+    fetchEngines();
     let attempts = 0;
     const fetchStatus = () => {
       const timeoutPromise = new Promise<never>((_, reject) =>
@@ -498,7 +621,11 @@ export function ChatApp() {
   useEffect(() => {
     if (!ready || threadId === null) return;
     let cancelled = false;
-    api.getThread(threadId).then((value) => { if (!cancelled) setOpenedThread(value); }).catch((error: unknown) => {
+    api.getThread(threadId).then((value) => {
+      if (cancelled) return;
+      setOpenedThread(value);
+      void api.markThreadSeen(threadId).catch(() => {});
+    }).catch((error: unknown) => {
       // A deleted conversation can remain in local state until the next list
       // poll. Clear its cached agent/computer metadata on a definite 404.
       if (!cancelled && error instanceof ApiError && error.status === 404) {
@@ -525,6 +652,10 @@ export function ChatApp() {
         // 404: an older backend without agents. Anything else: keep what is shown.
         if (!cancelled && err instanceof ApiError && err.status === 404) setAgents(null);
       });
+    api
+      .getSidebarSections()
+      .then((res) => !cancelled && setCustomSections(res.sections))
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -557,18 +688,21 @@ export function ChatApp() {
         setPendingFirstTask(null);
         setFirstTaskSuggestion(null);
         const target = agents?.find(agent => agent.id === detail.id);
-        if (target) { setEditAgent(target); setAgentsCreate(false); setAgentsOpen(true); }
+        if (target) {
+          setInspectedAgentId(target.id);
+          router.replace(chatRouteHref(params.toString(), "agent"));
+        }
       } else {
         const firstTask = typeof detail.firstTask === "string" && detail.firstTask.length <= 1000 ? detail.firstTask : null;
         const savedNewDraft = loadDraft("new");
         setPendingFirstTask(firstTask && !savedNewDraft.trim() && !(threadId === null && draft.trim()) ? firstTask : null);
         setFirstTaskSuggestion(firstTask && (savedNewDraft.trim() || (threadId === null && draft.trim())) ? firstTask : null);
-        setNewAgentId(detail.id); setNewModel(null); setNewEffort(null); router.push(`/chat?agent=${detail.id}`); setFocusComposer(true);
+        setNewAgentId(detail.id); setNewModel(null); setNewEffort(null); router.push(chatRouteHref(`agent=${detail.id}`, persistentPanel)); setFocusComposer(true);
       }
     };
     window.addEventListener("suparagent:open-agent", openAgent);
     return () => window.removeEventListener("suparagent:open-agent", openAgent);
-  }, [agents, draft, router, setAgentsOpen, threadId]);
+  }, [agents, draft, router, setAgentsOpen, threadId, persistentPanel]);
 
   useEffect(() => {
     if (!ready) return;
@@ -670,11 +804,11 @@ export function ChatApp() {
           error,
           threadId,
           prefs: notificationPrefs,
-          onOpenThread: (tid) => router.push(`/chat?thread=${tid}`),
+          onOpenThread: (tid) => router.push(chatRouteHref(`thread=${tid}`, persistentPanel)),
         });
       }
     }
-  }, [transcript.runningTurnId, transcript.items, notificationPrefs, threadAgent, threadId, router]);
+  }, [transcript.runningTurnId, transcript.items, notificationPrefs, threadAgent, threadId, router, persistentPanel]);
 
   useEffect(() => {
     if (!liveTurnStarted.current || !notificationPrefs || !notificationPrefs.desktop_enabled) return;
@@ -691,18 +825,22 @@ export function ChatApp() {
             threadId,
             approvalId: item.approvalId,
             prefs: notificationPrefs,
-            onOpenThread: (tid) => router.push(`/chat?thread=${tid}`),
+            onOpenThread: (tid) => router.push(chatRouteHref(`thread=${tid}`, persistentPanel)),
           });
         }
       }
     }
-  }, [transcript.items, notificationPrefs, threadAgent, threadId, router]);
+  }, [transcript.items, notificationPrefs, threadAgent, threadId, router, persistentPanel]);
 
   const { updateAvailable, latestVersion, dismissed: updateDismissed, dismiss: dismissUpdateNotice } = useVersionUpdate();
 
   const choosable = activeAgents(agents);
   // The chosen agent may have been archived since: then the chat starts plain.
-  const startingAgentId = choosable.some((a) => a.id === newAgentId) ? newAgentId : null;
+  const startingAgentId = newAgentId === -1
+    ? null
+    : choosable.some((a) => a.id === newAgentId)
+    ? newAgentId
+    : (newAgentId === null && params.get("agent") === null && choosable.length > 0 ? choosable[0].id : null);
   const startingAgent = choosable.find((agent) => agent.id === startingAgentId);
   const selectedProvider = thread?.provider ?? (startingAgent ? newProviderOverride ?? startingAgent.provider : newProviderOverride ?? newProvider);
   const selectedEngine = engines?.find((engine) => engine.id === selectedProvider);
@@ -715,6 +853,14 @@ export function ChatApp() {
     : thread?.effort ?? null;
   const skillAgent = threadId === null ? startingAgent : threadAgent;
   const skillAgentId = skillAgent?.id ?? null;
+  const activeAgent = threadAgent ?? startingAgent ?? (agents && agents.length > 0 ? agents[0] : null);
+  const activeComputer = threadComputer ?? activeAgent?.computer ?? null;
+  const [workspaceTab, setWorkspaceTab] = useWorkspaceTab(activeAgent?.id, activeComputer ? "screen" : "browser");
+  const [requestedDataCard, setRequestedDataCard] = useState<{ agentId: number; id: string; requestId: number } | null>(null);
+  const dataRefreshNonce = transcript.items.reduce(
+    (max, item) => (item.kind === "data_result" ? Math.max(max, item.revision) : max),
+    0,
+  );
   const [skillsTick, setSkillsTick] = useState(0);
   useEffect(() => {
     if (!ready || skillAgentId === null) return;
@@ -915,13 +1061,21 @@ export function ChatApp() {
     let uploadedCount = 0;
     try {
       if (id === null) {
-        id = (await api.createThread(startingAgentId, { provider: selectedProvider, model: newModel, effort: newEffort })).id;
+        id = (
+          await api.createThread(startingAgentId, {
+            provider: selectedProvider,
+            model: newModel,
+            effort: newEffort,
+            ...(newFolderId ? { folder_id: newFolderId } : {}),
+          })
+        ).id;
+        setNewFolderId(null);
         if (startingAgentId === null) {
           writeCachedPreference({ provider: selectedProvider, model: newModel, effort: newEffort });
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
         }
         // Open it now: the stream replays from the start, so nothing is missed.
-        router.replace(`/chat?thread=${id}`);
+        router.replace(chatRouteHref(`thread=${id}`, persistentPanel));
       }
       for (const file of attached) {
         ids.push((await api.uploadAttachment(id, file, audioConsent ? "openai" : undefined, processing.signal)).id);
@@ -990,12 +1144,20 @@ export function ChatApp() {
     let uploadedCount = 0;
     try {
       if (id === null) {
-        id = (await api.createThread(startingAgentId, { provider: selectedProvider, model: newModel, effort: newEffort })).id;
+        id = (
+          await api.createThread(startingAgentId, {
+            provider: selectedProvider,
+            model: newModel,
+            effort: newEffort,
+            ...(newFolderId ? { folder_id: newFolderId } : {}),
+          })
+        ).id;
+        setNewFolderId(null);
         if (startingAgentId === null) {
           writeCachedPreference({ provider: selectedProvider, model: newModel, effort: newEffort });
           void api.setEnginePreference({ provider: selectedProvider, model: newModel, effort: newEffort }).catch(() => {});
         }
-        router.replace(`/chat?thread=${id}`);
+        router.replace(chatRouteHref(`thread=${id}`, persistentPanel));
       }
       for (const file of pendingFiles) {
         ids.push((await api.uploadAttachment(id, file, undefined, processing.signal)).id);
@@ -1104,9 +1266,9 @@ export function ChatApp() {
         } else {
           setNewProvider(target.provider);
           setNewProviderOverride(null);
-          writeCachedPreference({ provider: target.provider, model, effort });
-          void api.setEnginePreference({ provider: target.provider, model, effort }).catch(() => {});
         }
+        writeCachedPreference({ provider: target.provider, model, effort });
+        void api.setEnginePreference({ provider: target.provider, model, effort }).catch(() => {});
       }
       modelDraftRef.current = null;
       setModelDraft((previous) => previous === target ? null : previous);
@@ -1114,10 +1276,19 @@ export function ChatApp() {
     finally { setModelBusy(false); }
   };
 
-  const handleDirectModelChange = async (provider: string, model: string | null, effort?: string | null) => {
+  const handleDirectModelChange = async (
+    provider: string,
+    model: string | null,
+    effort?: string | null,
+    scope: "thread" | "default" = "default",
+  ) => {
     const nextModel = model?.trim() || null;
     const nextEffort = effort?.trim() || null;
     if (threadId !== null) {
+      if (scope === "default") {
+        writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
+        void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
+      }
       if (provider !== selectedProvider) {
         router.push(`/chat?engine=${encodeURIComponent(provider)}${nextModel ? `&model=${encodeURIComponent(nextModel)}` : ""}${nextEffort ? `&effort=${encodeURIComponent(nextEffort)}` : ""}`);
         return;
@@ -1137,6 +1308,8 @@ export function ChatApp() {
       } else {
         setNewProvider(provider);
         setNewProviderOverride(null);
+      }
+      if (scope === "default") {
         writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
         void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
       }
@@ -1175,6 +1348,27 @@ export function ChatApp() {
     onRename: (id: number, title: string) => manage(() => api.updateThread(id, { title }).then(() => {})),
     onArchive: (id: number, archived: boolean) =>
       manage(() => api.updateThread(id, { archived }).then(() => {})),
+    onPin: (id: number, pinned: boolean) =>
+      manage(() => api.updateThread(id, { pinned }).then(() => {})),
+    onMoveToFolder: (id: number, folderId: string | null) =>
+      manage(() => api.updateThread(id, { folder_id: folderId }).then(() => {})),
+    onSetMain: (agentId: number, mainId: number | null) =>
+      manage(async () => {
+        await api.updateAgent(agentId, { main_thread_id: mainId });
+        setAgentTick((v) => v + 1);
+      }),
+    onClose: (id: number, closed: boolean) =>
+      manage(() => api.updateThread(id, { closed }).then(() => {})),
+    onSnooze: (id: number, untilIso: string | null) =>
+      manage(() => api.updateThread(id, { snoozed_until: untilIso }).then(() => {})),
+    onCopyLink: (id: number) => {
+      const isDesktop = typeof window !== "undefined" && "suparagent" in window;
+      const target: ChatTarget = { kind: "thread", id };
+      const link = isDesktop ? chatAppLink(target) : chatWebLink(window.location.origin, target, BASE_PATH);
+      void copyToClipboard(link).then((ok) => {
+        if (ok) toast(t("header.linkCopied"));
+      });
+    },
     onDelete: (id: number) =>
       manage(async () => {
         await api.deleteThread(id);
@@ -1321,7 +1515,7 @@ export function ChatApp() {
       onOpenSidebar={withSidebar && !sidebarInline ? () => setDrawerOpen(true) : undefined}
       agentChoice={
         roomId === null && agents !== null && threadId === null
-          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
+          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
           : undefined
       }
       computer={
@@ -1329,7 +1523,40 @@ export function ChatApp() {
           ? {
               text: computerText,
               hint: `This conversation's commands and file edits run in ${threadAgent.name}'s computer (${threadComputer.image}), not on this machine.`,
-              onClick: () => setPanel("computer"),
+              onClick: () => {
+                setWorkspaceTab("screen");
+                setPanel("computer");
+              },
+            }
+          : undefined
+      }
+      workspace={
+        roomId === null
+          ? {
+              open: panel === "computer",
+              live: liveComputerState === "running",
+              onClick: () => {
+                if (panel === "computer") {
+                  setPanel(null);
+                } else {
+                  setPanel("computer");
+                }
+              },
+            }
+          : undefined
+      }
+      agentInspector={
+        roomId === null && threadAgent
+          ? {
+              open: panel === "agent",
+              onClick: () => {
+                if (panel === "agent") {
+                  setPanel(null);
+                } else {
+                  setInspectedAgentId(threadAgent.id);
+                  setPanel("agent");
+                }
+              },
             }
           : undefined
       }
@@ -1376,11 +1603,78 @@ export function ChatApp() {
   const header = buildHeader(false);
 
   // Start a conversation: with the given agent, or (no argument) with whatever is chosen now.
-  const startChat = (agentId?: number) => {
+  const startChat = (agentId?: number, folderId?: string | null) => {
     if (agentId !== undefined) { setNewAgentId(agentId); setNewModel(null); setNewEffort(null); }
+    setNewFolderId(folderId ?? null);
     setModelDraft(null);
     setFocusComposer(true);
-    router.push("/chat");
+    router.push(chatRouteHref("", persistentPanel));
+  };
+
+  const handleUpdateAgent = async (agentId: number, patch: Record<string, unknown>) => {
+    try {
+      await api.updateAgent(agentId, patch);
+      setAgentTick((v) => v + 1);
+      setListTick((v) => v + 1);
+    } catch (err) {
+      setManageError(err instanceof ApiError ? err.message : "Could not update the agent.");
+    }
+  };
+
+  const handleDuplicateAgent = async (agent: Agent) => {
+    try {
+      const created = await api.duplicateAgent(agent.id);
+      setAgentTick((v) => v + 1);
+      toast(`Duplicated ${agent.name} as ${created.name}`);
+    } catch (err) {
+      setManageError(err instanceof ApiError ? err.message : "Could not duplicate agent.");
+    }
+  };
+
+  const handleSaveFolders = async (agent: Agent, folders: AgentFolder[]) => {
+    await api.updateAgent(agent.id, { folders });
+    setAgentTick((v) => v + 1);
+    setListTick((v) => v + 1);
+  };
+
+  const handleBulkDeleteThreads = async (threadIds: number[], scope: "all" | "closed") => {
+    if (!threadIds.length) return;
+    try {
+      const res = await api.bulkDeleteThreads(threadIds, scope);
+      if (threadId !== null && res.deleted_ids.includes(threadId)) {
+        router.replace("/chat");
+      }
+      setListTick((v) => v + 1);
+      setAgentTick((v) => v + 1);
+      toast(
+        `Deleted ${res.deleted_ids.length} conversation${res.deleted_ids.length === 1 ? "" : "s"}${
+          res.busy_ids.length ? ` (${res.busy_ids.length} running skipped)` : ""
+        }`,
+      );
+    } catch (err) {
+      setManageError(err instanceof ApiError ? err.message : "Could not delete conversations.");
+    }
+  };
+
+  const handleSaveSectionOrder = async (sections: string[]) => {
+    try {
+      const res = await api.saveSidebarSections(sections);
+      setCustomSections(res.sections);
+    } catch {
+      // localStorage order still applies cleanly
+    }
+  };
+
+  const handleRenameSection = async (oldName: string, newName: string) => {
+    const res = await api.renameSidebarSection(oldName, newName);
+    setCustomSections(res.sections);
+    setAgentTick((v) => v + 1);
+  };
+
+  const handleRemoveSection = async (name: string) => {
+    const res = await api.removeSidebarSection(name);
+    setCustomSections(res.sections);
+    setAgentTick((v) => v + 1);
   };
 
   const sidebar = (
@@ -1401,12 +1695,25 @@ export function ChatApp() {
         try { setTeamState(await (remove ? collaboration.clearLead(agent.id) : collaboration.lead(agent.id))); setAgentTick(value => value + 1); }
         catch (err) { setManageError(err instanceof ApiError ? err.message : "Could not change the lead."); }
       } : undefined}
-      onEditAgent={session?.scopes.includes("admin") ? agent => { setEditAgent(agent); setAgentsCreate(false); setAgentsOpen(true); } : undefined}
+      onUpdateAgent={mayManageAgents ? handleUpdateAgent : undefined}
+      onDuplicateAgent={mayManageAgents ? handleDuplicateAgent : undefined}
+      onSaveFolders={mayManageAgents ? handleSaveFolders : undefined}
+      onBulkDeleteThreads={handleBulkDeleteThreads}
+      customSections={customSections}
+      onSaveSectionOrder={handleSaveSectionOrder}
+      onRenameSection={handleRenameSection}
+      onRemoveSection={handleRemoveSection}
+      onRefreshData={() => { setAgentTick((v) => v + 1); setListTick((v) => v + 1); }}
+      onEditAgent={session?.scopes.includes("admin") ? agent => { setInspectedAgentId(agent.id); setPanel("agent"); } : undefined}
       onDeleteAgent={agents !== null && fullAccess ? (agent) => { setAgentsCreate(false); setDeleteAgentTarget(agent); setAgentsOpen(true); } : undefined}
       onNewAgent={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
       collaboration={ready ? <RoomList selected={roomId} onTeam={() => setTeamOpen(true)} onNavigate={() => setDrawerOpen(false)} /> : undefined}
+      onOpenInbox={ready ? () => setPanel(panel === "inbox" ? null : "inbox") : undefined}
+      activePanel={persistentPanel}
+      onOpenThread={openThreadInPlace}
       onOpenRoutines={ready && fullAccess && agents !== null ? () => setRoutinesOpen(true) : undefined}
+      automationsAttentionCount={automationsAttention}
       onOpenPlanner={ready && fullAccess && agents !== null ? () => setPlannerOpen(true) : undefined}
       onOpenWorkflows={ready && fullAccess && agents !== null ? () => setWorkflowsOpen(true) : undefined}
       showApps={fullAccess}
@@ -1475,7 +1782,22 @@ export function ChatApp() {
       </a>
       {ready && <CommandPalette agents={agents} threads={threads} onNewChat={startChat} />}
       {sidebarInline ? (
-        <aside className="w-72 shrink-0 border-r border-line">{sidebar}</aside>
+        <aside
+          ref={sidebarRef}
+          suppressHydrationWarning
+          style={{ width: sidebarDensity === "icons" ? ICON_RAIL_WIDTH : clampedSidebarWidth }}
+          className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-150"
+        >
+          {sidebar}
+          <SidebarResizeHandle
+            sidebarRef={sidebarRef}
+            width={clampedSidebarWidth}
+            rightPanelOpen={rightSidebarVisible}
+            iconRail={sidebarDensity === "icons"}
+            onIconRailChange={(icons) => saveSidebarDensity(icons ? "icons" : "comfortable")}
+            onWidthChange={setSidebarWidth}
+          />
+        </aside>
       ) : (
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} label={t("shell.conversations")}>{sidebar}</Drawer>
       )}
@@ -1559,7 +1881,30 @@ export function ChatApp() {
       )}
       {teamOpen && agents !== null && <TeamPanel agents={agents} onClose={() => setTeamOpen(false)} onChanged={() => setAgentTick(value => value + 1)} />}
       {routinesOpen && agents !== null && (
-        <RoutinesPanel key={params.get("routine")} routineId={parseThreadId(params.get("routine"))} agents={agents} onClose={() => setRoutinesOpen(false)} />
+        <RoutinesPanel
+          key={params.get("routine")}
+          routineId={parseThreadId(params.get("routine"))}
+          agents={agents}
+          threads={threads ?? []}
+          onClose={() => setRoutinesOpen(false)}
+          onOpenThread={(targetThreadId) => {
+            setRoutinesOpen(false);
+            router.push(chatRouteHref(`thread=${targetThreadId}`, persistentPanel));
+          }}
+          onOpenRoom={(targetRoomId) => {
+            setRoutinesOpen(false);
+            router.push(chatRouteHref(`room=${targetRoomId}`, persistentPanel));
+          }}
+          onOpenChatWithAgent={(targetAgentId, draftPrompt) => {
+            setRoutinesOpen(false);
+            setNewAgentId(targetAgentId);
+            setNewModel(null);
+            setNewEffort(null);
+            setDraft(draftPrompt);
+            setFocusComposer(true);
+            router.push(chatRouteHref(`agent=${targetAgentId}`, persistentPanel));
+          }}
+        />
       )}
       {plannerOpen && agents !== null && <PlannerPanel key={params.get("task")} taskId={parseThreadId(params.get("task"))} agents={agents} threads={threads ?? []} onClose={() => setPlannerOpen(false)} onOpenRoutines={() => { setPlannerOpen(false); setRoutinesOpen(true); }} />}
       {workflowsOpen && agents !== null && (
@@ -1575,7 +1920,7 @@ export function ChatApp() {
             setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null);
             const target = threads?.find(item => item.agent_id === id && !item.archived_at && item.session_state !== "broken");
             setNewAgentId(id); setNewModel(null); setNewEffort(null); setDraft(t("agentTeam.setupStarter")); setFocusComposer(true);
-            router.push(target ? `/chat?thread=${target.id}` : `/chat?agent=${id}`);
+            router.push(chatRouteHref(target ? `thread=${target.id}` : `agent=${id}`, persistentPanel));
           }}
           initialDeleteAgent={deleteAgentTarget}
           onClose={() => { setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null); }}
@@ -1599,8 +1944,8 @@ export function ChatApp() {
           {thread?.branched_from_thread_id != null && (
             <p className="px-4 pt-2 text-xs text-muted">
               <a
-                href={`/chat?thread=${thread.branched_from_thread_id}`}
-                onClick={(event) => { event.preventDefault(); router.push(`/chat?thread=${thread.branched_from_thread_id}`); }}
+                href={chatRouteHref(`thread=${thread.branched_from_thread_id}`, persistentPanel)}
+                onClick={(event) => { event.preventDefault(); router.push(chatRouteHref(`thread=${thread.branched_from_thread_id}`, persistentPanel)); }}
                 className="underline underline-offset-2 hover:text-ink"
               >
                 {t("branch.from")}
@@ -1638,6 +1983,14 @@ export function ChatApp() {
                 setFocusComposer(true);
               }}
               onAddCitation={(citation) => setCitations((prev) => [...prev, citation])}
+              onOpenDataResult={(targetAgentId, cardId) => {
+                if (!threadAgent && agents?.some((a) => a.id === targetAgentId)) {
+                  setNewAgentId(targetAgentId);
+                }
+                setWorkspaceTab("data");
+                setPanel("computer");
+                setRequestedDataCard({ agentId: targetAgentId, id: cardId, requestId: Date.now() });
+              }}
               findOpen={findOpen}
               focusFindNonce={focusFindNonce}
               onCloseFind={() => setFindOpen(false)}
@@ -1769,7 +2122,9 @@ export function ChatApp() {
             selectedProvider={selectedProvider}
             selectedModel={selectedModel}
             selectedEffort={selectedEffort}
+            isNewThread={threadId === null}
             onModelChange={handleDirectModelChange}
+            onEnginesRefreshed={setEngines}
             replyTo={replyTo}
             onClearReply={() => setReplyTo(null)}
             citations={citations}
@@ -1792,9 +2147,17 @@ export function ChatApp() {
           onClose={() => setForkThreadId(null)}
           onOpenFullThread={(id) => {
             setForkThreadId(null);
-            router.push(`/chat?thread=${id}`);
+            router.push(chatRouteHref(`thread=${id}`, persistentPanel));
           }}
           onListChanged={() => setListTick((n) => n + 1)}
+        />
+      )}
+      {panel === "inbox" && (
+        <InboxPanel
+          inline={inspectorInline}
+          currentThreadId={threadId}
+          onNavigateThread={(id) => openThreadInPlace(id)}
+          onClose={() => setPanel(null)}
         />
       )}
       {panel === "usage" && (
@@ -1809,15 +2172,116 @@ export function ChatApp() {
           </div>
         </Inspector>
       )}
-      {panel === "computer" && threadAgent && (
-        <Inspector title={`Computer · ${threadAgent.name}`} inline={inspectorInline} onClose={() => setPanel(null)}>
-          <ComputerView
-            agent={threadAgent}
-            onChanged={() => setAgentTick((n) => n + 1)}
-            engineSupportsComputers={engines?.find((engine) => engine.id === threadAgent.provider)?.capabilities.computers}
-            engineLabel={engines?.find((engine) => engine.id === threadAgent.provider)?.label ?? threadAgent.provider}
-          />
-        </Inspector>
+      {panel === "agent" && (activeAgent || inspectedAgentId !== null) && (
+        (() => {
+          const targetAgent =
+            (inspectedAgentId !== null ? choosable.find((a) => a.id === inspectedAgentId) : null) ??
+            activeAgent ??
+            choosable[0] ??
+            null;
+          if (!targetAgent) return null;
+          const screenEl = (
+            <ComputerView
+              agent={targetAgent}
+              onChanged={() => setAgentTick((n) => n + 1)}
+              engineSupportsComputers={engines?.find((engine) => engine.id === targetAgent.provider)?.capabilities.computers}
+              engineLabel={engines?.find((engine) => engine.id === targetAgent.provider)?.label ?? targetAgent.provider}
+              hideInlineBrowser
+              onOpenRoutines={() => setWorkspaceTab("routines")}
+              onOpenBrowser={() => setWorkspaceTab("browser")}
+            />
+          );
+          if (interfaceMode === "simple") {
+            return (
+              <AgentDrawerPanel
+                key={targetAgent.id}
+                agent={targetAgent}
+                agents={choosable}
+                engines={engines ?? []}
+                threads={threads ?? []}
+                selectedThreadId={threadId}
+                inline={inspectorInline}
+                screenContent={screenEl}
+                onNewChat={(id) => startChat(id)}
+                onStartFresh={() => startChat(targetAgent.id)}
+                onFind={ready && roomId === null ? () => { setFindOpen(true); setFocusFindNonce((n) => n + 1); } : undefined}
+                onOpenUsage={ready && fullAccess ? () => setPanel("usage") : undefined}
+                onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
+                onCopyLink={copyLink}
+                onAskAgent={(prompt) => {
+                  setDraft(prompt);
+                  setFocusComposer(true);
+                }}
+                onChanged={() => setAgentTick((n) => n + 1)}
+                onClose={() => setPanel(null)}
+              />
+            );
+          }
+          return (
+            <AgentSettingsSidePanel
+              key={targetAgent.id}
+              agent={targetAgent}
+              agents={choosable}
+              engines={engines ?? []}
+              inline={inspectorInline}
+              onSelectAgent={(id) => setInspectedAgentId(id)}
+              onOpenWorkspace={() => setPanel("computer")}
+              onOpenModalEditor={(agent) => {
+                setEditAgent(agent);
+                setAgentsCreate(false);
+                setAgentsOpen(true);
+              }}
+              onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
+              onChanged={() => setAgentTick((n) => n + 1)}
+              onClose={() => setPanel(null)}
+            />
+          );
+        })()
+      )}
+      {panel === "computer" && (
+        <WorkspacePanel
+          agent={activeAgent}
+          agents={choosable}
+          onSelectAgent={(id) => {
+            setNewAgentId(id);
+            setNewProviderOverride(null);
+            setNewModel(null);
+            setNewEffort(null);
+          }}
+          inline={inspectorInline}
+          activeTab={workspaceTab}
+          onSelectTab={setWorkspaceTab}
+          onOpenAgentSettings={activeAgent ? () => { setInspectedAgentId(activeAgent.id); setPanel("agent"); } : undefined}
+          onClose={() => setPanel(null)}
+          onAskAgent={(prompt) => {
+            setDraft(prompt);
+            setFocusComposer(true);
+          }}
+          computerLive={liveComputerState === "running"}
+          requestedDataCard={
+            requestedDataCard && activeAgent?.id === requestedDataCard.agentId
+              ? { id: requestedDataCard.id, requestId: requestedDataCard.requestId }
+              : null
+          }
+          dataRefreshNonce={dataRefreshNonce}
+          screenContent={
+            activeAgent ? (
+              <ComputerView
+                agent={activeAgent}
+                onChanged={() => setAgentTick((n) => n + 1)}
+                engineSupportsComputers={engines?.find((engine) => engine.id === activeAgent.provider)?.capabilities.computers}
+                engineLabel={engines?.find((engine) => engine.id === activeAgent.provider)?.label ?? activeAgent.provider}
+                hideInlineBrowser
+                onOpenRoutines={() => setWorkspaceTab("routines")}
+                onOpenBrowser={() => setWorkspaceTab("browser")}
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted">
+                <p>Choose an agent from the header to configure its isolated computer.</p>
+              </div>
+            )
+          }
+        />
       )}
       <Dialog
         open={todayOpen}

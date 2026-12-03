@@ -26,14 +26,14 @@ ISSUE = {"owner": "o", "repo": "r", "title": "t"}
 # ---- grammar ----
 
 @pytest.mark.parametrize("entry", [
-    "state", READ, WRITE, GENERIC, "my-app:MY_APP_DO_IT", "_x:_X_RUN",
+    "state", "data", READ, WRITE, GENERIC, "my-app:MY_APP_DO_IT", "_x:_X_RUN",
 ])
 def test_grammar_accepts(entry):
     assert pages_bridge._check_common({"html": "<p>x</p>", "title": "t", "uses": [entry]}, creating=True)["uses"] == [entry]
 
 
 @pytest.mark.parametrize("entry", [
-    "data", "composio:COMPOSIO_SEARCH_TOOLS", "github:*", "github:GITHUB_*", "*:*", "GitHub:GITHUB_X", "github:github_x",
+    "composio:COMPOSIO_SEARCH_TOOLS", "github:*", "github:GITHUB_*", "*:*", "GitHub:GITHUB_X", "github:github_x",
     "github:SLACK_POST", "github:GITHUB_MANAGE_CONNECTIONS", "github:GITHUB_WAIT_FOR_CONNECTIONS", "github:", ":GITHUB_X",
     "github:GITHUB_X:Y", "a" * 65 + ":" + "A" * 65 + "_X", "gith ub:GITHUB_X",
 ])

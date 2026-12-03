@@ -142,3 +142,72 @@ export function lastCommandText(computer: Pick<Computer, "last_command">): strin
 export function computersUnsupported(status: number, code: string | null): boolean {
   return status === 404 && code !== "no_computer";
 }
+
+export type ComputeEnvironmentOption = "docker-desktop" | "docker-shell" | "boat" | "boxd" | "muapi";
+
+export function activeEnvironmentOption(computer: Pick<Computer, "provider" | "kind">): ComputeEnvironmentOption {
+  if (computer.provider === "boat") return "boat";
+  if (computer.provider === "boxd") return "boxd";
+  if (computer.provider === "muapi") return "muapi";
+  return computer.kind === "desktop" ? "docker-desktop" : "docker-shell";
+}
+
+const ENVIRONMENT_LABELS: Record<ComputeEnvironmentOption, { label: string; badge: string; description: string }> = {
+  "docker-desktop": {
+    label: "Local desktop",
+    badge: "Docker",
+    description: "Isolated Linux desktop with screen and browser.",
+  },
+  "docker-shell": {
+    label: "Local shell",
+    badge: "Docker",
+    description: "Isolated Linux terminal and workspace.",
+  },
+  boat: {
+    label: "Boat cloud",
+    badge: "Cloud",
+    description: "Managed cloud desktop sandbox.",
+  },
+  boxd: {
+    label: "Boxd cloud",
+    badge: "Cloud",
+    description: "Managed cloud sandbox.",
+  },
+  muapi: {
+    label: "Muapi cloud",
+    badge: "Cloud",
+    description: "Cloud execution container.",
+  },
+};
+
+export function environmentDetails(option: ComputeEnvironmentOption) {
+  return ENVIRONMENT_LABELS[option];
+}
+
+export function isDesktopComputer(computer: Pick<Computer, "provider" | "kind"> | null | undefined): boolean {
+  if (!computer) return false;
+  return computer.kind === "desktop" || computer.provider === "boat";
+}
+
+export function isCloudProvider(provider: string | null | undefined): provider is "boat" | "boxd" | "muapi" {
+  return provider === "boat" || provider === "boxd" || provider === "muapi";
+}
+
+export type WorksOnPlace = "auto" | "cloud" | "private" | "local" | "browser" | "off";
+
+export function initialWorksOnPlace(
+  computer: Pick<Computer, "provider" | "state" | "live_state"> | null | undefined,
+  toolsOff: readonly string[] | null | undefined,
+  savedWorksOn?: WorksOnPlace | null,
+): WorksOnPlace {
+  if (savedWorksOn && ["auto", "cloud", "private", "local", "browser", "off"].includes(savedWorksOn)) {
+    return savedWorksOn;
+  }
+  if (computer) {
+    return isCloudProvider(computer.provider) ? "cloud" : "private";
+  }
+  if (toolsOff?.includes("computers")) {
+    return "off";
+  }
+  return "auto";
+}

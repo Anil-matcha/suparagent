@@ -10,7 +10,7 @@
 // Everything that can be tested without Electron is in src/. This file only
 // connects those pieces to Electron.
 
-const { app, BrowserWindow, WebContentsView, Menu, Tray, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen, desktopCapturer } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Tray, desktopCapturer, dialog, nativeImage, safeStorage, session, ipcMain, shell, systemPreferences, clipboard, Notification, net, screen, powerSaveBlocker, powerMonitor } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -32,7 +32,7 @@ const { registerGoogleSignIn } = require("./src/google-sign-in");
 const { registerEngineSignIn } = require("./src/engine-sign-in");
 const { registerComposioLink } = require("./src/composio-link");
 const { lastReason, describeFailure, describeUnexpectedExit } = require("./src/messages");
-const { NativeControl, registerNativeControl } = require("./src/native-control");
+const { NativeControl, registerNativeControl, screenPreviewAllowed } = require("./src/native-control");
 const { createUpdater } = require("./src/updater");
 const { createAutoUpdater } = require("./src/auto-updater");
 const { registerUpdates } = require("./src/updates-ipc");
@@ -44,6 +44,7 @@ const { createLocalProfileStore } = require("./src/local-profiles");
 const { ENVIRONMENTS_FILE, createEnvironmentStore, createRemoteWorkspaceManager } = require("./src/environments");
 const { registerEnvironmentsIpc } = require("./src/environments-ipc");
 const { trayIconPath, installTrayLifecycle } = require("./src/tray");
+const { ALWAYS_ON_FILE, createAlwaysOn, registerAlwaysOnIpc } = require("./src/always-on");
 
 // Chromium fixes its Linux password store before the app is ready. Pick a real
 // keyring on desktops it does not recognise; without this, safeStorage reports
@@ -87,6 +88,7 @@ let localProfiles = null;
 let environmentStore = null;
 let remoteManager = null;
 let nativeControl = null;
+let alwaysOnService = null;
 let updater = null;
 let tray = null;
 let launchToken = null; // given to every window onto the backend, never to a page
@@ -105,6 +107,7 @@ function stopEverything() {
     }
     tray = null;
     appWindows?.closeAll();
+    alwaysOnService?.close();
     await nativeControl?.close();
     try {
       await session.defaultSession?.closeAllConnections?.();
@@ -303,9 +306,28 @@ async function main() {
     pin: require("./src/native-control-pin.json"),
     userData,
     available: fs.existsSync(path.join(nativeControlRoot, "manifest.json")),
-    permissions: (prompt) => process.platform === "darwin" && systemPreferences.isTrustedAccessibilityClient(prompt) && systemPreferences.getMediaAccessStatus("screen") === "granted",
+    permissions: (prompt) => {
+      if (process.platform === "darwin") {
+        return systemPreferences.isTrustedAccessibilityClient(prompt) && systemPreferences.getMediaAccessStatus("screen") === "granted";
+      }
+      if (process.platform === "win32") return true;
+      if (process.platform === "linux") {
+        // No Linux driver pin is committed, so native control stays off there until one is (see native-control.js pinned()).
+        if (!nativeControl?.pinned()) return false;
+        const sessionType = String(process.env.XDG_SESSION_TYPE || "").toLowerCase();
+        return sessionType === "" || sessionType === "x11" || Boolean(process.env.DISPLAY);
+      }
+      return false;
+    },
   });
   registerNativeControl({ ipcMain, dialog, service: nativeControl, getWindow: () => window, getOrigin: () => backendOrigin });
+  alwaysOnService = createAlwaysOn({
+    file: path.join(userData, ALWAYS_ON_FILE),
+    app,
+    powerSaveBlocker,
+    powerMonitor,
+  });
+  registerAlwaysOnIpc({ ipcMain, service: alwaysOnService, getWindow: () => window, getOrigin: () => backendOrigin });
   const nativeConnection = await nativeControl.listen();
   registerDesktopPermissions({ ipcMain, systemPreferences, requestScreenAccess: () => desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }), openExternal: url => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
   registerPathPicker({ ipcMain, dialog, getWindow: () => window, getOrigin: () => backendOrigin });
@@ -315,6 +337,25 @@ async function main() {
   registerGoogleSignIn({ ipcMain, openExternal: (url) => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
   registerHostedWorkspace({ ipcMain, getController: () => workspaceController, getWindow: () => window, getOrigin: () => backendOrigin });
   registerComposioLink({ ipcMain, openExternal: (url) => shell.openExternal(url), getWindow: () => window, getOrigin: () => backendOrigin });
+  ipcMain.handle("suparagent:screen-frame", async (event) => {
+    const senderUrl = event?.senderFrame?.url;
+    if (!window || !backendOrigin || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || typeof senderUrl !== "string" || !sameOrigin(senderUrl, backendOrigin)) {
+      throw new Error("Screen preview is only available in the Suparagent window.");
+    }
+    if (!screenPreviewAllowed(nativeControl)) {
+      throw new Error("Enable native desktop control for an agent to preview this screen.");
+    }
+    if (process.platform !== "darwin" && process.platform !== "win32") return null;
+    if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+      throw new Error("Allow Screen Recording for Suparagent in System Settings.");
+    }
+    const sources = await desktopCapturer.getSources({
+      types: ["screen"],
+      thumbnailSize: { width: 1280, height: 800 },
+    });
+    const shot = sources[0]?.thumbnail;
+    return shot && !shot.isEmpty() ? shot.toDataURL() : null;
+  });
   ipcMain.handle("suparagent:copy-text", (_event, text) => {
     if (typeof text === "string") {
       clipboard.writeText(text);

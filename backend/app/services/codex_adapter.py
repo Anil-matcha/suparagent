@@ -52,7 +52,7 @@ from app.computers.policy import COMPUTER_TOOL_PREFIX, MOTION_READ_NAMES, MOTION
 from app.core import app_settings
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.services import cli_probe, composio_bridge, community_mcp_bridge, local_claude_runner, memory_bridge, pages_bridge
+from app.services import cli_probe, composio_bridge, community_mcp_bridge, local_claude_runner, memory_bridge, pages_bridge, data_bridge
 from app.services.local_approval_broker import MAX_REVIEWABLE_INPUT_CHARS
 from app.services.local_claude_stream import summarize_tool
 from app.services.provider_adapter import (
@@ -239,8 +239,8 @@ class CodexAdapter:
     label = "Codex"
     kind = "cli"
     capabilities = Capabilities(
-        tools=True, approvals=True, mcp=True, images=False, resume=True, computers=True, memory_tools=True,
-        connected_apps=True, steering=True,
+        tools=True, approvals=True, mcp=True, images=False, resume=True, computers=True, native_desktop=True,
+        memory_tools=True, connected_apps=True, steering=True,
     )
     models: list[ModelOption] = []
     custom_models = True
@@ -377,13 +377,6 @@ class CodexAdapter:
                 error_code="session_resume_failed",
                 session_state="broken",
             )
-        if ctx.computer is not None and getattr(ctx.computer, "provider", None) == "native":
-            # Native control of the person's Mac needs per-call epochs only the Claude path has.
-            return TurnOutcome(
-                "failed",
-                error="Codex cannot control this Mac's desktop. Use a Docker computer, or switch this agent to Claude.",
-                error_code="engine_without_computers",
-            )
         run = _CodexTurn(ctx, sink, gate, exe, codex_thread)
         self._active_turns[ctx.turn_id] = run
         try:
@@ -431,6 +424,8 @@ class _CodexTurn:
     answering: set = field(default_factory=set)
     mcp_calls: dict = field(default_factory=dict)  # item id -> (server, tool, arguments)
     permit_inputs: dict = field(default_factory=dict)  # request id -> the call's arguments
+    native_epochs: dict = field(default_factory=dict)  # request id -> native desktop epoch
+    native_calls: set = field(default_factory=set)  # item ids of native desktop calls
     breach: bool = False
 
     def __post_init__(self) -> None:
@@ -575,6 +570,14 @@ class _CodexTurn:
                 "enabled_tools": list(pages_bridge.TOOLS), "default_tools_approval_mode": "approve",
             }
             instructions = f"{instructions}\n\n{pages_bridge.TOOL_NOTE}" if instructions else pages_bridge.TOOL_NOTE
+        data_launch = self.ctx.data_launch
+        if data_launch is not None:
+            common.setdefault("config", {}).setdefault("mcp_servers", {})[data_bridge.SERVER] = {
+                "command": data_launch.command, "args": list(data_launch.args), "env": dict(data_launch.env),
+                "enabled_tools": list(data_bridge.TOOLS), "default_tools_approval_mode": "prompt",
+            }
+            if self.ctx.data_prompt_note:
+                instructions = f"{instructions}\n\n{self.ctx.data_prompt_note}" if instructions else self.ctx.data_prompt_note
         if self.ctx.browser is not None:
             # The browser tools only, beside Codex's own tools; every call is asked about.
             browser_launch = self.ctx.browser.launch
@@ -897,7 +900,13 @@ class _CodexTurn:
                 # Named as the Claude path names it, so the card, saved rules and the
                 # activity rows treat a computer call the same whichever engine made it.
                 name = COMPUTER_TOOL_PREFIX + item["tool"]
-                summary = summarize_tool(name, tool_input)
+                if name.startswith("mcp__computer__native_"):
+                    from app.computers.native import durable_input, summarize_native_action
+                    self.native_calls.add(item_id)
+                    summary = summarize_native_action(name, tool_input)
+                    tool_input = durable_input(name, tool_input)
+                else:
+                    summary = summarize_tool(name, tool_input)
             elif item.get("server") == MOTION_SERVER and self.ctx.host_motion is not None and isinstance(item.get("tool"), str):
                 name = MOTION_TOOL_PREFIX + item["tool"]
                 summary = f"motion: {item['tool']}"
@@ -953,7 +962,10 @@ class _CodexTurn:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False) if raw is not None else ""
         if status == "declined":
             output = (output + "\n" if output else "") + "(declined)"
-        stored, truncated = cap_tool_output(output)
+        if item_id in self.native_calls:
+            stored, truncated = "Native desktop result omitted from history for privacy.", False
+        else:
+            stored, truncated = cap_tool_output(output)
         await self._emit(
             "tool.completed",
             {"call_id": item_id, "ok": status not in ("failed", "declined"), "output": stored, "truncated": truncated},
@@ -1008,10 +1020,11 @@ class _CodexTurn:
             and params.get("serverName") == community_mcp_bridge.SERVER
             and self.ctx.community_launch is not None
         )
+        computer_call = kind == "mcp" and params.get("serverName") == COMPUTER_SERVER and self.computer is not None
         browser_call = kind == "mcp" and params.get("serverName") == COMPUTER_SERVER and self.ctx.browser is not None
         motion_call = kind == "mcp" and params.get("serverName") == MOTION_SERVER and self.ctx.host_motion is not None
         # Attached MCP policy decides reads versus mutations with local tools off.
-        if not (team_call or composio_call or community_call or browser_call or motion_call) and (not self.tools or self.mode == "plan"):
+        if not (team_call or composio_call or community_call or computer_call or browser_call or motion_call) and (not self.tools or self.mode == "plan"):
             self.rpc.respond(rid, payload(False))
             return
 
@@ -1117,6 +1130,17 @@ class _CodexTurn:
             self.rpc.respond(rid, payload(False))  # too big to show in full: refused
             return
         request_id = f"codex-{rid}"
+        if (
+            self.computer is not None
+            and getattr(self.computer, "provider", None) == "native"
+            and tool.startswith(COMPUTER_TOOL_PREFIX + "native_")
+        ):
+            from app.computers.native import fetch_epoch
+            try:
+                self.native_epochs[rid] = await asyncio.to_thread(fetch_epoch, self.computer.grants_dir)
+            except Exception:
+                self.rpc.respond(rid, payload(False))
+                return
         self.requests[rid] = request_id
         self.permit_inputs[rid] = tool_input
         handle = await self.gate.open(
@@ -1140,6 +1164,7 @@ class _CodexTurn:
             return
         allow = decision.kind == ALLOW
         permit_input = self.permit_inputs.pop(rid, {})
+        native_epoch = self.native_epochs.pop(rid, None)
         if allow and self.ctx.host_motion is not None and handle.tool.startswith(MOTION_TOOL_PREFIX):
             try:
                 grants.issue(self.ctx.host_motion.grants_dir, handle.tool[len(MOTION_TOOL_PREFIX):], permit_input)
@@ -1149,7 +1174,8 @@ class _CodexTurn:
         if allow and permit_target is not None and handle.tool.startswith(COMPUTER_TOOL_PREFIX):
             # The computer's MCP server runs a call only after it removes this one-use permit.
             try:
-                grants.issue(permit_target.grants_dir, handle.tool[len(COMPUTER_TOOL_PREFIX):], permit_input)
+                from app.computers.native import write_computer_permit
+                allow = write_computer_permit(permit_target, handle.tool, permit_input, native_epoch)
             except OSError:
                 logger.exception("could not write a computer permit", thread_id=self.ctx.thread_id)
                 allow = False

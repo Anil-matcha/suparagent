@@ -4,7 +4,7 @@ from sqlalchemy import BigInteger, Date, ForeignKey, Identity, Index, Integer, S
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.db.types import BigIntPK, UTCDateTime
+from app.db.types import BigIntPK, JSONValue, UTCDateTime
 
 APP_EVENT_TRIGGER_STATES = ("active", "paused", "error", "removed")  # checked in the service
 
@@ -27,6 +27,10 @@ class AppEventTrigger(Base):
     composio_trigger_id: Mapped[str] = mapped_column(String, nullable=False)
     composio_account_id: Mapped[str] = mapped_column(String, nullable=False)
     slug: Mapped[str] = mapped_column(String, nullable=False)
+    app: Mapped[str] = mapped_column(String, nullable=False, default="gmail", server_default="gmail")
+    delivery: Mapped[str] = mapped_column(String, nullable=False, default="instant", server_default="instant")
+    config: Mapped[dict] = mapped_column(JSONValue, nullable=False, default=dict, server_default="{}")
+    filter_spec: Mapped[dict] = mapped_column(JSONValue, nullable=False, default=dict, server_default="{}")
     query: Mapped[str] = mapped_column(String, nullable=False, default="", server_default="")
     polling_interval: Mapped[int | None] = mapped_column(Integer, nullable=True)
     state: Mapped[str] = mapped_column(String, nullable=False, default="active", server_default="active")

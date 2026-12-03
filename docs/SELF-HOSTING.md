@@ -2,14 +2,24 @@
 
 Run Suparagent on a Linux machine you rent or own, so your agents and routines keep working with your laptop closed, and reach it from a browser or a phone over HTTPS. One person owns the server: you sign in with a passphrase, pair other devices with one-time codes, and can invite teammates to work in the same workspace (see [Share the server with teammates](#share-the-server-with-teammates)). It is not a hosted or multi-organization service (see [AUTH.md](AUTH.md) "Limits").
 
-There are two ways to run it. Both use the same server, the same settings and the same commands.
+There are three ways to run it. All use the same server, the same settings and the same commands.
 
-| | Docker Compose | Direct install |
-|---|---|---|
-| What you install | Docker | Node.js 22, [uv](https://docs.astral.sh/uv/), a service account |
-| HTTPS | nginx or Caddy overlay included | a proxy you set up on the host |
-| Runs as a service | `restart: unless-stopped` | a systemd unit the server writes for you |
-| Updates | rebuild, or pull a published image | pull, rebuild the pages, restart |
+| | One-command VPS (`deploy/install.sh`) | Docker Compose (manual) | Direct install |
+|---|---|---|---|
+| What you install | Fresh Ubuntu/Debian VPS + domain | Docker | Node.js 22, [uv](https://docs.astral.sh/uv/), a service account |
+| HTTPS | Automatic Caddy overlay (`--domain`) | nginx or Caddy overlay included | a proxy you set up on the host |
+| Runs as a service | `restart: unless-stopped` + `deploy/update.sh` | `restart: unless-stopped` | a systemd unit the server writes for you |
+| Updates | `sudo /opt/suparagent/deploy/update.sh` | rebuild, or pull a published image | pull, rebuild the pages, restart |
+
+For a single-command setup on Ubuntu 22.04/24.04 (checks CPU, RAM, disk, ports, DNS, and Docker first):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Anil-matcha/open-duet/main/deploy/install.sh | sudo sh -s -- --domain agents.example.com --cloud-home
+```
+
+`install.sh` validates `--domain`, `--dir` and `--engines`, refuses to switch an existing checkout to a different repository, and builds and runs whatever repository it installs from as root. It installs from `INSTALL_REPO_URL` (default shown in the script); confirm that is the repository you intend, and prefer reading the script before piping it to `sh`. `update.sh` stops if its backup fails (override with `UPDATE_SKIP_BACKUP=1`).
+
+For Fly.io always-on container deployments (`auto_stop_machines = "off"`, `min_machines_running = 1`), use [`deploy/fly/fly.toml`](../deploy/fly/fly.toml) targeting the `cloud-home` stage of the root [`Dockerfile`](../Dockerfile).
 
 > **Status: experimental.** What was run, and what was not, is listed in [What has been checked](#what-has-been-checked). Read it before you rely on this for anything that matters.
 

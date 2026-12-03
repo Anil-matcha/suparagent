@@ -6,6 +6,7 @@ export const SCHEDULE_KINDS: { value: ScheduleKind; label: string }[] = [
   { value: "interval", label: "Every few minutes or hours" },
   { value: "cron", label: "Cron expression (advanced)" },
   { value: "once", label: "Once, at a date and time" },
+  { value: "limit_reset", label: "When rate limit resets" },
   { value: "manual", label: "Only by hand or webhook" },
 ];
 
@@ -19,6 +20,10 @@ export type ScheduleDraft = {
   everyMinutes: string;
   intervalAnchor: string | null;
   intervalOriginalMinutes: string | null;
+  intervalWeekdays?: number[];
+  intervalWindowStart?: string;
+  intervalWindowEnd?: string;
+  intervalEndsAt?: string;
   expression: string;
   at: string;
   originalAt: string | null;
@@ -50,6 +55,17 @@ export function scheduleDraftOf(routine: Pick<Routine, "schedule_kind" | "schedu
     if (typeof spec.anchor === "string") {
       draft.intervalAnchor = spec.anchor;
       draft.intervalOriginalMinutes = draft.everyMinutes;
+    }
+    if (Array.isArray(spec.weekdays)) {
+      draft.intervalWeekdays = spec.weekdays.filter((d): d is number => typeof d === "number");
+    }
+    if (spec.window && typeof spec.window === "object" && !Array.isArray(spec.window)) {
+      const win = spec.window as Record<string, unknown>;
+      if (typeof win.start === "string") draft.intervalWindowStart = win.start;
+      if (typeof win.end === "string") draft.intervalWindowEnd = win.end;
+    }
+    if (typeof spec.ends_at === "string") {
+      draft.intervalEndsAt = localInputValue(spec.ends_at, routine.timezone) || spec.ends_at;
     }
   } else if (routine.schedule_kind === "cron" && typeof spec.expression === "string") {
     draft.expression = spec.expression;
@@ -89,6 +105,15 @@ export function scheduleSpec(draft: ScheduleDraft): Record<string, unknown> {
       if (draft.intervalAnchor && draft.intervalOriginalMinutes === draft.everyMinutes) {
         spec.anchor = draft.intervalAnchor;
       }
+      if (draft.intervalWeekdays && draft.intervalWeekdays.length > 0 && draft.intervalWeekdays.length < 7) {
+        spec.weekdays = [...draft.intervalWeekdays].sort((a, b) => a - b);
+      }
+      if (draft.intervalWindowStart && draft.intervalWindowEnd) {
+        spec.window = { start: draft.intervalWindowStart, end: draft.intervalWindowEnd };
+      }
+      if (draft.intervalEndsAt && draft.intervalEndsAt.trim()) {
+        spec.ends_at = draft.intervalEndsAt.trim();
+      }
       return spec;
     }
     case "cron":
@@ -121,6 +146,7 @@ export function canSaveSchedulePreview(draft: ScheduleDraft, validPreviewKey: st
   }
   if (draft.kind === "cron" && !draft.expression.trim()) return false;
   if (draft.kind === "once" && !draft.at.trim()) return false;
+  if (draft.kind === "manual" || draft.kind === "limit_reset") return true;
   return validPreviewKey === schedulePreviewKey(draft);
 }
 
@@ -133,6 +159,7 @@ const STATE_LABEL: Record<RoutineRunState, string> = {
   missed: "Missed",
   skipped: "Skipped",
   interrupted: "Interrupted",
+  cancelled: "Cancelled",
 };
 
 export function runStateLabel(state: string): string {
@@ -151,6 +178,9 @@ const TRIGGER_LABEL: Record<RoutineRun["trigger"], string> = {
   schedule: "Scheduled",
   manual: "Run now",
   webhook: "Webhook",
+  app_event: "App event",
+  startup: "On startup",
+  limit_reset: "Limit reset",
   retry: "Retry",
 };
 
@@ -209,6 +239,7 @@ export function nextRunText(
   if (status === "done") return "Done";
   if (routine.paused) return "Paused";
   if (routine.schedule_kind === "manual") return "Runs only by hand or webhook";
+  if (routine.schedule_kind === "limit_reset") return "Runs automatically when rate limit resets";
   if (!routine.next_run_at) return "No upcoming run";
   return `Next: ${formatWhen(routine.next_run_at, routine.timezone)}`;
 }
@@ -229,6 +260,10 @@ export function webhookUrl(
 
 export function curlExample(url: string, secret: string): string {
   return `curl -X POST '${url}' \\\n  -H 'Authorization: Bearer ${secret}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"event": "test"}'`;
+}
+
+export function hmacCurlExample(url: string, hmacSecret: string): string {
+  return `BODY='{"event":"test"}'\nSIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac '${hmacSecret}' | awk '{print $2}')"\ncurl -X POST '${url}/github' \\\n  -H "X-Hub-Signature-256: $SIG" \\\n  -H 'X-GitHub-Event: push' \\\n  -H 'Content-Type: application/json' \\\n  -d "$BODY"`;
 }
 
 export function badgeText(unread: number): string | null {

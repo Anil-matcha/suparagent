@@ -51,7 +51,7 @@ export const pinSavedAppRev = (id: string, pinned_rev: number | null) =>
 export const deleteSavedApp = (id: string) => request<{ ok: true }>(`/saved-apps/${enc(id)}`, { method: "DELETE" });
 
 // Connected-app requests a page makes through the bridge. `engaged` is the host's own click check, never the page's.
-export type PageRpcBody = { method: "connectors/list" | "connectors/call"; params?: Record<string, unknown>; engaged: boolean };
+export type PageRpcBody = { method: "connectors/list" | "connectors/call" | "data/query"; params?: Record<string, unknown>; engaged: boolean };
 export const pageRpc = (threadId: number, pageId: string, body: PageRpcBody) =>
   request<unknown>(`/threads/${threadId}/pages/${enc(pageId)}/rpc`, { method: "POST", body: JSON.stringify(body) });
 export const savedAppRpc = (id: string, body: PageRpcBody) =>

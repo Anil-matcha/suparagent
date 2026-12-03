@@ -720,3 +720,46 @@ async def test_delete_removes_only_this_apps_records_and_touches_no_files_or_oth
     await wait_for_terminals(api, keep["id"], 2)
     second = (await api.get(f"/api/v1/threads/{keep['id']}")).json()["turns"][1]
     assert second["status"] == "succeeded", (second["error_code"], second["error"])
+
+
+async def test_thread_pin_folder_close_snooze_and_bulk_delete(api, cli, sessions, owner):
+    from app.services import agent_store
+
+    async with sessions() as db:
+        agent = await agent_store.create_agent(
+            db,
+            owner_id=owner,
+            name="Organizer",
+            folders=[{"id": "work", "name": "Work", "emoji": "💼"}],
+        )
+    agent_id = agent.id
+
+    t1 = (await api.post("/api/v1/threads", json={"agent_id": agent_id, "title": "First", "pinned": True, "folder_id": "work"})).json()
+    assert t1["pinned"] is True and t1["folder_id"] == "work"
+
+    bad_folder = await api.patch(f"/api/v1/threads/{t1['id']}", json={"folder_id": "missing"})
+    assert bad_folder.status_code == 422 and code_of(bad_folder) == "unknown_folder"
+
+    snooze_res = await api.patch(f"/api/v1/threads/{t1['id']}", json={"closed": True, "snoozed_until": "2030-01-01T00:00:00Z"})
+    assert snooze_res.status_code == 200
+    assert snooze_res.json()["closed_at"] is not None and snooze_res.json()["snoozed_until"] is not None
+
+    cli.script({"type": "chat", "text": "resumed"})
+    await api.post(f"/api/v1/threads/{t1['id']}/turns", json={"prompt_text": "wake up"})
+    await wait_for_terminals(api, t1["id"])
+    woke = (await api.get(f"/api/v1/threads/{t1['id']}")).json()
+    assert woke["closed_at"] is None and woke["snoozed_until"] is None
+
+    t2 = (await api.post("/api/v1/threads", json={"agent_id": agent_id, "title": "Closed unpinned"})).json()
+    await api.patch(f"/api/v1/threads/{t2['id']}", json={"closed": True})
+    t3 = (await api.post("/api/v1/threads", json={"agent_id": agent_id, "title": "Open one"})).json()
+
+    bulk_closed = await api.post("/api/v1/threads/bulk-delete", json={"thread_ids": [t1["id"], t2["id"], t3["id"], 999999], "scope": "closed"})
+    assert bulk_closed.status_code == 200
+    assert bulk_closed.json()["deleted_ids"] == [t2["id"]]
+    assert set(bulk_closed.json()["not_closed_ids"]) == {t1["id"], t3["id"]}
+    assert bulk_closed.json()["missing_ids"] == [999999]
+
+    bulk_all = await api.post("/api/v1/threads/bulk-delete", json={"thread_ids": [t1["id"], t3["id"]], "scope": "all"})
+    assert bulk_all.status_code == 200
+    assert set(bulk_all.json()["deleted_ids"]) == {t1["id"], t3["id"]}

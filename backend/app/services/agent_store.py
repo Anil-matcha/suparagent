@@ -6,13 +6,14 @@ providers or processes: the router checks the provider name and the runtime
 applies an agent's settings to a turn.
 """
 
+import hashlib
 from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Agent, Thread
+from app.db.models import Agent, AppSetting, Thread
 from app.db.models.agent import APPROVAL_MODES
 from app.db.transactions import begin_write
 from app.services import agent_history
@@ -32,6 +33,10 @@ _EDITABLE = (
     "workspace_path",
     "approval_mode",
     "pinned",
+    "section",
+    "sidebar_order",
+    "main_thread_id",
+    "folders",
     "memory_enabled",
     "recall_enabled",
     "memory_upkeep",
@@ -45,6 +50,7 @@ _EDITABLE = (
     "connector_shares",
     "tool_scope",
     "tools_off",
+    "works_on",
     "outbound_policy",
     "reply_style",
     "check_work",
@@ -79,8 +85,8 @@ async def list_agents(
     query = select(Agent).where(Agent.owner_id == owner_id)
     if not include_archived:
         query = query.where(Agent.archived_at.is_(None))
-    # Pinned first, then by name, so a list in a picker is stable.
-    query = query.order_by(Agent.pinned.desc(), Agent.name, Agent.id)
+    # Pinned first, then manual sidebar order, then by name.
+    query = query.order_by(Agent.pinned.desc(), Agent.sidebar_order.asc(), Agent.name, Agent.id)
     return list((await db.execute(query)).scalars())
 
 
@@ -98,6 +104,10 @@ async def create_agent(
     workspace_path: str | None = None,
     approval_mode: str = "ask",
     pinned: bool = False,
+    section: str | None = None,
+    sidebar_order: int = 0,
+    main_thread_id: int | None = None,
+    folders: list[dict] | None = None,
     memory_enabled: bool = True,
     recall_enabled: bool = True,
     memory_upkeep: bool = True,
@@ -109,6 +119,7 @@ async def create_agent(
     claude_account: str | None = None,
     tool_scope: dict | None = None,
     tools_off: list[str] | None = None,
+    works_on: str = "auto",
     outbound_policy: str = "ask",
     reply_style: str = "default",
     check_work: dict | None = None,
@@ -133,6 +144,10 @@ async def create_agent(
         workspace_path=workspace_path,
         approval_mode=approval_mode,
         pinned=pinned,
+        section=section,
+        sidebar_order=sidebar_order,
+        main_thread_id=main_thread_id,
+        folders=list(folders or []),
         memory_enabled=memory_enabled,
         recall_enabled=recall_enabled,
         memory_upkeep=memory_upkeep,
@@ -143,6 +158,7 @@ async def create_agent(
         claude_account=claude_account,
         tool_scope=tool_scope,
         tools_off=list(tools_off or []),
+        works_on=works_on,
         outbound_policy=outbound_policy,
         reply_style=reply_style,
         check_work=check_work,
@@ -188,6 +204,14 @@ async def update_agent(
     before = agent_history.profile_of(agent)
     for field, value in changes.items():
         setattr(agent, field, value)
+    if "folders" in changes:
+        kept_ids = {f.get("id") for f in (changes["folders"] or []) if isinstance(f, dict) and f.get("id")}
+        clear_stmt = update(Thread).where(Thread.agent_id == agent_id, Thread.folder_id.is_not(None))
+        if kept_ids:
+            clear_stmt = clear_stmt.where(Thread.folder_id.notin_(kept_ids))
+        await db.execute(
+            clear_stmt.values(folder_id=None, updated_at=Thread.updated_at).execution_options(synchronize_session=False)
+        )
     if "instructions" in changes:
         # The person wrote or looked at these instructions.
         agent.instructions_reviewed_at = _utcnow()
@@ -275,6 +299,7 @@ async def duplicate_agent(db: AsyncSession, agent_id: int, *, safe: bool = False
         claude_account=source.claude_account,
         tool_scope=source.tool_scope,
         tools_off=list(source.tools_off or []),
+        works_on="auto" if safe else getattr(source, "works_on", "auto"),
         outbound_policy="ask" if safe else source.outbound_policy,
         reply_style=source.reply_style,
         check_work=source.check_work,
@@ -346,3 +371,56 @@ async def delete_agent(db: AsyncSession, agent_id: int) -> None:
     )
     await db.delete(agent)
     await db.commit()
+
+
+async def rename_section(db: AsyncSession, owner_id: str, old_name: str, new_name: str) -> None:
+    """Rename a sidebar section across all of an owner's agents."""
+    await begin_write(db)
+    await db.execute(
+        update(Agent)
+        .where(Agent.owner_id == owner_id, Agent.section == old_name)
+        .values(section=new_name)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
+async def remove_section(db: AsyncSession, owner_id: str, name: str) -> None:
+    """Unassign agents from a deleted section (never removes the agents themselves)."""
+    await begin_write(db)
+    await db.execute(
+        update(Agent)
+        .where(Agent.owner_id == owner_id, Agent.section == name)
+        .values(section=None)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
+def _sections_key(owner_id: str) -> str:
+    digest = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+    return f"sidebar.sections.v1.{digest}"
+
+
+async def get_sidebar_sections(db: AsyncSession, owner_id: str) -> list[str]:
+    row = await db.get(AppSetting, _sections_key(owner_id))
+    if row and isinstance(row.value_json, list):
+        return [s for s in row.value_json if isinstance(s, str) and s.strip()]
+    return []
+
+
+async def set_sidebar_sections(db: AsyncSession, owner_id: str, sections: list[str]) -> list[str]:
+    key = _sections_key(owner_id)
+    await begin_write(db)
+    row = await db.get(AppSetting, key, with_for_update=True)
+    now = _utcnow()
+    if row is None:
+        row = AppSetting(key=key, value_json=list(sections), version=1, updated_at=now, updated_by=owner_id)
+        db.add(row)
+    else:
+        row.value_json = list(sections)
+        row.version = (row.version or 0) + 1
+        row.updated_at = now
+        row.updated_by = owner_id
+    await db.commit()
+    return list(sections)

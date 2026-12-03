@@ -67,6 +67,9 @@ class TriggerType:
     slug: str
     delivery: str                  # "poll" (Composio checks the app itself) or "webhook"
     config_fields: tuple[str, ...]
+    name: str | None = None
+    description: str | None = None
+    config_schema: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -440,9 +443,17 @@ class ComposioClient:
         for item in (result.get("items") if isinstance(result, dict) else None) or []:
             if not isinstance(item, dict) or not isinstance(item.get("slug"), str) or not _SLUG.match(item["slug"]):
                 continue
-            properties = (item.get("config") or {}).get("properties") if isinstance(item.get("config"), dict) else None
+            cfg = item.get("config") if isinstance(item.get("config"), dict) else None
+            properties = cfg.get("properties") if cfg else None
             fields = tuple(sorted(str(k)[:60] for k in properties)) if isinstance(properties, dict) else ()
-            found.append(TriggerType(item["slug"], "webhook" if item.get("type") == "webhook" else "poll", fields))
+            found.append(TriggerType(
+                item["slug"],
+                "webhook" if item.get("type") == "webhook" else "poll",
+                fields,
+                name=str(item.get("name"))[:120] if isinstance(item.get("name"), str) else None,
+                description=str(item.get("description"))[:240] if isinstance(item.get("description"), str) else None,
+                config_schema=cfg,
+            ))
         return found
 
     async def upsert_trigger(self, slug: str, account_id: str, config: dict) -> TriggerInstance:
@@ -450,10 +461,18 @@ class ComposioClient:
         if not _SLUG.match(slug) or not _ID.match(account_id):
             raise ComposioError("not_found", "Composio could not find that trigger or account.")
         clean: dict = {}
+        is_gmail = slug.upper().startswith("GMAIL")
         for key, value in (config or {}).items():
-            if key not in TRIGGER_CONFIG_KEYS or not isinstance(value, str) or len(value) > MAX_TRIGGER_QUERY:
+            if not isinstance(key, str) or len(key) > 64 or key in ("userId", "interval"):
                 raise ComposioError("rejected", "That trigger setting is not allowed.")
-            clean[key] = value
+            if is_gmail:
+                if key not in TRIGGER_CONFIG_KEYS or not isinstance(value, str) or len(value) > MAX_TRIGGER_QUERY:
+                    raise ComposioError("rejected", "That trigger setting is not allowed.")
+                clean[key] = value
+            else:
+                if not isinstance(value, (str, int, float, bool)) or (isinstance(value, str) and (len(value) > 500 or any(ord(c) < 32 for c in value))):
+                    raise ComposioError("rejected", "That trigger setting is not allowed.")
+                clean[key] = value
         result = await self._request("POST", f"/trigger_instances/{slug}/upsert",
                                      body={"connected_account_id": account_id, "trigger_config": clean})
         trigger_id = (result or {}).get("trigger_id") or (result or {}).get("id") if isinstance(result, dict) else None

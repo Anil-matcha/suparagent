@@ -28,7 +28,7 @@ router = APIRouter(tags=["Page connectors"], dependencies=[Depends(require_local
 
 class RpcBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    method: Literal["connectors/list", "connectors/call"]
+    method: Literal["connectors/list", "connectors/call", "data/query"]
     params: dict | None = None
     engaged: bool = False
     confirmation: str | None = Field(default=None, max_length=200)
@@ -48,6 +48,9 @@ async def _dispatch(rt: ThreadRuntime, db, body: RpcBody, *, page_key: tuple, th
     try:
         if body.method == "connectors/list":
             return _json(await svc.list_connectors(db, rt.owner_id, grants, uses))
+        if body.method == "data/query":
+            p = body.params or {}
+            return _json(await svc.query_data(grants=grants, uses=uses, sql=p.get("sql"), params=p.get("params")))
         params = body.params or {}
         if set(params) - {"toolkit", "tool", "arguments", "account"}:
             raise svc.RpcError(422, "bad_arguments", "connectors/call takes toolkit, tool and arguments.")

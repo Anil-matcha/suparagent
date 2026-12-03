@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld("suparagent", {
   openGoogleSignIn: (url) => ipcRenderer.invoke("suparagent:google-sign-in", url),
   openComposioLink: (url) => ipcRenderer.invoke("suparagent:open-composio-link", url),
   nativeControl: (request) => ipcRenderer.invoke("suparagent:native-control", request),
+  alwaysOn: (payload) => ipcRenderer.invoke("suparagent:always-on", payload),
+  screenFrame: () => ipcRenderer.invoke("suparagent:screen-frame"),
   hostedWorkspace: (action) => ipcRenderer.invoke("suparagent:hosted-workspace", action),
   environments: (payload) => ipcRenderer.invoke("suparagent:environments", payload),
   appInstall: {

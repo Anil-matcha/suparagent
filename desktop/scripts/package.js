@@ -37,6 +37,7 @@ try {
 } catch (error) {
   fail(error.message);
 }
+run("Preparing native desktop driver", process.execPath, [path.join(__dirname, "prepare-native.js")], paths.desktop);
 run("Building the page", process.execPath, [path.join(__dirname, "build.js")], paths.desktop);
 run(
   "Freezing the backend",

@@ -106,6 +106,8 @@ async def start_workspace_export(payload: ExportRequest):
 
     async def _run():
         try:
+            from app.services.data_engine import data_engine
+            await data_engine.release_all()
             report = await asyncio.to_thread(
                 backup.create_backup,
                 out_dir,

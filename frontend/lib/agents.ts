@@ -56,7 +56,7 @@ export function agentNames(agents: Agent[] | null): Map<number, string> {
 }
 
 // The agents a person can start a chat with: archived ones are left out.
-export function activeAgents(agents: Agent[] | null): Agent[] {
+export function activeAgents(agents: readonly Agent[] | null): Agent[] {
   return (agents ?? []).filter((agent) => agent.archived_at === null);
 }
 

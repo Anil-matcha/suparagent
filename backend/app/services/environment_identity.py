@@ -77,9 +77,11 @@ def descriptor() -> dict:
         "label": hostname,
         "platform": sys.platform,
         "version": _read_version(),
+        "cloud_home": bool(settings.SUPARAGENT_CLOUD_HOME),
         "capabilities": {
             "pairing": True,
             "backup_api": True,
             "task_workspaces": True,
+            "cloud_home": bool(settings.SUPARAGENT_CLOUD_HOME),
         },
     }
