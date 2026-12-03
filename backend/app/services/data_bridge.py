@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -28,22 +29,30 @@ _ARGS = frozenset(
 )
 
 
+# ACP titles this server's calls as "<tool> (<server> MCP Server)"; anything else is not ours.
+_TITLE_RE = re.compile(rf"^({'|'.join(re.escape(n) for n in sorted(TOOLS))}) \({re.escape(SERVER)} MCP Server\)$", re.IGNORECASE)
+
+
+def _titled_tool(title: str | None) -> str | None:
+    match = _TITLE_RE.match((title or "").strip())
+    return match.group(1).lower() if match else None
+
+
 def is_data_call(*, server: str | None = None, tool: str | None = None, title: str | None = None, raw=None) -> bool:
     """True when an ACP/tool permission request belongs to this turn's Data MCP server."""
     if isinstance(raw, dict) and not set(raw) <= _ARGS:
         return False
     if tool is not None:
         return server == SERVER and tool in TOOLS
-    text = (title or "").lower()
-    return len(text) <= 200 and SERVER in text and any(name in text for name in TOOLS)
+    return _titled_tool(title) is not None
 
 
 def is_auto_data_call(*, server: str | None = None, tool: str | None = None, title: str | None = None, raw=None) -> bool:
     """True when a Data call only touches this agent's DuckDB (describe, sql, show)."""
     if not is_data_call(server=server, tool=tool, title=title, raw=raw):
         return False
-    name = (tool or title or "").lower()
-    return any(n in name for n in ("data_describe", "data_sql", "data_show"))
+    name = tool if tool is not None else _titled_tool(title)
+    return name in ("data_describe", "data_sql", "data_show")
 
 
 class DataBridge:

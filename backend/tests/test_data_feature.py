@@ -280,3 +280,13 @@ async def test_data_mcp_server_and_bridge_round_trip(isolated_data_env, tmp_path
     finally:
         await bridge.close()
         await engine_mod.data_engine.delete_agent(agent_id)
+
+
+def test_auto_approval_needs_the_exact_data_tool_title():
+    # A substring match would let a look-alike title skip the approval card.
+    assert not is_auto_data_call(title="Read data_sql_notes.txt", raw={})
+    assert not is_auto_data_call(title="data_sql (other MCP Server)", raw={})
+    assert not is_auto_data_call(title="fetch data_show then data_load (data MCP Server)", raw={})
+    assert is_auto_data_call(title="data_sql (data MCP Server)", raw={"sql": "SELECT 1"})
+    assert is_auto_data_call(server="data", tool="data_describe", raw={})
+    assert not is_auto_data_call(server="data", tool="data_load", raw={})
