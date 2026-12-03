@@ -37,7 +37,7 @@ from app.core import app_settings
 from app.core.logging import get_logger
 from app.services import local_claude_runner
 from app.services.local_approval_broker import MAX_REVIEWABLE_INPUT_CHARS
-from app.services import checkback_bridge, memory_bridge, pages_bridge
+from app.services import checkback_bridge, data_bridge, memory_bridge, pages_bridge
 from app.services.provider_adapter import (
     ALLOW,
     LOST,
@@ -178,7 +178,8 @@ class AcpAdapter:
     label = "ACP agent"
     kind = "acp"
     capabilities = Capabilities(
-        tools=True, approvals=True, mcp=False, images=False, resume=True, computers=False, memory_tools=True
+        tools=True, approvals=True, mcp=False, images=False, resume=True, computers=False,
+        native_desktop=True, memory_tools=True,
     )
     # The agent runs its own configured model; there is nothing to choose here.
     models: list[ModelOption] = []
@@ -315,7 +316,7 @@ class AcpAdapter:
         if argv is None:
             return TurnOutcome("failed", error="The agent's program was not found.", error_code="cli_unavailable")
         argv += self.mode_args(ctx, config)
-        if ctx.computer is not None:
+        if ctx.computer is not None and getattr(ctx.computer, "provider", None) != "native":
             return TurnOutcome(
                 "failed", error="This engine cannot run its tools in an agent computer.",
                 error_code="engine_without_computers",
@@ -374,6 +375,10 @@ class _AcpTurn:
     usage: dict | None = None
     answering: set = field(default_factory=set)
     requests: dict = field(default_factory=dict)
+    preamble: str = ""
+    native_calls: set = field(default_factory=set)
+    native_epochs: dict = field(default_factory=dict)
+    permit_inputs: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.tools = bool(app_settings.get("LOCAL_TOOLS_ENABLED"))
@@ -573,11 +578,17 @@ class _AcpTurn:
         return f"{default} {tail}".strip() if tail else default
 
     def _mcp_servers(self) -> list[dict]:
-        """The read-only past-conversation search, the only MCP server this app mounts
-        for an ACP agent (stdio, as the protocol requires every agent to accept)."""
+        """Stdio MCP servers attached to an ACP session (memory, pages, and native desktop)."""
         servers = []
-        for server, launch in ((memory_bridge.SERVER, self.ctx.memory_launch), (pages_bridge.SERVER, self.ctx.pages_launch),
-                               (checkback_bridge.SERVER, self.ctx.checkback_launch)):
+        pairs = [
+            (memory_bridge.SERVER, self.ctx.memory_launch),
+            (pages_bridge.SERVER, self.ctx.pages_launch),
+            (checkback_bridge.SERVER, self.ctx.checkback_launch),
+            (data_bridge.SERVER, self.ctx.data_launch),
+        ]
+        if self.ctx.computer is not None and getattr(self.ctx.computer, "provider", None) == "native":
+            pairs.append(("computer", self.ctx.computer.launch))
+        for server, launch in pairs:
             if launch is not None:
                 servers.append({
                     "name": server, "command": launch.command, "args": list(launch.args),
@@ -588,12 +599,17 @@ class _AcpTurn:
     def _prompt_text(self) -> str:
         parts = []
         instructions = self.ctx.instructions
+        if self.ctx.computer is not None and getattr(self.ctx.computer, "provider", None) == "native":
+            note = self.ctx.computer.prompt_note()
+            instructions = f"{instructions}\n\n{note}" if instructions else note
         if self.ctx.memory_launch is not None:
             instructions = f"{instructions}\n\n{memory_bridge.TOOL_NOTE}" if instructions else memory_bridge.TOOL_NOTE
         if self.ctx.pages_launch is not None:
             instructions = f"{instructions}\n\n{pages_bridge.TOOL_NOTE}" if instructions else pages_bridge.TOOL_NOTE
         if self.ctx.checkback_launch is not None:
             instructions = f"{instructions}\n\n{checkback_bridge.TOOL_NOTE}" if instructions else checkback_bridge.TOOL_NOTE
+        if self.ctx.data_launch is not None and self.ctx.data_prompt_note:
+            instructions = f"{instructions}\n\n{self.ctx.data_prompt_note}" if instructions else self.ctx.data_prompt_note
         if instructions:
             parts.append(f"Standing instructions for this conversation:\n{instructions}\n\n")
         parts.append(self.preamble)
@@ -682,9 +698,21 @@ class _AcpTurn:
                 return
             raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
             title = update.get("title") if isinstance(update.get("title"), str) else (update.get("kind") or "tool")
+            tool_name = str(update.get("kind") or "tool")
+            summary = str(title)[:200]
+            stored_input = raw
+            if getattr(self.ctx.computer, "provider", None) == "native":
+                from app.computers import native as native_computer
+                from app.computers.policy import COMPUTER_TOOL_PREFIX
+                matched = native_computer.match_acp_native_tool(title=title, kind=update.get("kind"))
+                if matched:
+                    self.native_calls.add(call_id)
+                    tool_name = COMPUTER_TOOL_PREFIX + matched
+                    summary = native_computer.summarize_native_action(tool_name, raw)
+                    stored_input = native_computer.durable_input(tool_name, raw)
             await self._emit(
                 "tool.started",
-                {"call_id": call_id, "name": str(update.get("kind") or "tool"), "summary": str(title)[:200], "input": raw},
+                {"call_id": call_id, "name": tool_name, "summary": summary, "input": stored_input},
             )
             if update.get("status") in ("completed", "failed"):
                 await self._tool_done(update)
@@ -700,6 +728,8 @@ class _AcpTurn:
             raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False) if raw is not None else ""
         )
         stored, truncated = cap_tool_output(output)
+        if call_id in self.native_calls:
+            stored, truncated = "Native desktop result omitted from history for privacy.", False
         await self._emit(
             "tool.completed",
             {"call_id": call_id, "ok": update.get("status") == "completed", "output": stored, "truncated": truncated},
@@ -759,6 +789,15 @@ class _AcpTurn:
             # Saves, lists or cancels this conversation's own check-backs (checkback_bridge.py): no card.
             self.rpc.respond(rid, payload(True))
             return
+        if (
+            self.ctx.data_launch is not None
+            and allow_id is not None
+            and kind in ("other", "read", "search", "fetch")
+            and data_bridge.is_auto_data_call(title=call.get("title"), raw=raw)
+        ):
+            # Safe DuckDB workspace query/show/describe (data_bridge.py): no card.
+            self.rpc.respond(rid, payload(True))
+            return
         if not self.tools or self.mode == "plan":
             self.rpc.respond(rid, payload(False))
             return
@@ -773,21 +812,43 @@ class _AcpTurn:
             self.rpc.respond(rid, payload(True))
             return
         command = raw.get("command") or raw.get("command_line") or raw.get("CommandLine") or raw.get("cmd") or raw.get("Cmd")
-        if kind == "execute" and isinstance(command, str) and command.strip():
+        title = call.get("title") if isinstance(call.get("title"), str) else None
+        matched_native = None
+        if getattr(self.ctx.computer, "provider", None) == "native":
+            from app.computers import native as native_computer
+            matched_native = native_computer.match_acp_native_tool(title=title, kind=kind)
+        if matched_native:
+            from app.computers import native as native_computer
+            from app.computers.policy import COMPUTER_TOOL_PREFIX, NATIVE_READ
+            tool = COMPUTER_TOOL_PREFIX + matched_native
+            tool_input = raw
+            approval_kind = "screen_read" if tool in NATIVE_READ else "screen_input"
+            title = native_computer.summarize_native_action(tool, tool_input)
+        elif kind == "execute" and isinstance(command, str) and command.strip():
             tool, tool_input, approval_kind = "Bash", {"command": command}, "command"
         else:
             tool = f"acp:{kind}"
             tool_input = {**raw, **({"locations": locations} if locations else {})}
             approval_kind = {"edit": "file_write", "delete": "file_write", "move": "file_write", "read": "file_read", "execute": "command"}.get(kind, "other")
-        title = call.get("title") if isinstance(call.get("title"), str) else tool
+        title = title or tool
         if len(json.dumps(tool_input, ensure_ascii=False)) > MAX_REVIEWABLE_INPUT_CHARS:
             self.rpc.respond(rid, payload(False))
             return
+        if matched_native:
+            from app.computers import native as native_computer
+            try:
+                self.native_epochs[rid] = await asyncio.to_thread(native_computer.fetch_epoch, self.ctx.computer.grants_dir)
+            except Exception:
+                self.rpc.respond(rid, payload(False))
+                return
+        self.permit_inputs[rid] = tool_input
         request_id = f"acp-{rid}"
         handle = await self.gate.open(
             request_id=request_id, tool=tool, input=tool_input, summary=title[:200], kind=approval_kind
         )
         if handle is None:
+            self.native_epochs.pop(rid, None)
+            self.permit_inputs.pop(rid, None)
             return
         handle.tool = tool
         task = asyncio.create_task(self._answer(handle, rid, payload))
@@ -801,8 +862,21 @@ class _AcpTurn:
         finally:
             self.clock.resume()
         if decision.kind == LOST:
+            self.native_epochs.pop(rid, None)
+            self.permit_inputs.pop(rid, None)
             return
-        self.rpc.respond(rid, payload(decision.kind == ALLOW))
+        allow = decision.kind == ALLOW
+        permit_input = self.permit_inputs.pop(rid, {})
+        native_epoch = self.native_epochs.pop(rid, None)
+        from app.computers.policy import COMPUTER_TOOL_PREFIX
+        if allow and self.ctx.computer is not None and (handle.tool or "").startswith(COMPUTER_TOOL_PREFIX):
+            from app.computers.native import write_computer_permit
+            try:
+                allow = write_computer_permit(self.ctx.computer, handle.tool, permit_input, native_epoch)
+            except OSError:
+                logger.exception("could not write a native computer permit", thread_id=self.ctx.thread_id)
+                allow = False
+        self.rpc.respond(rid, payload(allow))
 
     # -- how it ended ------------------------------------------------------------------------
 

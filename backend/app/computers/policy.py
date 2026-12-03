@@ -28,8 +28,25 @@ MOTION_RUN = frozenset(prefix + name for prefix in (COMPUTER_TOOL_PREFIX, MOTION
 COMPUTER_EXEC_TOOL = COMPUTER_TOOL_PREFIX + "exec"
 SCREEN_INPUT = frozenset(COMPUTER_TOOL_PREFIX + name for name in ("click", "double_click", "move", "drag", "type", "key", "scroll"))
 SCREEN_READ = frozenset(COMPUTER_TOOL_PREFIX + name for name in ("screenshot", "wait"))
-NATIVE_READ = frozenset(COMPUTER_TOOL_PREFIX + "native_" + name for name in ("get_desktop_state", "get_window_state", "list_apps", "list_windows"))
-NATIVE_INPUT = frozenset(COMPUTER_TOOL_PREFIX + "native_" + name for name in ("click", "type_text", "press_key", "scroll"))
+NATIVE_READ = frozenset(
+    COMPUTER_TOOL_PREFIX + "native_" + name
+    for name in ("get_desktop_state", "get_window_state", "get_accessibility_tree", "list_apps", "list_windows")
+)
+NATIVE_INPUT = frozenset(
+    COMPUTER_TOOL_PREFIX + "native_" + name
+    for name in (
+        "launch_app",
+        "bring_to_front",
+        "click",
+        "double_click",
+        "right_click",
+        "drag",
+        "type_text",
+        "press_key",
+        "hotkey",
+        "scroll",
+    )
+)
 SCREEN_READ |= NATIVE_READ
 SCREEN_INPUT |= NATIVE_INPUT
 SCREEN_READ |= BROWSER_READ
@@ -64,7 +81,7 @@ def automatic(tool: str, mode: str | None, screen_granted: bool = False) -> tupl
         if mode == "plan":
             return "denied", "plan_mode"
         return ("allowed", "screen_turn_grant") if screen_granted else None
-    if name in ("read_file", "list_files"):
+    if name in ("read_file", "list_files", "exec_status"):
         return "allowed", "computer_read"
     if mode == "plan" and name in ("exec", "write_file"):
         return "denied", "plan_mode"

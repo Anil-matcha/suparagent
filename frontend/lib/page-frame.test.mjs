@@ -87,3 +87,18 @@ test('the helper exposes connectors and refuses undeclared use', async () => {
   some.api.connectors.list();
   assert.equal(some.sent.at(-1).method, 'suparagent/connectors/list');
 });
+
+
+// Guard (BL-188): an agent-made page can show only its own pictures (data and blob) and ones from the three script
+// CDNs. It must never be allowed to load a picture from any other site, which would let a page ping a tracker.
+test('an agent page cannot load pictures, media or frames from arbitrary sites', () => {
+  const directive = (name) => (PAGE_CSP.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name} `)) ?? '').split(/\s+/).slice(1);
+  for (const name of ['img-src', 'media-src', 'connect-src', 'frame-src', 'object-src', 'default-src']) {
+    for (const source of directive(name)) {
+      assert.ok(source !== '*' && source !== 'https:' && source !== 'http:', `${name} allows any ${source} site`);
+    }
+  }
+  const hosts = directive('img-src').filter((source) => source.startsWith('https://'));
+  assert.deepEqual(hosts.sort(), ['https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com', 'https://unpkg.com']);
+  assert.deepEqual(directive('frame-src'), ["'none'"]);
+});

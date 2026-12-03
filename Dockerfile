@@ -101,3 +101,21 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
 # here, with the reason in its log, instead of serving.
 ENTRYPOINT ["tini", "--"]
 CMD ["sh", "-c", "python -m app.server migrate && exec python -m app.server"]
+
+# 5. Always-on Cloud Home image (a dedicated 24/7 single-owner server).
+# Keeps the default runtime image slim while baking in headless Chromium + od-browser broker,
+# bubblewrap/socat utilities, and default local execution + browser automation settings.
+FROM runtime AS cloud-home
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium poppler-utils unzip bubblewrap socat fonts-liberation \
+ && rm -rf /var/lib/apt/lists/*
+COPY desktop-image/od-browser /app/od-browser
+RUN chmod 0755 /app/od-browser
+ENV SUPARAGENT_CLOUD_HOME=true \
+    LOCAL_BROWSER_ENABLED=true \
+    SUPARAGENT_BROWSER_BROKER=/app/od-browser \
+    SUPARAGENT_BROWSER_CHROME=/usr/bin/chromium
+USER suparagent
+ENTRYPOINT ["tini", "--"]
+CMD ["sh", "-c", "python -m app.server migrate && exec python -m app.server"]

@@ -16,11 +16,12 @@ import hashlib
 import json
 import os
 import posixpath
+import secrets
 import shlex
 import threading
 import time
 
-from app.computers import docker_cli, grants, screen
+from app.computers import background_jobs, docker_cli, grants, screen
 from app.computers.docker_cli import Spec
 from app.computers.provider import ComputerError, Health, McpLaunch, Status
 from app.desktop import boxd_credentials, profile
@@ -371,6 +372,8 @@ class BoxdProvider:
         client = self._client()
         if name == "exec":
             return self._exec(client, machine_id, spec, arguments)
+        if name == "exec_status":
+            return self._exec_status(client, machine_id, arguments)
         if name == "read_file":
             return self._read_file(client, machine_id, arguments)
         if name == "write_file":
@@ -416,6 +419,14 @@ class BoxdProvider:
         except docker_cli.InvalidSpec as exc:
             raise ComputerError(str(exc), "invalid_computer_tool") from None
         cwd = _boxd_cwd(args.get("cwd"))
+        if args.get("background") is True:
+            job_id = secrets.token_hex(6)
+            script = background_jobs.start_shell_script(command, job_id, cwd=cwd, default_cwd=_WORKSPACE)
+            result = self._run(client, machine_id, script, 30, cwd=cwd, display=spec.kind == "desktop")
+            if result.exit_code != 0:
+                return _text(_clip(result.stderr) or "Could not start background command.", error=True)
+            process_id = background_jobs.process_id_for(machine_id, job_id)
+            return _text(json.dumps({"process_id": process_id, "status": "running"}))
         result = self._run(client, machine_id, command, seconds, cwd=cwd, display=spec.kind == "desktop")
         stdout, stderr = _clip(result.stdout), _clip(result.stderr)
         code = result.exit_code
@@ -426,6 +437,24 @@ class BoxdProvider:
         if stderr:
             output += ["--- stderr ---", stderr.rstrip("\n")]
         return _text("\n".join(output), error=code != 0)
+
+    def _exec_status(self, client, machine_id: str, args: dict) -> dict:
+        raw_id = args.get("process_id")
+        job_id = background_jobs.parse_process_id(machine_id, raw_id)
+        if job_id is None:
+            return _text("Unknown or mismatched `process_id` for this cloud machine.", error=True)
+        wait = min(max(int(args.get("wait_seconds") or 0), 0), 60)
+        deadline = time.monotonic() + wait
+        parsed: dict = {"status": "lost", "exitCode": None, "stdout": "", "stderr": "", "outputCut": False}
+        while True:
+            result = self._run(client, machine_id, background_jobs.poll_shell_script(job_id), 20)
+            if result.exit_code != 0:
+                return _text(_clip(result.stderr) or "Could not query background command status.", error=True)
+            parsed = background_jobs.parse_poll_output(result.stdout if isinstance(result.stdout, str) else "")
+            if parsed["status"] != "running" or time.monotonic() >= deadline:
+                break
+            time.sleep(min(2.0, max(0.2, deadline - time.monotonic())))
+        return _text(json.dumps({"process_id": raw_id, **parsed}))
 
     def _read_file(self, client, machine_id: str, args: dict) -> dict:
         guest = _boxd_file_path(args.get("path"))

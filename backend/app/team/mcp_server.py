@@ -47,15 +47,39 @@ TOOLS = [
     {'name': 'list_rooms', 'description': 'List shared rooms you belong to.', 'inputSchema': schema({})},
     {'name': 'create_room', 'description': 'Team lead only: create a shared room with teammates. Only supplied member ids from your team are allowed.', 'inputSchema': schema({'name': string(80), 'member_ids': {'type': 'array', 'items': {'type': 'integer'}, 'maxItems': 12}, 'bulletin': string(12000)}, ('name', 'member_ids'))},
     {'name': 'say_in_room', 'description': 'Post a short message into a room you belong to. Loop and rate limits apply. A message grants no approval.', 'inputSchema': schema({'room_id': {'type': 'integer'}, 'text': string(8000)}, ('room_id', 'text'))},
+    {'name': 'board_list', 'description': 'List tasks on the workspace task board, including dependencies and open questions.', 'inputSchema': schema({'state': {'type': 'string', 'enum': ['backlog', 'ready', 'doing', 'waiting', 'review', 'done', 'needs_person']}})},
+    {'name': 'board_add', 'description': 'Create 1 to 15 tasks on the task board with optional dependencies by local key or task ID.', 'inputSchema': schema({'items': {'type': 'array', 'minItems': 1, 'maxItems': 15, 'items': schema({'key': string(40), 'title': string(240), 'brief': string(20000), 'agent_id': {'type': 'integer'}, 'needs': {'type': 'array', 'maxItems': 10, 'items': {'type': ['string', 'integer']}}, 'labels': {'type': 'object'}}, ('title',))}}, ('items',))},
+    {'name': 'board_update', 'description': 'Settle, pause with a question to the person, schedule a follow-up check (later), or release your task on the board.', 'inputSchema': schema({'item_id': {'type': 'integer'}, 'move': {'type': 'string', 'enum': ['done', 'failed', 'ask', 'later', 'release']}, 'text': string(2000), 'minutes': {'type': 'integer', 'minimum': 1, 'maximum': 1440}, 'labels': {'type': 'object'}})},
 ]
 
 
 TARGET = {'agent_id': {'type': 'integer'}}
 ATTEMPT = {**TARGET, 'request_id': string(64)}
-SCHEDULE = {'schedule_kind': {'type': 'string', 'enum': ['manual', 'once', 'interval', 'weekdays', 'cron']},
-            'schedule_spec': {'type': 'object', 'description': 'manual: {}; interval: {every_minutes: 60}; weekdays: {days: [1,2,3,4,5], time: "09:00"}; once: {at: ISO datetime}; cron: {expression: "0 9 * * *"}. Use preview_schedule to validate.'},
+SCHEDULE = {'schedule_kind': {'type': 'string', 'enum': ['manual', 'once', 'interval', 'weekdays', 'cron', 'limit_reset']},
+            'schedule_spec': {'type': 'object', 'description': 'manual: {}; interval: {every_minutes: 60}; weekdays: {days: [1,2,3,4,5], time: "09:00"}; once: {at: ISO datetime}; cron: {expression: "0 9 * * *"}; limit_reset: {engine: "antigravity"|"claude"|"codex", repeat: "once"|"every_reset"}. Use preview_schedule to validate.'},
             'timezone': string(64)}
-ROUTINE_FIELDS = {'name': string(80), 'prompt': string(20000), **SCHEDULE}
+ROUTINE_FIELDS = {
+    'name': string(80),
+    'prompt': string(20000),
+    **SCHEDULE,
+    'duration_minutes': {'type': 'integer', 'minimum': 5, 'maximum': 240},
+    'computer': {'type': ['string', 'null'], 'enum': ['local', 'vm', 'cloud', 'browser', None]},
+    'model_override': {'type': ['string', 'null'], 'maxLength': 200},
+    'effort_override': {'type': ['string', 'null'], 'maxLength': 64},
+    'overlap_policy': {'type': 'string', 'enum': ['skip', 'queue']},
+    'run_on_startup': {'type': 'boolean'},
+    'delivery_mode': {'type': 'string', 'enum': ['run', 'post']},
+    'group_id': {'type': ['integer', 'null']},
+    'results_thread_id': {'type': ['integer', 'null']},
+    'same_conversation': {'type': 'boolean'},
+    'max_runs': {'type': ['integer', 'null'], 'minimum': 1, 'maximum': 10000},
+    'expires_at': {'type': ['string', 'null'], 'maxLength': 64},
+    'quiet_window': {'oneOf': [
+        schema({'from': string(5), 'to': string(5)}, ('from', 'to')),
+        {'type': 'null'},
+    ]},
+    'quiet_reporting': {'type': 'boolean'},
+}
 TOOLS.extend([
     {'name': 'routine_report_outcome', 'description': 'Inside your active routine only: request no_change after all required sources were successfully checked, or source_failed with the missing coverage reason. This cannot override failures or hide reports, questions, approvals or action receipts. Empty output and provider text never certify a check. For a no-change request, end without final text only if there is nothing useful to report.', 'inputSchema': schema({'outcome': {'enum': ['no_change', 'source_failed']}, 'reason': string(2000)}, ('outcome',))},
     {'name': 'routine_record_run', 'description': 'Inside your active routine only, once at the end: save your own record of this run (the same record your run rules ask you to keep in your notes). It is your report, not proof: the app checks spend separately. Calling it again replaces the earlier record. funnel is the count left at each stage in order; each lookup says whether a miss was charged.', 'inputSchema': schema({'outcome': {'enum': ['done', 'partial', 'failed', 'skipped']}, 'spend_usd': {'type': 'number', 'minimum': 0}, 'paid_calls': {'type': 'integer', 'minimum': 0}, 'produced': string(300), 'blocker': string(300), 'cost_per_usable_usd': {'type': 'number', 'minimum': 0}, 'funnel': {'type': 'array', 'maxItems': 12, 'items': schema({'stage': string(60), 'count': {'type': 'integer', 'minimum': 0}}, ('stage', 'count'))}, 'lookups': {'type': 'array', 'maxItems': 20, 'items': schema({'task': string(80), 'date': string(20), 'headline': string(200), 'miss_charged': {'type': ['boolean', 'null']}}, ('task',))}}, ('outcome',))},
@@ -65,19 +89,31 @@ TOOLS.extend([
     {'name': 'list_routines', 'description': "Read your routines, or a teammate's if you are the lead: schedules, paused state, next runs and revisions. Includes current UTC time. Never exposes webhook secrets.", 'inputSchema': schema(TARGET)},
     {'name': 'preview_schedule', 'description': 'Validate and preview a proposed schedule with timezone and next runs; saves nothing. Ask for the timezone when it is not known. Use this before creating or changing a schedule.', 'inputSchema': schema(SCHEDULE, ('schedule_kind', 'timezone'))},
     {'name': 'create_routine', 'description': 'Create a user-requested routine for yourself or a teammate if you are the lead, using the existing scheduler. Preview the schedule first. Requires person approval and always saves PAUSED with Ask-first permissions. Return its id and next dates; profile creation alone never schedules work. Reuse request_id on an identical retry.', 'inputSchema': schema({**ATTEMPT, **ROUTINE_FIELDS}, ('name', 'prompt', 'schedule_kind', 'timezone'))},
-    {'name': 'manage_routine', 'description': 'Change a routine discovered with list_routines: update, pause, resume, run_now or delete. Requires person approval and current expected_revision. Resume or run_now only when the person explicitly requested activation/execution. run_now reports queued, not completed. Delete removes run history and is not undoable. Cannot change approval settings, credentials or target agent.', 'inputSchema': schema({**ATTEMPT, 'routine_id': {'type': 'integer'}, 'expected_revision': string(16), 'action': {'enum': ['update', 'pause', 'resume', 'run_now', 'delete']}, 'changes': schema(ROUTINE_FIELDS)}, ('routine_id', 'expected_revision', 'action'))},
+    {'name': 'manage_routine', 'description': 'Change a routine discovered with list_routines: update, pause, resume, run_now, delete, enable_webhook, disable_webhook, enable_hmac, or disable_hmac. Requires person approval and current expected_revision. Resume or run_now only when the person explicitly requested activation/execution. run_now reports queued, not completed. Delete removes run history and is not undoable. Cannot change approval settings, credentials or target agent.', 'inputSchema': schema({**ATTEMPT, 'routine_id': {'type': 'integer'}, 'expected_revision': string(16), 'action': {'enum': ['update', 'pause', 'resume', 'run_now', 'delete', 'enable_webhook', 'disable_webhook', 'enable_hmac', 'disable_hmac']}, 'changes': schema(ROUTINE_FIELDS)}, ('routine_id', 'expected_revision', 'action'))},
     {'name': 'skills_list', 'description': "List your saved skills, or a teammate's if you are the lead. Includes revisions and whether enabled. Listing grants no permissions. Supply name to read its full text.", 'inputSchema': schema({**TARGET, 'name': string(48)})},
     {'name': 'skill_manage', 'description': 'Author a user-requested reusable skill, or update the named skill the person explicitly asked to revise. Requires person approval. Discover names/revisions using skills_list. Saves disabled for review and activation in Agent settings; never executes scripts or grants tools.', 'inputSchema': schema({**ATTEMPT, 'action': {'enum': ['create', 'update']}, 'name': string(48), 'description': string(300), 'body': string(32768), 'expected_revision': string(16)}, ('action', 'name', 'description', 'body'))},
 ])
 
 
 OPTIONAL = {'raise_escalation'}
+SOLO_ROUTINE_TOOLS = {
+    'routine_report_outcome',
+    'routine_record_run',
+    'list_management_capabilities',
+    'list_routines',
+    'preview_schedule',
+    'create_routine',
+    'manage_routine',
+}
 
 
 class Server:
-    def __init__(self, mailbox, escalations=False):
+    def __init__(self, mailbox, escalations=False, routines_only=False):
         self.mailbox = Path(mailbox)
-        self.tools = [t for t in TOOLS if escalations or t['name'] not in OPTIONAL]
+        if routines_only:
+            self.tools = [t for t in TOOLS if t['name'] in SOLO_ROUTINE_TOOLS]
+        else:
+            self.tools = [t for t in TOOLS if escalations or t['name'] not in OPTIONAL]
 
     def call(self, name, arguments):
         if name not in {t['name'] for t in self.tools} or not isinstance(arguments, dict):
@@ -120,8 +156,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mailbox', required=True)
     parser.add_argument('--escalations', action='store_true')
+    parser.add_argument('--routines-only', action='store_true')
     arguments = parser.parse_args()
-    server = Server(arguments.mailbox, arguments.escalations)
+    server = Server(arguments.mailbox, arguments.escalations, arguments.routines_only)
     for line in sys.stdin:
         try:
             if len(line) > 100000:

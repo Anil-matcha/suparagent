@@ -13,7 +13,7 @@ const TOOLKIT_RE = /^[a-z0-9_][a-z0-9_-]{0,63}$/;
 const TOOL_RE = /^[A-Z0-9_]{1,128}$/;
 
 export type RpcRequest = {
-  method: "connectors/list" | "connectors/call"; params?: Record<string, unknown>; engaged: boolean;
+  method: "connectors/list" | "connectors/call" | "data/query"; params?: Record<string, unknown>; engaged: boolean;
   // The one-use token from a needs_approval answer, sent back with the same call once the person allows it.
   confirmation?: string;
 };
@@ -227,6 +227,17 @@ export function createPageBridge(a: BridgeAdapters) {
         if (size > BRIDGE_LIMITS.argBytes) throw new Error("Arguments can be at most 64 KB.");
         rateLimitRpc();
         return forward({ method: "connectors/call", params: { toolkit, tool, arguments: args as Record<string, unknown> }, engaged: engaged() });
+      }
+      case "suparagent/data/query": {
+        if (!a.uses.includes("data")) throw new Error("This page did not declare the 'data' capability in 'uses', so it cannot query agent data.");
+        const sql = p.sql;
+        if (typeof sql !== "string" || !sql.trim() || sql.length > 20_000) throw new Error("sql must be a SELECT up to 20,000 characters.");
+        const params = p.params;
+        if (params !== undefined && !Array.isArray(params) && (typeof params !== "object" || params === null)) {
+          throw new Error("params must be an array or object.");
+        }
+        rateLimitRpc();
+        return forward({ method: "data/query", params: { sql, ...(params !== undefined ? { params } : {}) }, engaged: engaged() });
       }
       default:
         throw new Error(`Unknown method ${req.method.slice(0, 50)}.`);

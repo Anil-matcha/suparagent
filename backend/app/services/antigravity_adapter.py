@@ -301,7 +301,7 @@ class AntigravityAdapter(AcpAdapter):
 
     async def configure_session(self, call, session_id, session, ctx):
         wanted = "default"
-        if getattr(ctx, "approval_mode", None) == "full_access":
+        if getattr(ctx, "approval_mode", None) == "full_access" and getattr(ctx, "computer", None) is None:
             mode_opt = option(session or {}, "mode")
             choices = {
                 o.get("value")

@@ -303,6 +303,8 @@ def create_backup(out_dir: Path | None = None, *, skip_workspaces: bool = False,
                     base = Path(current)
                     kept = []
                     for directory in sorted(directories):
+                        if directory == "data-tmp":
+                            continue
                         if (base / directory).is_symlink():
                             skipped.append(f"{name}/{(base / directory).relative_to(folder).as_posix()} (a link)")
                         else:
@@ -313,6 +315,8 @@ def create_backup(out_dir: Path | None = None, *, skip_workspaces: bool = False,
                     info = _tar_filter(tar.gettarinfo(str(base), arc_dir))
                     tar.addfile(info)
                     for file_name in sorted(files):
+                        if file_name.endswith(".duckdb.wal") or file_name.endswith(".duckdb.tmp"):
+                            continue
                         path = base / file_name
                         label = f"{name}/{path.relative_to(folder).as_posix()}"
                         if path.is_symlink() or not path.is_file():

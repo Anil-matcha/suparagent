@@ -39,6 +39,9 @@ PUBLIC_ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = tuple(
     (frozenset({"POST"}), re.compile(r"^/hooks/room/[0-9]+$")),
     # Hosted deployments: the account is named in the address (routers/hooks.py).
     (frozenset({"POST"}), re.compile(r"^/hooks/t/[0-9a-f]{32}/[0-9]+$")),
+    # The same deliveries addressed for GitHub (same handler, same signature check).
+    (frozenset({"POST"}), re.compile(r"^/hooks/[0-9]+/github$")),
+    (frozenset({"POST"}), re.compile(r"^/hooks/t/[0-9a-f]{32}/[0-9]+/github$")),
     # Composio's trigger events: each delivery carries Composio's signature, checked by the route (routers/composio_hooks.py).
     (frozenset({"POST"}), re.compile(r"^/hooks/composio/[0-9a-f]{32}$")),
     (frozenset({"POST"}), re.compile(r"^/hooks/composio/t/[0-9a-f]{32}/[0-9a-f]{32}$")),

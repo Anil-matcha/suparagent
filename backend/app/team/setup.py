@@ -67,13 +67,22 @@ async def catalog(db, owner, caller_id, *, engines):
 
 
 async def busy(db, agent_id, *, except_thread=None):
+    agent = await db.get(Agent, agent_id)
+    owner_id = agent.owner_id if agent is not None else None
     running = select(Turn.id).join(Thread, Thread.id == Turn.thread_id).where(Thread.agent_id == agent_id, Turn.status == 'running')
+    if owner_id is not None:
+        running = running.where(Thread.owner_id == owner_id)
     if except_thread is not None:
         running = running.where(Thread.id != except_thread)
     if await db.scalar(running.limit(1)):
         return True
-    return bool(await db.scalar(select(AgentJob.id).where(
-        (AgentJob.assignee_agent_id == agent_id) | (AgentJob.requester_agent_id == agent_id), AgentJob.status.in_(ACTIVE_JOBS)).limit(1)))
+    jobs = select(AgentJob.id).where(
+        (AgentJob.assignee_agent_id == agent_id) | (AgentJob.requester_agent_id == agent_id),
+        AgentJob.status.in_(ACTIVE_JOBS),
+    )
+    if owner_id is not None:
+        jobs = jobs.where(AgentJob.owner_id == owner_id)
+    return bool(await db.scalar(jobs.limit(1)))
 
 
 def text_value(field, value):
@@ -729,18 +738,24 @@ async def call(rt, run, name, args):
     return result
 
 
-def _authorizer(rt, run):
+def _authorizer(rt, run, *, solo_routine: bool = False):
     async def authorize(db):
         from app.core import app_settings
         from app.team import policy
         turn = await db.get(Turn, run.turn_id, with_for_update=True, populate_existing=True)
         thread = await db.get(Thread, run.thread_id)
-        if (run.ctx.aborted or not app_settings.get('TEAM_ENABLED') or turn is None or turn.status != 'running'
+        team = run.ctx.team
+        origin = team.origin if team is not None else getattr(run.ctx, 'routine_origin', 'person')
+        config_allowed = team.configuration_allowed if team is not None else getattr(run.ctx, 'routine_config_allowed', True)
+        setup_allowed = team.setup_allowed if team is not None else False
+        if (run.ctx.aborted
+                or (not solo_routine and not app_settings.get('TEAM_ENABLED'))
+                or turn is None or turn.status != 'running'
                 or turn.owner_token != run.owner_token or turn.origin in policy.UNATTENDED
                 or thread is None or thread.owner_id != rt.owner_id or thread.agent_id != run.agent_id
-                or run.ctx.approval_mode == 'plan' or run.ctx.team.origin in policy.UNATTENDED
-                or (not run.ctx.team.configuration_allowed and not run.ctx.team.setup_allowed)):
-            raise TeamError('forbidden', 'This turn no longer has permission to change the team.')
+                or run.ctx.approval_mode == 'plan' or origin in policy.UNATTENDED
+                or (not config_allowed and not setup_allowed)):
+            raise TeamError('forbidden', 'This turn no longer has permission to change settings.')
     return authorize
 
 

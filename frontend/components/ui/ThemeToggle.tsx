@@ -43,7 +43,7 @@ export function ThemeToggle({ className, iconOnly = false, onChange }: { classNa
   };
 
   return (
-    <div role="radiogroup" aria-label={t("theme.label")} className={cn("inline-flex rounded-field border border-line bg-inset p-0.5", className)}>
+    <div role="radiogroup" aria-label={t("theme.label")} className={cn("inline-flex shrink-0 items-center rounded-lg border border-line bg-inset p-0.5", className)}>
       {THEME_CHOICES.map((value) => {
         const Icon = ICONS[value];
         const selected = value === choice;
@@ -57,12 +57,12 @@ export function ThemeToggle({ className, iconOnly = false, onChange }: { classNa
             title={iconOnly ? t(LABELS[value]) : undefined}
             onClick={() => pick(value)}
             className={cn(
-              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg text-[13px] transition-colors duration-(--dur-fast) touch:h-11",
-              iconOnly ? "px-2.5 touch:min-w-11" : "px-3",
+              "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md text-[13px] transition-colors duration-(--dur-fast)",
+              iconOnly ? "h-7 px-2 touch:min-h-10 touch:min-w-10" : "h-8 px-3 touch:h-11",
               selected ? "bg-raised text-ink shadow-sm" : "text-muted hover:text-ink",
             )}
           >
-            <Icon size={14} aria-hidden="true" />
+            <Icon size={iconOnly ? 13 : 14} aria-hidden="true" />
             {iconOnly ? null : t(LABELS[value])}
           </button>
         );

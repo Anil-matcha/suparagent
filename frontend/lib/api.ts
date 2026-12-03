@@ -4,7 +4,7 @@ import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview
 import type { SpendLimits, SpendLimitsChange, SpendOverview, WorkerSpend } from "./spend";
 import type { HireReceipt, LatestSuggestion, SuggestGoal, Suggestion, TemplateCatalog, TemplateSkill } from "./templates";
 import type { ComposioAccount, ComposioApp, ComposioLink } from "./connected-apps";
-import type { AppEventConfig, AppEventStatus } from "./app-event";
+import type { AppEventConfig, AppEventStatus, GenericAppEventConfig } from "./app-event";
 import type { ShadowReport } from "./shadow-report";
 import type { FeedbackBody, FeedbackResult, ShareSuggestion } from "./shadow-feedback";
 import type { UndoResult, WorkerLabels } from "./worker-labels";
@@ -434,6 +434,13 @@ export function desktopViewerUrl(id: number, ticket: string, pageUrl: string): s
   return url.toString();
 }
 
+export function browserDownloadUrl(agentId: number, guid: string, fileName: string): string {
+  return `${API_BASE}/agents/${agentId}/browser/downloads/${encodeURIComponent(guid)}?name=${encodeURIComponent(fileName)}`;
+}
+
+export type BrowserProfileMode = "persistent" | "guest";
+export type BrowserProfileInfo = { mode: BrowserProfileMode; running: boolean };
+
 export type ComputerKind = "shell" | "desktop";
 
 export type ComputerSummary = {
@@ -508,6 +515,7 @@ export type ClaudeAccount = { id: string; label: string; created_at: string | nu
 export type OutboundPolicy = "ask" | "allow";
 export type ReplyStyle = "default" | "conversational";
 export type ToolScope = { allow?: string[]; deny?: string[] } | null;
+export type AgentWorksOn = "auto" | "cloud" | "private" | "local" | "browser" | "off";
 export type CheckWorkConfig = { enabled: boolean; checker_agent_id: number | null } | null;
 
 export type AgentOverview = {
@@ -541,6 +549,12 @@ export type AgentPromptPreview = {
   note: string;
 };
 
+export type AgentFolder = {
+  id: string;
+  name: string;
+  emoji?: string | null;
+};
+
 export type Agent = {
   id: number;
   name: string;
@@ -554,6 +568,10 @@ export type Agent = {
   workspace_path: string | null;
   approval_mode: ApprovalMode;
   pinned?: boolean;
+  section?: string | null;
+  sidebar_order?: number;
+  main_thread_id?: number | null;
+  folders?: AgentFolder[];
   // Off: the agent's notes (MEMORY.md) are not loaded into its conversations.
   memory_enabled?: boolean;
   // Off: no notes or earlier conversations are recalled before a turn.
@@ -576,6 +594,7 @@ export type Agent = {
   claude_account?: string | null;
   tool_scope?: ToolScope;
   tools_off?: string[];
+  works_on?: AgentWorksOn;
   outbound_policy?: OutboundPolicy;
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
@@ -631,6 +650,10 @@ export type AgentInput = {
   workspace_path?: string | null;
   approval_mode?: ApprovalMode;
   pinned?: boolean;
+  section?: string | null;
+  sidebar_order?: number;
+  main_thread_id?: number | null;
+  folders?: AgentFolder[];
   memory_enabled?: boolean;
   recall_enabled?: boolean;
   memory_upkeep?: boolean;
@@ -642,6 +665,7 @@ export type AgentInput = {
   claude_account?: string | null;
   tool_scope?: ToolScope;
   tools_off?: string[];
+  works_on?: AgentWorksOn;
   outbound_policy?: OutboundPolicy;
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
@@ -916,9 +940,22 @@ export type Thread = {
   // and must be reset before the thread takes another message.
   session_state: string;
   last_seq: number;
+  last_read_seq?: number;
+  pinned?: boolean;
+  folder_id?: string | null;
+  closed_at?: string | null;
+  snoozed_until?: string | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+  is_working?: boolean;
+  is_waiting?: boolean;
+  waiting_kind?: string | null;
+  pending_approvals_count?: number;
+  waiting_for_teammates?: boolean;
+  open_asks_count?: number;
+  has_unread?: boolean;
+  active_turn_started_at?: string | null;
 };
 
 export type ThreadTurn = {
@@ -1003,7 +1040,8 @@ export type DesktopSettings = {
 
 // --- Routines (docs/ROUTINES.md) ---
 
-export type ScheduleKind = "cron" | "weekdays" | "interval" | "once" | "manual";
+export type ScheduleKind = "cron" | "weekdays" | "interval" | "once" | "manual" | "limit_reset";
+export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "app_event" | "startup" | "limit_reset" | "retry";
 export type RoutineRunState =
   | "queued"
   | "running"
@@ -1012,14 +1050,16 @@ export type RoutineRunState =
   | "failed"
   | "missed"
   | "skipped"
-  | "interrupted";
+  | "interrupted"
+  | "cancelled";
 
 export type RoutineRun = {
   id: number;
   routine_id: number;
-  trigger: "schedule" | "manual" | "webhook" | "retry";
+  trigger: RoutineRunTrigger;
   state: RoutineRunState;
   scheduled_for: string | null;
+  prompt?: string | null;
   thread_id: number | null;
   turn_id: number | null;
   outcome?: "no_change" | "report" | "unknown" | "source_failed" | "failed" | "interrupted" | "partial" | null;
@@ -1030,6 +1070,8 @@ export type RoutineRun = {
   waited_seconds: number;
   attempt: number;
   retry_of: number | null;
+  seen_at?: string | null;
+  trigger_payload?: Record<string, unknown> | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -1059,6 +1101,8 @@ export type RoutineAppAction = {
   created_at: string;
 };
 
+export type RoutineQuietWindow = { from?: string; to?: string; start?: string; end?: string };
+
 export type Routine = {
   id: number;
   agent_id: number;
@@ -1067,6 +1111,19 @@ export type Routine = {
   schedule_kind: ScheduleKind;
   schedule_spec: Record<string, unknown>;
   timezone: string;
+  duration_minutes?: number;
+  computer?: "local" | "vm" | "cloud" | "browser" | string | null;
+  model_override?: string | null;
+  effort_override?: string | null;
+  same_conversation?: boolean;
+  results_thread_id?: number | null;
+  delivery_mode?: "run" | "post" | string;
+  group_id?: number | null;
+  overlap_policy?: "skip" | "queue" | string;
+  run_on_startup?: boolean;
+  max_runs?: number | null;
+  expires_at?: string | null;
+  quiet_window?: RoutineQuietWindow | null;
   paused: boolean;
   paused_reason: string | null;
   next_run_at: string | null;
@@ -1084,11 +1141,20 @@ export type Routine = {
   status?: "on" | "off" | "done";
   next_dates: string[];
   webhook_enabled: boolean;
+  webhook_hmac_enabled?: boolean;
+  webhook_path?: string | null;
+  webhook_event_types?: string[];
+  webhook_payload_filter?: Record<string, unknown> | null;
+  webhook_max_pending?: number;
+  webhook_delivery_count?: number;
+  failure_streak?: number;
+  skipped_runs?: number;
+  last_skipped_at?: string | null;
   latest_run: RoutineRun | null;
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
-  // The optional new-mail trigger and how it is doing (BL-177); absent on a server that predates it.
-  app_event?: AppEventConfig | null;
+  // Optional app-event trigger and live health metrics.
+  app_event?: AppEventConfig | GenericAppEventConfig | null;
   app_event_status?: AppEventStatus | null;
 };
 
@@ -1099,6 +1165,19 @@ export type RoutineInput = {
   schedule_kind: ScheduleKind;
   schedule_spec: Record<string, unknown>;
   timezone: string;
+  duration_minutes?: number;
+  computer?: "local" | "vm" | "cloud" | "browser" | null;
+  model_override?: string | null;
+  effort_override?: string | null;
+  same_conversation?: boolean;
+  results_thread_id?: number | null;
+  delivery_mode?: "run" | "post" | string;
+  group_id?: number | null;
+  overlap_policy?: "skip" | "queue";
+  run_on_startup?: boolean;
+  max_runs?: number | null;
+  expires_at?: string | null;
+  quiet_window?: RoutineQuietWindow | null;
   run_limit_minutes: number;
   approval_mode: ApprovalMode;
   approval_timeout_minutes: number;
@@ -1108,12 +1187,120 @@ export type RoutineInput = {
   retry_delay_minutes: number;
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
+  webhook_event_types?: string[];
+  webhook_payload_filter?: Record<string, string> | null;
+  webhook_max_pending?: number;
   // A config turns the trigger on, null removes it, leaving it out keeps what the routine has.
-  app_event?: AppEventConfig | null;
+  app_event?: AppEventConfig | GenericAppEventConfig | null;
 };
 
 export type SchedulePreview = { summary: string; next_dates: string[] };
 export type WebhookSecret = { routine: Routine; secret: string; path: string };
+export type WebhookHmacSecret = { routine: Routine; hmac_secret: string };
+export type WebhookAttempt = {
+  id: number;
+  routine_id: number;
+  outcome: string;
+  status_code: number;
+  event_name: string | null;
+  delivery_id: string | null;
+  preview: string | null;
+  reason: string | null;
+  run_id: number | null;
+  thread_id: number | null;
+  created_at: string;
+};
+export type WebhookTestResult = {
+  accepted: boolean;
+  run_id: number | null;
+};
+export type BulkPauseResult = { updated: Routine[]; skipped: { id?: number; routine_id?: number; reason?: string }[] };
+export type LimitResetWindow = {
+  name: string;
+  left_percent: number;
+  used_percent: number;
+  resets_at: string | null;
+};
+export type LimitResetEngine = {
+  engine: string;
+  name: string;
+  tone: string | null;
+  primary_left_percent: number | null;
+  resets_at: string | null;
+  due_before_reset: number;
+  windows: LimitResetWindow[];
+};
+export type RoutineStreamEvent = {
+  event: string;
+  data: Record<string, unknown>;
+};
+export type RoutineCalendarEvent = {
+  id: string;
+  kind: "routine" | "run" | "call";
+  routine_id?: number | null;
+  call_id?: number | null;
+  agent_id?: number | null;
+  agent_ids?: number[];
+  title: string;
+  at: string;
+  duration_minutes: number;
+  paused?: boolean;
+  schedule_kind?: string | null;
+  trigger_kind?: string | null;
+  state: string;
+  thread_id: number | null;
+  room_id?: number | null;
+  work_item_id?: number | null;
+};
+export type RoutineCalendarResponse = { events: RoutineCalendarEvent[]; warnings: string[] };
+export type AppEventReadiness = { can_receive: boolean; public_base: string | null; reason: string | null };
+export type AppEventCatalogField = {
+  name: string;
+  label?: string | null;
+  type?: string | null;
+  required?: boolean;
+  description?: string | null;
+  options?: string[];
+  default?: unknown;
+};
+export type AppEventCatalogItem = {
+  slug: string;
+  name: string;
+  description?: string | null;
+  toolkit: string;
+  app?: string;
+  delivery?: "webhook" | "poll" | string | null;
+  config_fields?: AppEventCatalogField[];
+  config?: Record<string, unknown>;
+  payload?: Record<string, unknown>;
+};
+export type CalendarCall = {
+  id: number;
+  owner_id?: string;
+  name: string;
+  description: string;
+  agent_ids: number[];
+  schedule_kind: "once" | "daily" | "weekdays" | string;
+  schedule_spec: Record<string, unknown>;
+  timezone: string;
+  duration_minutes: number;
+  paused: boolean;
+  room_id: number | null;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type CalendarCallInput = {
+  name: string;
+  description?: string;
+  agent_ids: number[];
+  schedule_kind?: "once" | "daily" | "weekdays";
+  schedule_spec?: Record<string, unknown>;
+  timezone?: string;
+  duration_minutes?: number;
+  paused?: boolean;
+};
 
 
 export type WorkflowStep = {
@@ -1242,6 +1429,25 @@ export type NotificationPreferences = {
   quiet_hours_start?: string;
   quiet_hours_end?: string;
 };
+
+export type {
+  DataCard,
+  DataChartSpec,
+  DataColumn,
+  DataColumnStats,
+  DataError,
+  DataExportFormat,
+  DataHistogram,
+  DataPage,
+  DataPageRequest,
+  DataReduction,
+  DataRunRequest,
+  DataRunResponse,
+  DataSheet,
+  DataSheetResponse,
+  DataSource,
+  DataTable,
+} from "./data-types";
 
 export const api = {
   speak: (body: { text: string; voice?: string }, signal?: AbortSignal) => requestSpeech(body, signal),
@@ -1545,6 +1751,9 @@ export const api = {
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
 
+  markThreadSeen: (threadId: number) =>
+    request<void>(`/threads/${threadId}/seen`, { method: "POST" }),
+
   // Edit a past message and resend it in a new conversation that keeps the
   // history before it. The original is not changed.
   branchThread: (
@@ -1562,7 +1771,16 @@ export const api = {
       }),
     }),
 
-  createThread: (agentId?: number | null, selection?: { provider?: string; model?: string | null; effort?: string | null }) =>
+  createThread: (
+    agentId?: number | null,
+    selection?: {
+      provider?: string;
+      model?: string | null;
+      effort?: string | null;
+      pinned?: boolean;
+      folder_id?: string | null;
+    },
+  ) =>
     request<Thread>("/threads", {
       method: "POST",
       body: JSON.stringify({ ...(agentId != null ? { agent_id: agentId } : {}), ...selection }),
@@ -1580,6 +1798,27 @@ export const api = {
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
     request<Agent>(`/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(change) }),
+
+  getSidebarSections: () =>
+    request<{ sections: string[] }>("/agents/sidebar-sections"),
+
+  saveSidebarSections: (sections: string[]) =>
+    request<{ sections: string[] }>("/agents/sidebar-sections", {
+      method: "PUT",
+      body: JSON.stringify({ sections }),
+    }),
+
+  renameSidebarSection: (oldName: string, newName: string) =>
+    request<{ sections: string[] }>("/agents/sidebar-sections/rename", {
+      method: "POST",
+      body: JSON.stringify({ old_name: oldName, new_name: newName }),
+    }),
+
+  removeSidebarSection: (name: string) =>
+    request<{ sections: string[] }>("/agents/sidebar-sections/remove", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
 
   getAgentOverview: (agentId: number) =>
     request<AgentOverview>(`/agents/${agentId}/overview`),
@@ -1755,7 +1994,33 @@ export const api = {
   releaseComputerControl: (id: number, leaseId: string) => request<ControlSnapshot>(`/computers/${id}/control`, { method: "POST", keepalive: true, body: JSON.stringify({ action: "release", lease_id: leaseId }) }),
   computerControlHeartbeat: (id: number, leaseId: string) => request<void>(`/computers/${id}/control/heartbeat`, { method: "POST", body: JSON.stringify({ lease_id: leaseId }) }),
   computerViewerTicket: (id: number, leaseId: string) => request<{ ticket: string }>(`/computers/${id}/viewer-ticket`, { method: "POST", body: JSON.stringify({ mode: "control", lease_id: leaseId }) }),
-  browserViewTicket: (agentId: number) => request<{ ticket: string; view_only: boolean }>(`/agents/${agentId}/browser/view`, { method: "POST" }),
+  startBrowser: (agentId: number, url?: string, profileMode?: BrowserProfileMode) =>
+    request<{ status: string; port: number }>(`/agents/${agentId}/browser/start`, {
+      method: "POST",
+      body: JSON.stringify({ url: url ?? null, ...(profileMode ? { profile_mode: profileMode } : {}) }),
+    }),
+  restartBrowser: (agentId: number, profileMode?: BrowserProfileMode) =>
+    request<{ status: string; port: number }>(`/agents/${agentId}/browser/restart`, {
+      method: "POST",
+      body: JSON.stringify({ ...(profileMode ? { profile_mode: profileMode } : {}) }),
+    }),
+  getBrowserProfile: (agentId: number) =>
+    request<BrowserProfileInfo>(`/agents/${agentId}/browser/profile`),
+  updateBrowserProfile: (agentId: number, payload: { action: "switch" | "reset"; mode?: BrowserProfileMode }) =>
+    request<{ mode: BrowserProfileMode; running?: boolean; cleared?: boolean; restarted?: boolean }>(`/agents/${agentId}/browser/profile`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  uploadBrowserFiles: (agentId: number, files: Array<{ name: string; data_base64: string }>) =>
+    request<{ paths: string[] }>(`/agents/${agentId}/browser/upload`, {
+      method: "POST",
+      body: JSON.stringify({ files }),
+    }),
+  browserViewTicket: (agentId: number, start = false) =>
+    request<{ ticket: string; view_only: boolean }>(
+      `/agents/${agentId}/browser/view${start ? "?start=true" : ""}`,
+      { method: "POST" },
+    ),
   takeBrowserControl: (agentId: number, leaseId?: string) => request<TakeControl>(`/agents/${agentId}/browser/control`, { method: "POST", body: JSON.stringify({ action: "take", ...(leaseId ? { lease_id: leaseId } : {}) }) }),
   releaseBrowserControl: (agentId: number, leaseId: string) => request<ControlSnapshot>(`/agents/${agentId}/browser/control`, { method: "POST", keepalive: true, body: JSON.stringify({ action: "release", lease_id: leaseId }) }),
   browserControlHeartbeat: (agentId: number, leaseId: string) => request<void>(`/agents/${agentId}/browser/control/heartbeat`, { method: "POST", body: JSON.stringify({ lease_id: leaseId }) }),
@@ -1826,9 +2091,32 @@ export const api = {
   stopThread: (threadId: number) =>
     request<{ status: string; turn_id: number }>(`/threads/${threadId}/stop`, { method: "POST" }),
 
-  // Rename and/or archive. 409 turn_running: stop the answer first (archive only).
-  updateThread: (threadId: number, change: { title?: string; archived?: boolean; model?: string | null; effort?: string | null }) =>
+  // Rename, archive, pin, move to folder, close, snooze or change model.
+  updateThread: (
+    threadId: number,
+    change: {
+      title?: string;
+      archived?: boolean;
+      pinned?: boolean;
+      folder_id?: string | null;
+      closed?: boolean;
+      snoozed_until?: string | null;
+      model?: string | null;
+      effort?: string | null;
+    },
+  ) =>
     request<Thread>(`/threads/${threadId}`, { method: "PATCH", body: JSON.stringify(change) }),
+
+  bulkDeleteThreads: (threadIds: number[], scope: "all" | "closed" = "all") =>
+    request<{
+      deleted_ids: number[];
+      busy_ids: number[];
+      missing_ids: number[];
+      not_closed_ids: number[];
+    }>("/threads/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ thread_ids: threadIds, scope }),
+    }),
 
   // Permanent: the conversation's messages, tool calls and approvals in this app's
   // database. 409 turn_running: stop the answer first.
@@ -1952,7 +2240,15 @@ export const api = {
       `/schedules/${scheduleId}?user_id=${encodeURIComponent(userId)}`,
       { method: "DELETE" }
     ),
-  listRoutines: () => request<Routine[]>("/routines"),
+  listRoutines: (params?: { agent_id?: number; paused?: boolean; trigger_kind?: string; q?: string }) => {
+    const search = new URLSearchParams();
+    if (params?.agent_id !== undefined) search.set("agent_id", String(params.agent_id));
+    if (params?.paused !== undefined) search.set("paused", String(params.paused));
+    if (params?.trigger_kind) search.set("trigger_kind", params.trigger_kind);
+    if (params?.q) search.set("q", params.q);
+    const qs = search.toString();
+    return request<Routine[]>(qs ? `/routines?${qs}` : "/routines");
+  },
   getRoutine: (id: number) => request<Routine>(`/routines/${id}`),
   createRoutine: (input: RoutineInput & { paused?: boolean }) =>
     request<Routine>("/routines", { method: "POST", body: JSON.stringify(input) }),
@@ -1961,9 +2257,68 @@ export const api = {
   deleteRoutine: (id: number) => request<void>(`/routines/${id}`, { method: "DELETE" }),
   pauseRoutine: (id: number) => request<Routine>(`/routines/${id}/pause`, { method: "POST" }),
   resumeRoutine: (id: number) => request<Routine>(`/routines/${id}/resume`, { method: "POST" }),
+  bulkPauseRoutines: (routine_ids: number[], paused: boolean) =>
+    request<BulkPauseResult>("/routines/bulk-pause", {
+      method: "POST",
+      body: JSON.stringify({ routine_ids, paused }),
+    }),
+  duplicateRoutine: (id: number) => request<Routine>(`/routines/${id}/duplicate`, { method: "POST" }),
+  moveRoutine: (id: number, target_at: string, original_at?: string | null) =>
+    request<Routine>(`/routines/${id}/move`, {
+      method: "POST",
+      body: JSON.stringify({ target_at, original_at: original_at ?? undefined }),
+    }),
+  exportRoutine: (id: number) => request<Record<string, unknown>>(`/routines/${id}/export`),
+  importRoutines: (agent_id: number, documents: Record<string, unknown>[]) =>
+    request<Routine[]>("/routines/import", {
+      method: "POST",
+      body: JSON.stringify({ agent_id, documents }),
+    }),
   listWaitingRoutineRuns: (agentId: number) => request<WaitingRoutineRun[]>(`/routines/waiting?agent_id=${agentId}`),
-  runRoutineNow: (id: number) => request<RoutineRun>(`/routines/${id}/run`, { method: "POST" }),
-  listRoutineRuns: (id: number, limit = 50) => request<RoutineRun[]>(`/routines/${id}/runs?limit=${limit}`),
+  runRoutineNow: (
+    id: number,
+    input?: { payload?: string; content_type?: string; event_name?: string; override_prompt?: string }
+  ) =>
+    request<RoutineRun>(
+      `/routines/${id}/run`,
+      input ? { method: "POST", body: JSON.stringify(input) } : { method: "POST" }
+    ),
+  listRoutineRuns: (id: number, limit = 50, opts?: { state?: string; trigger?: string; offset?: number }) => {
+    const search = new URLSearchParams({ limit: String(limit) });
+    if (opts?.state) search.set("state", opts.state);
+    if (opts?.trigger) search.set("trigger", opts.trigger);
+    if (opts?.offset !== undefined) search.set("offset", String(opts.offset));
+    return request<RoutineRun[]>(`/routines/${id}/runs?${search.toString()}`);
+  },
+  listAllRoutineRuns: (params?: {
+    routine_id?: number;
+    agent_id?: number;
+    state?: string;
+    trigger?: string;
+    start?: string;
+    end?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const search = new URLSearchParams();
+    if (params?.routine_id !== undefined) search.set("routine_id", String(params.routine_id));
+    if (params?.agent_id !== undefined) search.set("agent_id", String(params.agent_id));
+    if (params?.state) search.set("state", params.state);
+    if (params?.trigger) search.set("trigger", params.trigger);
+    if (params?.start) search.set("start", params.start);
+    if (params?.end) search.set("end", params.end);
+    if (params?.limit !== undefined) search.set("limit", String(params.limit));
+    if (params?.offset !== undefined) search.set("offset", String(params.offset));
+    const qs = search.toString();
+    return request<RoutineRun[]>(qs ? `/routines/runs?${qs}` : "/routines/runs");
+  },
+  cancelRoutineRun: (routineId: number, runId: number) =>
+    request<RoutineRun>(`/routines/${routineId}/runs/${runId}/cancel`, { method: "POST" }),
+  markRoutineRunSeen: (runId: number) => request<RoutineRun>(`/routines/runs/${runId}/seen`, { method: "POST" }),
+  markAllRoutineRunsSeen: (routineId?: number) => {
+    const qs = routineId !== undefined ? `?routine_id=${routineId}` : "";
+    return request<{ updated: number }>(`/routines/runs/seen-all${qs}`, { method: "POST" });
+  },
   listRoutineRunAppActions: (routineId: number, runId: number) =>
     request<RoutineAppAction[]>(`/routines/${routineId}/runs/${runId}/app-actions`),
   previewSchedule: (kind: ScheduleKind, spec: Record<string, unknown>, timezone: string) =>
@@ -1971,6 +2326,59 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ schedule_kind: kind, schedule_spec: spec, timezone }),
     }),
+  getRoutineCalendar: (params: {
+    start: string;
+    end: string;
+    agent_id?: number;
+    include_paused?: boolean;
+    kind?: string;
+    trigger_kind?: string;
+  }) => {
+    const search = new URLSearchParams({ start: params.start, end: params.end });
+    if (params.agent_id !== undefined) search.set("agent_id", String(params.agent_id));
+    if (params.include_paused !== undefined) search.set("include_paused", String(params.include_paused));
+    if (params.kind) search.set("kind", params.kind);
+    if (params.trigger_kind) search.set("trigger_kind", params.trigger_kind);
+    return request<RoutineCalendarResponse>(`/routines/calendar?${search.toString()}`);
+  },
+  listWebhookAttempts: (routineId: number, limit = 30) =>
+    request<WebhookAttempt[]>(`/routines/${routineId}/webhook/attempts?limit=${limit}`),
+  testRoutineWebhook: (
+    routineId: number,
+    input: { payload?: Record<string, unknown> | string; content_type?: string; event_name?: string | null } = {}
+  ) => {
+    const serialized =
+      typeof input.payload === "string"
+        ? input.payload
+        : JSON.stringify(input.payload ?? {});
+    return request<WebhookTestResult>(`/routines/${routineId}/webhook/test`, {
+      method: "POST",
+      body: JSON.stringify({
+        payload: serialized,
+        content_type: input.content_type ?? "application/json",
+        event_name: input.event_name ?? null,
+      }),
+    });
+  },
+  getRoutineLimitResets: () => request<LimitResetEngine[]>("/routines/limit-resets"),
+  moveRoutineAfterReset: (input: { routine_id: number; engine?: string | null; reset_at?: string | null }) =>
+    request<Routine>("/routines/limit-resets/after-reset", { method: "POST", body: JSON.stringify(input) }),
+  enableRoutineWebhookHmac: (id: number) =>
+    request<WebhookHmacSecret>(`/routines/${id}/webhook/hmac`, { method: "POST" }),
+  disableRoutineWebhookHmac: (id: number) =>
+    request<Routine>(`/routines/${id}/webhook/hmac`, { method: "DELETE" }),
+  getAppEventReadiness: () => request<AppEventReadiness>("/routines/app-event/readiness"),
+  listAppEventCatalog: (agentId?: number | null) => {
+    const qs = agentId !== undefined && agentId !== null ? `?agent_id=${agentId}` : "";
+    return request<{ events: AppEventCatalogItem[] }>(`/routines/app-event/events${qs}`);
+  },
+  listCalendarCalls: () => request<CalendarCall[]>("/calendar-calls"),
+  createCalendarCall: (input: CalendarCallInput) =>
+    request<CalendarCall>("/calendar-calls", { method: "POST", body: JSON.stringify(input) }),
+  updateCalendarCall: (id: number, input: Partial<CalendarCallInput>) =>
+    request<CalendarCall>(`/calendar-calls/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
+  deleteCalendarCall: (id: number) => request<void>(`/calendar-calls/${id}`, { method: "DELETE" }),
+  openCalendarCallRoom: (id: number) => request<CalendarCall>(`/calendar-calls/${id}/room`, { method: "POST" }),
   listClaudeAccounts: () => request<ClaudeAccount[]>("/engines/claude/accounts"),
   createClaudeAccount: (label: string) => request<ClaudeAccount>("/engines/claude/accounts", { method: "POST", body: JSON.stringify({ label }) }),
   renameClaudeAccount: (id: string, label: string) => request<ClaudeAccount>(`/engines/claude/accounts/${id}`, { method: "PATCH", body: JSON.stringify({ label }) }),
@@ -2015,6 +2423,86 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  // --- Workspace Data Surface ---
+  getAgentData: (agentId: number) =>
+    request<import("./data-types").DataSheetResponse>(`/agents/${agentId}/data`),
+  importAgentDataFile: (
+    agentId: number,
+    file: File,
+    options?: { name?: string; sheet?: string; replace?: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    if (options?.name) form.append("name", options.name);
+    if (options?.sheet) form.append("sheet", options.sheet);
+    if (options?.replace !== undefined) form.append("replace", String(options.replace));
+    return requestForm<import("./data-types").DataSheetResponse>(`/agents/${agentId}/data/import`, form, signal);
+  },
+  importAgentCsv: (agentId: number, tableName: string, csvContent: string) =>
+    request<{ agent_id: number; tables: import("./data-types").DataTable[] }>(`/agents/${agentId}/data/import`, {
+      method: "POST",
+      body: JSON.stringify({ table_name: tableName, csv_content: csvContent }),
+    }),
+  pageAgentData: (agentId: number, body: import("./data-types").DataPageRequest, signal?: AbortSignal) =>
+    request<import("./data-types").DataPage>(`/agents/${agentId}/data/page`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify(body),
+    }),
+  runAgentDataSql: (agentId: number, body: import("./data-types").DataRunRequest, signal?: AbortSignal) =>
+    request<import("./data-types").DataRunResponse>(`/agents/${agentId}/data/run`, {
+      method: "POST",
+      signal,
+      body: JSON.stringify(body),
+    }),
+  cancelAgentDataRun: (agentId: number, cardId: string) =>
+    request<{ card: import("./data-types").DataCard; sheet: import("./data-types").DataSheet }>(`/agents/${agentId}/data/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ cardId }),
+    }),
+  patchAgentDataCard: (agentId: number, cardId: string, patch: { title?: string; pinned?: boolean }) =>
+    request<{ card: import("./data-types").DataCard; sheet: import("./data-types").DataSheet }>(
+      `/agents/${agentId}/data/cards/${encodeURIComponent(cardId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  deleteAgentDataCard: (agentId: number, cardId: string) =>
+    request<{ ok: boolean; sheet: import("./data-types").DataSheet }>(
+      `/agents/${agentId}/data/cards/${encodeURIComponent(cardId)}`,
+      { method: "DELETE" },
+    ),
+  getAgentTableStats: (agentId: number, table: string, signal?: AbortSignal) =>
+    request<import("./data-types").DataColumnStats>(`/agents/${agentId}/data/tables/${encodeURIComponent(table)}/stats`, { signal }),
+  getAgentTableHistogram: (agentId: number, table: string, column: string, bins = 20, signal?: AbortSignal) =>
+    request<import("./data-types").DataHistogram>(
+      `/agents/${agentId}/data/tables/${encodeURIComponent(table)}/histogram?column=${encodeURIComponent(column)}&bins=${bins}`,
+      { signal },
+    ),
+  exportAgentData: (
+    agentId: number,
+    body: { cardId?: string; table?: string; format: import("./data-types").DataExportFormat },
+  ) =>
+    request<{ path: string; bytes: number; rowCount?: number }>(`/agents/${agentId}/data/export`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  exportAgentDataBlob: async (
+    agentId: number,
+    body: { cardId?: string; table?: string; format: import("./data-types").DataExportFormat },
+    theme: "light" | "dark" = "light",
+  ): Promise<Blob> => {
+    const res = await fetch(`${API_BASE}/agents/${agentId}/data/export?download=true&theme=${theme}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...authHeaders("POST") },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      throw await errorFrom(res);
+    }
+    return res.blob();
+  },
 
   listNotifications: (limit = 30) => request<AppNotification[]>(`/notifications?limit=${limit}`),
   unreadNotifications: () => request<{ unread: number }>("/notifications/unread-count"),
@@ -2206,6 +2694,74 @@ async function requestSpeech(body: { text: string; voice?: string }, signal?: Ab
 }
 
 export { ApiError };
+
+export function subscribeRoutineEvents(
+  onEvent: (event: RoutineStreamEvent) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+
+  const runLoop = async () => {
+    let reconnectDelay = 2000;
+    while (!stopped && !controller.signal.aborted) {
+      try {
+        const res = await fetch(`${API_BASE}/routines/stream`, {
+          credentials: "include",
+          headers: authHeaders("GET"),
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          throw new ApiError(res.status, res.statusText || "Routine stream unavailable");
+        }
+        reconnectDelay = 2000;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!stopped && !controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() ?? "";
+          for (const block of blocks) {
+            let eventName = "message";
+            const dataLines: string[] = [];
+            for (const line of block.split("\n")) {
+              if (!line || line.startsWith(":")) continue;
+              const idx = line.indexOf(":");
+              const field = idx === -1 ? line : line.slice(0, idx);
+              let val = idx === -1 ? "" : line.slice(idx + 1);
+              if (val.startsWith(" ")) val = val.slice(1);
+              if (field === "event") eventName = val;
+              else if (field === "data") dataLines.push(val);
+            }
+            if (dataLines.length === 0) continue;
+            try {
+              const parsed = JSON.parse(dataLines.join("\n"));
+              if (parsed && typeof parsed === "object") {
+                onEvent({ event: eventName, data: parsed as Record<string, unknown> });
+              }
+            } catch {
+              // ignore malformed SSE frame
+            }
+          }
+        }
+      } catch (err) {
+        if (stopped || controller.signal.aborted) break;
+        onError?.(err);
+        await new Promise((resolve) => setTimeout(resolve, reconnectDelay));
+        reconnectDelay = Math.min(reconnectDelay * 2, 15_000);
+      }
+    }
+  };
+
+  void runLoop();
+  return () => {
+    stopped = true;
+    controller.abort();
+  };
+}
 
 export type MuapiSocialAccount = { account_id: number; network: string; name: string; connected: boolean; listed_price_usd: number | null };
 export type MuapiSocialPost = {

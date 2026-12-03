@@ -136,9 +136,9 @@ def _check_common(args: dict, *, creating: bool) -> dict:
             raise PageError(f"every uses entry must be a non-empty string of at most {USES_ENTRY_MAX} characters.")
         unique = list(dict.fromkeys(uses))
         for entry in unique:
-            if entry != "state" and parse_connector(entry) is None:
+            if entry not in ("state", "data") and parse_connector(entry) is None:
                 raise PageError(
-                    f'uses entry "{entry[:60]}" is not recognised: use "state", or "toolkit:TOOL" for one tool of a '
+                    f'uses entry "{entry[:60]}" is not recognised: use "state", "data", or "toolkit:TOOL" for one tool of a '
                     'connected app (for example "gmail:GMAIL_FETCH_EMAILS"): lower-case toolkit, the exact upper-case '
                     "tool name starting with the toolkit name, no wildcards.")
         groups = declared_connectors(unique)

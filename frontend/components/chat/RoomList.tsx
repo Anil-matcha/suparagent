@@ -67,16 +67,16 @@ export function RoomList({
 
   return (
     <section aria-label={sectionTitle} className="pt-2">
-      <div className="flex items-center justify-between px-3 pb-1 pt-1">
+      <div className="flex items-center justify-between px-2 pb-1 pt-2">
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
           aria-expanded={!collapsed}
-          className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted hover:text-ink cursor-pointer select-none transition-colors"
+          className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-[12px] font-medium text-muted hover:text-ink cursor-pointer select-none transition-colors"
         >
-          {collapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-          <span>{sectionTitle}</span>
-          {roomCount > 0 && <span className="font-normal text-[11px] text-faint">({roomCount})</span>}
+          {collapsed ? <ChevronRight size={12} aria-hidden="true" className="shrink-0" /> : <ChevronDown size={12} aria-hidden="true" className="shrink-0" />}
+          <span className="truncate">{sectionTitle}</span>
+          {roomCount > 0 && <span className="shrink-0 font-normal text-[11px] tabular-nums text-faint">{roomCount}</span>}
         </button>
         {/* Only show top-level Plus button when rooms-only (no team) to avoid ambiguity */}
         {!teamReady && admin && (
@@ -105,7 +105,7 @@ export function RoomList({
               )}
               <button
                 type="button"
-                className="group flex w-full cursor-pointer items-center justify-between rounded-field px-2.5 py-1.5 text-left text-sm font-medium text-ink transition-colors duration-(--dur-fast) hover:bg-hover/60"
+                className="group flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-ink transition-colors duration-(--dur-fast) hover:bg-hover/60"
                 onClick={() => {
                   onTeam();
                   onNavigate?.();
@@ -167,8 +167,8 @@ export function RoomList({
                         href={roomHref(room.id)}
                         onClick={onNavigate}
                         aria-current={selected === room.id ? "page" : undefined}
-                        className={`flex items-center gap-2.5 rounded-field px-2.5 py-1.5 text-sm transition-colors duration-(--dur-fast) hover:bg-hover/60 ${
-                          selected === room.id ? "bg-hover font-medium" : "text-ink"
+                        className={`flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] leading-[18px] transition-colors duration-(--dur-fast) hover:bg-hover/60 ${
+                          selected === room.id ? "bg-raised font-medium ring-1 ring-inset ring-ink/[0.06]" : "text-ink"
                         }`}
                       >
                         <Hash size={15} aria-hidden="true" className="shrink-0 text-muted" />

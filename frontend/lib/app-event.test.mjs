@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   appEventDraftOf, appEventInput, appEventProblem, emptyAppEventDraft, gmailChoices, grantedGmailAccount, lastEventText,
-  parseAppEvent, parseAppEventStatus, readiness, stateLabel, todayLines,
+  parseAnyAppEvent, parseAppEvent, parseAppEventStatus, readiness, stateLabel, todayLines,
 } from './app-event.ts';
 
 const acct = (id, toolkit = 'gmail', status = 'ACTIVE') => ({ id, toolkit, alias: null, status, created_at: null, updated_at: null });
@@ -105,4 +105,20 @@ test('state labels and the last event time read plainly', () => {
   assert.equal(lastEventText('2026-11-26T09:00:00Z', now), 'Last new mail reported 3 hours ago');
   assert.equal(lastEventText('2026-11-24T12:00:00Z', now), 'Last new mail reported 2 days ago');
   assert.equal(lastEventText('2026-11-26T11:59:00Z', now), 'Last new mail reported 1 minute ago');
+});
+
+test('parseAnyAppEvent handles multi-app slug, instant delivery, and filter/config', () => {
+  const parsed = parseAnyAppEvent({
+    app: 'github',
+    account_id: 'ca_gh',
+    slug: 'GITHUB_COMMIT_EVENT',
+    delivery: 'instant',
+    filter: { repo: 'open-duet' },
+    config: { owner: 'jay' },
+  });
+  assert.equal(parsed.app, 'github');
+  assert.equal(parsed.slug, 'GITHUB_COMMIT_EVENT');
+  assert.equal(parsed.delivery, 'instant');
+  assert.deepEqual(parsed.filter, { repo: 'open-duet' });
+  assert.deepEqual(parsed.config, { owner: 'jay' });
 });

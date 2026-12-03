@@ -44,6 +44,9 @@ def automatic(tool, mode, team, arguments):
     if team is None:
         return 'denied', 'no_team'
     name = tool.removeprefix('mcp__team__')
+    if getattr(team, 'team_id', None) == 0 and name not in ('routine_report_outcome', 'routine_record_run', 'list_management_capabilities',
+                                                           'list_routines', 'preview_schedule', 'create_routine', 'manage_routine'):
+        return 'denied', 'no_team'
     if name == 'refresh_today':
         if not team.is_lead:
             return 'denied', 'lead_only'

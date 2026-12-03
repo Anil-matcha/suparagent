@@ -26,7 +26,15 @@ COMPUTER_TABLES = {"computer"}
 AUTH_TABLES = {"auth_owner", "auth_session", "auth_pairing_code"}
 TEAM_TABLES = {"team", "team_event", "agent_job", "agent_job_event", "agent_job_inbox", "team_setup_request"}
 ROOM_TABLES = {"room", "room_member", "room_dispatch", "room_webhook_receipt"}
-ROUTINE_TABLES = {"routine", "routine_run", "routine_app_action", "notification", "routine_webhook_receipt"}
+ROUTINE_TABLES = {
+    "routine",
+    "routine_run",
+    "routine_app_action",
+    "notification",
+    "routine_webhook_receipt",
+    "routine_webhook_attempt",
+    "calendar_call",
+}
 NEEDS_YOU_TABLES = {"needs_you_state"}
 NOTICE_TABLES = {"team_notice"}
 PLANNER_TABLES = {"work_board", "work_column", "work_item"}
@@ -46,6 +54,7 @@ APP_EVENT_TABLES = {"app_event_trigger", "app_event_receipt", "app_event_day"}
 SHADOW_FEEDBACK_TABLES = {"shadow_feedback"}
 SAVED_APP_TABLES = {"saved_app"}
 CHECK_BACK_TABLES = {"check_back"}
+INBOX_TABLES = {"inbox_seen_ask"}
 
 
 def postgres_ddl(table_names: set[str]) -> str:
@@ -110,6 +119,7 @@ def test_every_table_is_covered_by_one_of_the_snapshots():
         | SHADOW_FEEDBACK_TABLES
         | SAVED_APP_TABLES
         | CHECK_BACK_TABLES
+        | INBOX_TABLES
     )
     assert covered_tables == set(Base.metadata.tables)
     assert not original_tables() & F04_TABLES
@@ -219,3 +229,7 @@ def test_saved_app_table_compiles_to_its_reviewed_postgres_schema():
 
 def test_check_back_table_compiles_to_its_reviewed_postgres_schema():
     assert postgres_ddl(CHECK_BACK_TABLES) == snapshot_text(HERE / "postgres_schema_check_back.sql")
+
+
+def test_inbox_table_compiles_to_its_reviewed_postgres_schema():
+    assert postgres_ddl(INBOX_TABLES) == snapshot_text(HERE / "postgres_schema_inbox.sql")

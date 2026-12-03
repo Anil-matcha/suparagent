@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, type SearchHit } from "@/lib/api";
 import { snippetSegments } from "@/lib/everyday";
+import { chatRouteHref, type Panel } from "@/lib/panel";
 import { useT } from "@/lib/use-i18n";
 
 const MIN_CHARS = 2;
@@ -21,11 +22,15 @@ function when(iso: string): string {
 // typed, its hits replace the conversation list in the scrollable body.
 export function ConversationSearch({
   agentNames,
+  activePanel = null,
+  onOpenThread,
   onActive,
   onNavigate,
   children,
 }: {
   agentNames?: Map<number, string>;
+  activePanel?: Panel | null;
+  onOpenThread?: (threadId: number) => void;
   onActive?: (active: boolean) => void;
   onNavigate?: () => void;
   children?: ReactNode;
@@ -66,11 +71,11 @@ export function ConversationSearch({
   return (
     <>
       <div className="px-3 pb-2">
-        <div className="relative flex items-center">
+        <div className="relative flex h-8 items-center rounded-full bg-raised/90 px-3 ring-1 ring-inset ring-ink/[0.08] transition-colors duration-(--dur-fast) focus-within:ring-accent/60">
           <Search
             size={14}
             aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 text-muted"
+            className="pointer-events-none mr-2 shrink-0 text-muted"
           />
           <input
             ref={inputRef}
@@ -85,12 +90,12 @@ export function ConversationSearch({
             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
             placeholder={t("search.placeholder")}
             aria-label={t("search.label")}
-            className="w-full rounded-field border border-line bg-raised py-1.5 pl-8 pr-3 text-sm placeholder:text-faint transition-colors duration-(--dur-fast) focus:border-accent/60 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-faint focus:outline-none"
           />
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {active ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-3 px-1 pt-1 text-xs text-muted">
@@ -130,8 +135,14 @@ export function ConversationSearch({
               {hits?.map((hit, index) => (
                 <li key={`${hit.thread_id}-${hit.seq ?? "t"}-${index}`}>
                   <Link
-                    href={`/chat?thread=${hit.thread_id}`}
-                    onClick={onNavigate}
+                    href={chatRouteHref(`thread=${hit.thread_id}`, activePanel)}
+                    onClick={(event) => {
+                      if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                        event.preventDefault();
+                        onOpenThread(hit.thread_id);
+                      }
+                      onNavigate?.();
+                    }}
                     className="block rounded-field px-2.5 py-1.5 transition-colors duration-(--dur-fast) hover:bg-hover/60"
                   >
                     <span className="flex items-baseline gap-2 text-xs text-muted">

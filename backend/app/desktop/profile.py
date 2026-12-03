@@ -47,6 +47,7 @@ class DesktopProfile:
             # Approved motion graphics renders on this computer (app/computers/host_motion.py). Hosted
             # deployments never use this profile, and HOST_EXECUTION_DISABLED still wins.
             "HOST_MOTION_ENABLED": True,
+            "LOCAL_BROWSER_ENABLED": True,
             "LOCAL_WORKSPACE_ROOT": str(self.data_dir / WORKSPACE_DIR_NAME),
             "LOCAL_CLAUDE_CLI_PATH": self.claude_cli_path,
             "FRONTEND_ORIGINS": self.origin,

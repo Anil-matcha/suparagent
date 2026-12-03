@@ -47,6 +47,7 @@ import { AppConnectionCard } from "./AppConnectionCard";
 import { AutoContinueNote } from "./AutoContinueNote";
 import { CheckBackCard } from "./CheckBackCard";
 import { PageCard } from "./PageCard";
+import { DataResultChip } from "./DataResultChip";
 import { useToast } from "@/components/ui/Toast";
 import { listSavedApps, saveApp, saveErrorMessage, type SavedApp } from "@/lib/saved-apps";
 import { CONTINUE_TEXT, continuableTurnEndKey } from "@/lib/everyday";
@@ -110,6 +111,7 @@ export function Conversation({
   onFork,
   onReply,
   onAddCitation,
+  onOpenDataResult,
   threadId = null,
   workspacePath = null,
   emptyHint,
@@ -128,6 +130,7 @@ export function Conversation({
   onFork?: (turnId: number, opts: { inclusive: boolean }) => void;
   onReply?: (target: ReplyTarget) => void;
   onAddCitation?: (citation: CitationAttachment) => void;
+  onOpenDataResult?: (agentId: number, cardId: string) => void;
   findOpen?: boolean;
   focusFindNonce?: number;
   onCloseFind?: () => void;
@@ -328,6 +331,9 @@ export function Conversation({
                   break;
                 case "page":
                   node = <PageCard key={item.key} item={item} onSend={sendingReactionReplyDisabled ? undefined : onReactionReply} onSave={threadId === null ? undefined : (page) => savePage(page.pageId)} saved={savedPages[item.pageId] ?? null} saving={savingPages.includes(item.pageId)} threadId={threadId} />;
+                  break;
+                case "data_result":
+                  node = <DataResultChip key={item.key} item={item} onOpenInData={onOpenDataResult} />;
                   break;
                 case "team_job":
                   node = <DelegationCard key={item.key} item={item} />;

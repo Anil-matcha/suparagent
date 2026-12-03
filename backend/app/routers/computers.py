@@ -81,6 +81,8 @@ _STATUS = {
     "boxd_command_timeout": 504,
     "boxd_screen_failed": 502,
     "desktop_not_ready": 503,
+    "vps_not_configured": 409,
+    "vps_invalid_alias": 422,
 }
 
 
@@ -117,7 +119,7 @@ def _health(health: Health | None) -> ComputerHealthResponse | None:
         return None
     return ComputerHealthResponse(
         provider=health.provider, available=health.available, version=health.version, error=health.error,
-        hosted=health.hosted, browser_local=health.browser_local,
+        hosted=health.hosted, browser_local=health.browser_local, cloud_home=health.cloud_home,
     )
 
 

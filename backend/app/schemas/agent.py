@@ -10,6 +10,7 @@ from app.services import tool_scope as tool_scope_svc
 ApprovalMode = Literal["ask", "accept_edits", "approve_for_me", "plan", "full_access"]
 OutboundPolicy = Literal["ask", "allow"]
 ReplyStyle = Literal["default", "conversational"]
+WorksOn = Literal["auto", "cloud", "private", "local", "browser", "off"]
 
 
 class CheckWorkConfig(BaseModel):
@@ -73,6 +74,71 @@ def _optional_line(value: str | None) -> str | None:
     return _one_line(value, "title")
 
 
+class AgentFolderItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=60)
+    emoji: str | None = Field(default=None, max_length=16)
+
+    @field_validator("id")
+    @classmethod
+    def _clean_id(cls, value: str) -> str:
+        return _one_line(value, "folder id")
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        return _one_line(value, "folder name")
+
+    @field_validator("emoji")
+    @classmethod
+    def _clean_emoji(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        return trimmed or None
+
+
+class SidebarSectionOrderRequest(BaseModel):
+    sections: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("sections")
+    @classmethod
+    def _clean_sections(cls, value: list[str]) -> list[str]:
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for item in value:
+            name = _one_line(item, "section")[:80]
+            if name not in seen:
+                seen.add(name)
+                cleaned.append(name)
+        return cleaned
+
+
+class SidebarSectionRenameRequest(BaseModel):
+    old_name: str = Field(min_length=1, max_length=80)
+    new_name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("old_name", "new_name")
+    @classmethod
+    def _clean(cls, value: str) -> str:
+        return _one_line(value, "section")
+
+
+class SidebarSectionRemoveRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def _clean(cls, value: str) -> str:
+        return _one_line(value, "section")
+
+
+class SidebarSectionOrderResponse(BaseModel):
+    sections: list[str]
+
+
 class ShareEntry(BaseModel):
     """One account's share of a mailbox in an update request (checked again in routers/agents.py)."""
 
@@ -107,6 +173,9 @@ class AgentCreateRequest(BaseModel):
     workspace_path: str | None = Field(default=None, max_length=1000)
     approval_mode: ApprovalMode = "ask"
     pinned: bool = False
+    section: str | None = Field(default=None, max_length=80)
+    sidebar_order: int = 0
+    folders: list[AgentFolderItem] = Field(default_factory=list, max_length=50)
     memory_enabled: bool = True
     # Before each turn, add relevant notes and earlier conversations to the
     # person's message (docs/MEMORY.md). Has no effect while memory is off.
@@ -129,6 +198,7 @@ class AgentCreateRequest(BaseModel):
     starter_notes: str | None = Field(default=None, max_length=256 * 1024)
     tool_scope: dict | None = None
     tools_off: list[str] = Field(default_factory=list)
+    works_on: WorksOn = "auto"
     outbound_policy: OutboundPolicy = "ask"
     reply_style: ReplyStyle = "default"
     check_work: CheckWorkConfig | None = None
@@ -155,6 +225,13 @@ class AgentCreateRequest(BaseModel):
     def _title_one_line(cls, value: str | None) -> str | None:
         return _optional_line(value)
 
+    @field_validator("section")
+    @classmethod
+    def _section_one_line(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return _one_line(value, "section")
+
     @field_validator("instructions")
     @classmethod
     def _instructions_size(cls, value: str) -> str:
@@ -178,6 +255,10 @@ class AgentUpdateRequest(BaseModel):
     workspace_path: str | None = Field(default=None, max_length=1000)
     approval_mode: ApprovalMode | None = None
     pinned: bool | None = None
+    section: str | None = Field(default=None, max_length=80)
+    sidebar_order: int | None = None
+    main_thread_id: int | None = Field(default=None, ge=1)
+    folders: list[AgentFolderItem] | None = Field(default=None, max_length=50)
     memory_enabled: bool | None = None
     recall_enabled: bool | None = None
     memory_upkeep: bool | None = None
@@ -197,6 +278,7 @@ class AgentUpdateRequest(BaseModel):
     claude_account: str | None = Field(default=None, max_length=64)
     tool_scope: dict | None = None
     tools_off: list[str] | None = None
+    works_on: WorksOn | None = None
     outbound_policy: OutboundPolicy | None = None
     reply_style: ReplyStyle | None = None
     check_work: CheckWorkConfig | None = None
@@ -224,6 +306,13 @@ class AgentUpdateRequest(BaseModel):
     def _title_one_line(cls, value: str | None) -> str | None:
         return _optional_line(value)
 
+    @field_validator("section")
+    @classmethod
+    def _section_one_line(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return _one_line(value, "section")
+
     @field_validator("instructions")
     @classmethod
     def _instructions_size(cls, value: str | None) -> str | None:
@@ -233,7 +322,7 @@ class AgentUpdateRequest(BaseModel):
     def _something_to_change(self):
         if not self.model_fields_set:
             raise ValueError("send at least one field to change")
-        for field in ("name", "instructions", "provider", "approval_mode", "pinned", "memory_enabled", "recall_enabled", "memory_upkeep", "compaction_summary", "use_helper", "tools_off", "outbound_policy", "reply_style", "archived"):
+        for field in ("name", "instructions", "provider", "approval_mode", "pinned", "sidebar_order", "folders", "memory_enabled", "recall_enabled", "memory_upkeep", "compaction_summary", "use_helper", "tools_off", "works_on", "outbound_policy", "reply_style", "archived"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -255,6 +344,10 @@ class AgentResponse(BaseModel):
     workspace_path: str | None
     approval_mode: ApprovalMode
     pinned: bool
+    section: str | None = None
+    sidebar_order: int = 0
+    main_thread_id: int | None = None
+    folders: list[AgentFolderItem] = Field(default_factory=list)
     memory_enabled: bool
     recall_enabled: bool = True
     memory_upkeep: bool = True
@@ -265,6 +358,7 @@ class AgentResponse(BaseModel):
     claude_account: str | None = None
     tool_scope: dict | None = None
     tools_off: list[str] = Field(default_factory=list)
+    works_on: WorksOn = "auto"
     outbound_policy: OutboundPolicy = "ask"
     reply_style: ReplyStyle = "default"
     check_work: dict | None = None

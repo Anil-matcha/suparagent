@@ -440,3 +440,32 @@ async def test_auto_continue_is_off_by_default_and_is_a_switch_that_never_goes_n
     assert kept.status_code == 200 and kept.json()["auto_continue"] is True
     off = await api.patch(f"/api/v1/agents/{made['id']}", json={"auto_continue": False})
     assert off.json()["auto_continue"] is False
+
+async def test_agent_sections_folders_and_main_thread(api):
+    created = await make(api, name="Structured", section="Work", folders=[{"id": "inbox", "name": "Inbox", "emoji": "📬"}])
+    assert created["section"] == "Work"
+    assert created["folders"] == [{"id": "inbox", "name": "Inbox", "emoji": "📬"}]
+
+    thread = (await api.post("/api/v1/threads", json={"agent_id": created["id"], "folder_id": "inbox", "title": "Main chat"})).json()
+    updated = await api.patch(f"/api/v1/agents/{created['id']}", json={"main_thread_id": thread["id"], "pinned": True})
+    assert updated.status_code == 200 and updated.json()["main_thread_id"] == thread["id"] and updated.json()["pinned"] is True
+
+    plain_thread = (await api.post("/api/v1/threads", json={"title": "Unrelated"})).json()
+    bad_main = await api.patch(f"/api/v1/agents/{created['id']}", json={"main_thread_id": plain_thread["id"]})
+    assert bad_main.status_code == 422 and code_of(bad_main) == "invalid_main_thread"
+
+    # Dropping folder clears thread.folder_id cleanly.
+    drop_folder = await api.patch(f"/api/v1/agents/{created['id']}", json={"folders": []})
+    assert drop_folder.status_code == 200
+    assert (await api.get(f"/api/v1/threads/{thread['id']}")).json()["folder_id"] is None
+
+    saved = await api.put("/api/v1/agents/sidebar-sections", json={"sections": ["Work", "Personal"]})
+    assert saved.status_code == 200 and saved.json()["sections"] == ["Work", "Personal"]
+
+    renamed = await api.post("/api/v1/agents/sidebar-sections/rename", json={"old_name": "Work", "new_name": "Engineering"})
+    assert renamed.status_code == 200 and renamed.json()["sections"] == ["Engineering", "Personal"]
+    assert (await api.get(f"/api/v1/agents/{created['id']}")).json()["section"] == "Engineering"
+
+    removed = await api.post("/api/v1/agents/sidebar-sections/remove", json={"name": "Engineering"})
+    assert removed.status_code == 200 and removed.json()["sections"] == ["Personal"]
+    assert (await api.get(f"/api/v1/agents/{created['id']}")).json()["section"] is None

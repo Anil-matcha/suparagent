@@ -46,6 +46,10 @@ if __name__ == "__main__":
         from app.checkback_mcp_server import main as checkback_mcp
         sys.argv = [sys.argv[0], *sys.argv[2:]]
         sys.exit(checkback_mcp())
+    if sys.argv[1:2] == ["--data-mcp"]:
+        from app.data_mcp_server import main as data_mcp
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        sys.exit(data_mcp())
     if sys.argv[1:2] == ["--composio-mcp"]:
         from app.composio_mcp_server import main as composio_mcp
         sys.argv = [sys.argv[0], *sys.argv[2:]]

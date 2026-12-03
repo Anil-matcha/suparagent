@@ -26,6 +26,8 @@ dependencies = [
     "openpyxl>=3.1.5",
     "faster-whisper>=1.2.1",
     "av>=14,<19",
+    "duckdb>=2.0.1",
+    "vl-convert-python>=1.7",
 ]
 
 [project.optional-dependencies]

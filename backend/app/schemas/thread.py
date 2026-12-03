@@ -20,17 +20,23 @@ class ThreadCreateRequest(BaseModel):
     # current instructions and approval mode. The provider defaults to the
     # agent's engine; an explicit provider overrides it for this conversation.
     agent_id: int | None = None
+    pinned: bool = False
+    folder_id: str | None = Field(default=None, max_length=64)
 
 
 class ThreadUpdateRequest(BaseModel):
-    """Rename, archive and/or change the model or reasoning effort. Send at least one field.
-    `model` takes an explicit null to follow the agent's model (on the same
+    """Rename, archive, pin, move to a folder, close, snooze and/or change the model or reasoning effort.
+    Send at least one field. `model` takes an explicit null to follow the agent's model (on the same
     engine), otherwise the engine default. The engine stays the one the
     conversation started on. `effort` takes an explicit null to use the
     model's default reasoning effort."""
 
     title: str | None = Field(default=None, max_length=200)
     archived: bool | None = None
+    pinned: bool | None = None
+    folder_id: str | None = Field(default=None, max_length=64)
+    closed: bool | None = None
+    snoozed_until: datetime | None = None
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=64)
 
@@ -46,9 +52,33 @@ class ThreadUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _something_to_change(self):
-        if self.title is None and self.archived is None and "model" not in self.model_fields_set and "effort" not in self.model_fields_set:
-            raise ValueError("send a title, archived, model, effort, or several")
+        if (
+            self.title is None
+            and self.archived is None
+            and self.pinned is None
+            and self.closed is None
+            and "folder_id" not in self.model_fields_set
+            and "snoozed_until" not in self.model_fields_set
+            and "model" not in self.model_fields_set
+            and "effort" not in self.model_fields_set
+        ):
+            raise ValueError("send a title, archived, pinned, folder_id, closed, snoozed_until, model, effort, or several")
+        for non_null in ("pinned", "closed", "archived"):
+            if non_null in self.model_fields_set and getattr(self, non_null) is None:
+                raise ValueError(f"{non_null} cannot be null")
         return self
+
+
+class ThreadBulkDeleteRequest(BaseModel):
+    thread_ids: list[int] = Field(min_length=1, max_length=200)
+    scope: Literal["all", "closed"] = "all"
+
+
+class ThreadBulkDeleteResponse(BaseModel):
+    deleted_ids: list[int]
+    busy_ids: list[int]
+    missing_ids: list[int]
+    not_closed_ids: list[int]
 
 
 class ThreadResponse(BaseModel):
@@ -76,9 +106,22 @@ class ThreadResponse(BaseModel):
     session_state: str
     # The seq of the thread's newest stored event.
     last_seq: int
+    last_read_seq: int = 0
+    pinned: bool = False
+    folder_id: str | None = None
+    closed_at: datetime | None = None
+    snoozed_until: datetime | None = None
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    is_working: bool = False
+    is_waiting: bool = False
+    waiting_kind: str | None = None
+    pending_approvals_count: int = 0
+    waiting_for_teammates: bool = False
+    open_asks_count: int = 0
+    has_unread: bool = False
+    active_turn_started_at: datetime | None = None
 
 
 class TurnResponse(BaseModel):

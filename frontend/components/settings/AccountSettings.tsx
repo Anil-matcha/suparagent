@@ -3,6 +3,7 @@
 import { DesktopAccountSection } from "@/components/DesktopAccountSection";
 import { HostedWorkspaceCard } from "@/components/HostedWorkspaceCard";
 import { ConnectedWorkspacesSettings } from "./ConnectedWorkspacesSettings";
+import { AlwaysOnSection } from "./AlwaysOnSection";
 import { WorkspaceBackupSettings } from "./WorkspaceBackupSettings";
 import { DesktopPermissions } from "@/components/DesktopPermissions";
 import { DevicesSection } from "@/components/DevicesSection";
@@ -21,6 +22,7 @@ export function AccountSettings() {
       {fullAccess && <DesktopAccountSection />}
       {fullAccess && <HostedWorkspaceCard />}
       {fullAccess && <ConnectedWorkspacesSettings />}
+      {fullAccess && <AlwaysOnSection />}
       <span id="setting-account-reset" className="sr-only" />
       <span id="setting-account-delete" className="sr-only" />
     </div>
