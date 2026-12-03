@@ -14,7 +14,7 @@ There are three ways to run it. All use the same server, the same settings and t
 For a single-command setup on Ubuntu 22.04/24.04 (checks CPU, RAM, disk, ports, DNS, and Docker first):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Anil-matcha/open-duet/main/deploy/install.sh | sudo sh -s -- --domain agents.example.com --cloud-home
+curl -fsSL https://raw.githubusercontent.com/Anil-matcha/suparagent/main/deploy/install.sh | sudo sh -s -- --domain agents.example.com --cloud-home
 ```
 
 `install.sh` validates `--domain`, `--dir` and `--engines`, refuses to switch an existing checkout to a different repository, and builds and runs whatever repository it installs from as root. It installs from `INSTALL_REPO_URL` (default shown in the script); confirm that is the repository you intend, and prefer reading the script before piping it to `sh`. `update.sh` stops if its backup fails (override with `UPDATE_SKIP_BACKUP=1`).

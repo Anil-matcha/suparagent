@@ -2,15 +2,15 @@
 # Suparagent on a Linux VPS: runs preflight checks and installs Suparagent + Caddy HTTPS (always-on 24/7).
 # Running it again repairs or updates configuration without touching existing data or encryption keys.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Anil-matcha/open-duet/main/deploy/install.sh | sudo sh -s -- --domain agents.example.com
-#   (open-duet is the repository this script was written against; the desktop checkout is named open-dots.
-#    Confirm which repository you mean to run as root before using it, or set INSTALL_REPO_URL.)
+#   curl -fsSL https://raw.githubusercontent.com/Anil-matcha/suparagent/main/deploy/install.sh | sudo sh -s -- --domain agents.example.com
+#   (The script builds and runs whatever repository it installs from, as root. Read it before piping it to sh,
+#    or set INSTALL_REPO_URL to a repository you trust.)
 #   ... | sudo sh -s -- --check --domain agents.example.com
 #   ... | sudo sh -s -- --uninstall
 set -eu
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/suparagent}"
-REPO_URL="${INSTALL_REPO_URL:-https://github.com/Anil-matcha/open-duet.git}"
+REPO_URL="${INSTALL_REPO_URL:-https://github.com/Anil-matcha/suparagent.git}"
 BRANCH="${INSTALL_BRANCH:-main}"
 MIN_CPUS=2
 MIN_MEMORY_MB=3500
