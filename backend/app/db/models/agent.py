@@ -121,6 +121,9 @@ class Agent(Base):
     reply_style: Mapped[str] = mapped_column(String(24), nullable=False, default="default", server_default="default")
     check_work: Mapped[dict | None] = mapped_column(JSONValue, nullable=True)
     cache_keep_warm: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Owner opt-in: when a turn stops because the engine went quiet, ran out of time or hit its length limit, the
+    # conversation continues by itself, a few times at most (app/services/auto_continue.py). Off by default.
+    auto_continue: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=expression.false())
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime, server_default=func.now(), nullable=False
     )

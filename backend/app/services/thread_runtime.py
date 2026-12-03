@@ -32,6 +32,7 @@ from app.db.models import Room
 from app.db.transactions import begin_write
 from app.services import side_jobs, speaker
 from app.services.memory_bridge import MemoryBridge
+from app.services import auto_continue
 from app.services.checkback_bridge import CheckbackBridge, offered as checkback_offered
 from app.services.pages_bridge import PagesBridge
 from app.services.composio_bridge import ComposioBridge, accounts_for, apps_for
@@ -1513,6 +1514,7 @@ class ThreadRuntime:
             self.hub.notify(run.thread_id)
             # After the run is gone, so a retry is never refused as running.
             self.notices.spawn(self.notices.after_turn(run, outcome))
+            self.notices.spawn(auto_continue.after_turn(self, run, outcome))
 
     async def _run_check_work(self, run: ActiveRun, outcome: TurnOutcome) -> None:
         """Bounded post-turn verification using a designated checker agent (single pass, non-blocking)."""

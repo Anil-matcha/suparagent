@@ -464,3 +464,17 @@ test('a check-back is one card that later events with the same id replace where 
   // A card with no id is ignored, never shown half-empty.
   assert.equal(applyEvent(t, ev('card.check_back', { status: 'pending' }, null)).items.length, 2);
 });
+
+test('an automatic continue is one note that a later event with the same id replaces, and a note with no id is ignored', () => {
+  let t = emptyTranscript();
+  const note = (id, status, extra = {}) => ev('card.auto_continue', { id, status, n: 1, cap: 3, detail: null, ...extra }, null);
+  t = applyEvent(t, note('auto-5', 'continued'));
+  assert.deepEqual(t.items.map((i) => [i.kind, i.id, i.status, i.n, i.cap]), [['auto_continue', 'auto-5', 'continued', 1, 3]]);
+  const key = t.items[0].key;
+  t = applyEvent(t, note('auto-5', 'stopped', { n: 3, detail: 'Stopped continuing by itself after 3 tries. Press Continue to go on.' }));
+  assert.equal(t.items.length, 1);
+  assert.equal(t.items[0].key, key);
+  assert.equal(t.items[0].status, 'stopped');
+  assert.match(t.items[0].detail, /Press Continue/);
+  assert.equal(applyEvent(t, ev('card.auto_continue', { status: 'continued' }, null)).items.length, 1);
+});

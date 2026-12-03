@@ -24,7 +24,7 @@ PROFILE_FIELDS = (
     "approval_mode", "pinned", "memory_enabled", "recall_enabled", "memory_upkeep", "compaction_summary",
     "use_helper", "fallback_provider", "fallback_model", "connector_scopes", "connector_account_scopes",
     "connector_shares", "tool_scope", "tools_off", "outbound_policy", "reply_style", "check_work",
-    "cache_keep_warm",
+    "cache_keep_warm", "auto_continue",
 )
 
 

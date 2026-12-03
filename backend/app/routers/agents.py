@@ -465,6 +465,7 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
                 reply_style=payload.reply_style,
                 check_work=check_work,
                 cache_keep_warm=payload.cache_keep_warm,
+                auto_continue=payload.auto_continue,
                 make_lead=payload.make_lead,
             )
     except store.AgentNameTaken:
@@ -552,9 +553,12 @@ async def _apply_update(
             "reply_style",
             "check_work",
             "cache_keep_warm",
+            "auto_continue",
         )
         if field in payload.model_fields_set
     }
+    if changes.get("auto_continue") is None:
+        changes.pop("auto_continue", None)  # a switch, never null
     if "check_work" in changes:
         cw = changes["check_work"]
         changes["check_work"] = await _check_work_target(

@@ -429,3 +429,14 @@ async def test_unsupported_lead_creation_leaves_no_agent(api, sessions, owner):
     assert response.status_code == 409
     async with sessions() as db:
         assert not await db.scalar(select(Agent.id).where(Agent.owner_id == owner, Agent.name == 'Bad coordinator'))
+
+
+async def test_auto_continue_is_off_by_default_and_is_a_switch_that_never_goes_null(api):
+    made = await make(api)
+    assert made["auto_continue"] is False
+    on = await api.patch(f"/api/v1/agents/{made['id']}", json={"auto_continue": True})
+    assert on.status_code == 200 and on.json()["auto_continue"] is True
+    kept = await api.patch(f"/api/v1/agents/{made['id']}", json={"auto_continue": None, "title": "x"})
+    assert kept.status_code == 200 and kept.json()["auto_continue"] is True
+    off = await api.patch(f"/api/v1/agents/{made['id']}", json={"auto_continue": False})
+    assert off.json()["auto_continue"] is False

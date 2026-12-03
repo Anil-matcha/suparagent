@@ -580,6 +580,7 @@ export type Agent = {
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
   cache_keep_warm?: boolean | null;
+  auto_continue?: boolean;
   archived_at: string | null;
   created_at?: string;
   updated_at?: string;
@@ -645,6 +646,7 @@ export type AgentInput = {
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
   cache_keep_warm?: boolean | null;
+  auto_continue?: boolean;
   // Update only: connected apps this agent may read, {app: "read"}; null or {} for none.
   connector_scopes?: Record<string, string> | null;
   // Update only: exact connected account IDs this agent may use, keyed by app.

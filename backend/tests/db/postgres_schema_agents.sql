@@ -34,6 +34,7 @@ CREATE TABLE agent (
 	reply_style VARCHAR(24) DEFAULT 'default' NOT NULL,
 	check_work JSON,
 	cache_keep_warm BOOLEAN,
+	auto_continue BOOLEAN DEFAULT false NOT NULL,
 	created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
 	updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
 	PRIMARY KEY (id)
