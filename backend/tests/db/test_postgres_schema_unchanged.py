@@ -24,7 +24,7 @@ AGENT_TABLES = {"agent"}
 AGENT_REVISION_TABLES = {"agent_revision"}
 COMPUTER_TABLES = {"computer"}
 AUTH_TABLES = {"auth_owner", "auth_session", "auth_pairing_code"}
-TEAM_TABLES = {"team", "team_event", "agent_job", "agent_job_event", "agent_job_inbox", "team_setup_request"}
+TEAM_TABLES = {"team", "team_event", "agent_job", "agent_job_event", "agent_job_inbox", "team_setup_request", "department_meta"}
 ROOM_TABLES = {"room", "room_member", "room_dispatch", "room_webhook_receipt"}
 ROUTINE_TABLES = {
     "routine",

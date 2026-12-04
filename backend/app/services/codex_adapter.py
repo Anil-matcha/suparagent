@@ -252,6 +252,9 @@ class CodexAdapter:
         self._models: tuple[float, list[ModelOption]] | None = None
         self._active_turns: dict[int, "_CodexTurn"] = {}
 
+    async def refresh_models(self) -> None:
+        self._models = None
+
     def new_session_id(self) -> str:
         # The app's own id for the conversation's session; Codex's thread id
         # is learned on the first turn and kept in provider_state.

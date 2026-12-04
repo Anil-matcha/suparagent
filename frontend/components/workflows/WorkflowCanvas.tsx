@@ -457,8 +457,15 @@ export const INK_COLOR_LIST: { name: string; hex: string; label: string }[] = [
   { name: "green", hex: "#16a34a", label: "Green" },
 ];
 
+export function resolveCanvasInk(color?: string): string {
+  if (!color || color === "ink" || color.toLowerCase() === "#ffffff") {
+    return "var(--ink)";
+  }
+  return color;
+}
+
 export const CANVAS_COLOR_PALETTE: { name: string; hex: string; label: string }[] = [
-  { name: "ink", hex: "#ffffff", label: "White" },
+  { name: "ink", hex: "#ffffff", label: "Ink" },
   { name: "orange", hex: "#ff9412", label: "Orange" },
   { name: "peach", hex: "#f0a06a", label: "Peach" },
   { name: "red", hex: "#fd2f3b", label: "Red" },
@@ -495,7 +502,7 @@ function ShapeSurfaceSvg({
   dashed?: boolean;
 }) {
   const poly = SHAPE_POLYGONS[shape];
-  const strokeColor = color === "ink" ? "#ffffff" : color;
+  const strokeColor = resolveCanvasInk(color);
 
   if (poly) {
     return (
@@ -508,7 +515,7 @@ function ShapeSurfaceSvg({
       >
         <polygon
           points={poly}
-          fill="rgba(255,255,255,0.06)"
+          fill="color-mix(in srgb, var(--ink) 6%, transparent)"
           stroke={strokeColor}
           strokeWidth="2.5"
           strokeLinejoin="round"
@@ -528,7 +535,7 @@ function ShapeSurfaceSvg({
         )}
         style={{
           borderColor: strokeColor,
-          backgroundColor: "rgba(255,255,255,0.06)",
+          backgroundColor: "color-mix(in srgb, var(--ink) 6%, transparent)",
         }}
       />
     );
@@ -543,7 +550,7 @@ function ShapeSurfaceSvg({
         )}
         style={{
           borderColor: strokeColor,
-          backgroundColor: "rgba(255,255,255,0.06)",
+          backgroundColor: "color-mix(in srgb, var(--ink) 6%, transparent)",
         }}
       />
     );
@@ -557,7 +564,7 @@ function ShapeSurfaceSvg({
       )}
       style={{
         borderColor: strokeColor,
-        backgroundColor: "rgba(255,255,255,0.06)",
+        backgroundColor: "color-mix(in srgb, var(--ink) 6%, transparent)",
       }}
     />
   );
@@ -592,8 +599,8 @@ function DrawArt({ color = "#ffffff", eraser = false }: { color?: string; eraser
       aria-hidden="true"
     >
       <polygon points="12,2 15.5,8 8.5,8" fill="#f59e0b" />
-      <polygon points="12,2 13.5,4.5 10.5,4.5" fill="#18181b" />
-      <rect x="8.5" y="8" width="7" height="14" rx="0.5" fill={color || "#ffffff"} />
+      <polygon points="12,2 13.5,4.5 10.5,4.5" fill="var(--ink)" />
+      <rect x="8.5" y="8" width="7" height="14" rx="0.5" fill={resolveCanvasInk(color)} stroke="var(--line)" strokeWidth="0.6" />
       <rect x="10.8" y="8" width="2.4" height="14" fill="rgba(0,0,0,0.15)" />
     </svg>
   );
@@ -641,13 +648,13 @@ function ShapesArt({
       <rect fill="#52525b" x="6" y="14" width="22" height="22" rx="4" />
       <circle fill="#71717a" cx="34" cy="28" r="10" />
       <rect
-        fill={color}
+        fill={resolveCanvasInk(color)}
         x="16"
         y="8"
         width="22"
         height="22"
         rx="4"
-        stroke="#18181b"
+        stroke="var(--line)"
         strokeWidth="1.5"
       />
     </svg>
@@ -2234,29 +2241,29 @@ export function WorkflowCanvas({
   }, [runs, selectedRunId, liveRun]);
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-[#0b0c0e] text-zinc-100 select-none overflow-hidden font-sans">
+    <div className="fixed inset-y-0 left-12 right-0 z-40 flex flex-col bg-app text-ink select-none overflow-hidden font-sans">
       {/* Top Floating Completion Notice */}
       {executionNotice && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-emerald-950/95 border border-emerald-500/80 text-emerald-300 px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl z-50 animate-in fade-in slide-in-from-top duration-200">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-emerald-50/95 border border-emerald-500/70 text-emerald-800 dark:bg-emerald-950/95 dark:border-emerald-500/80 dark:text-emerald-300 px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl z-50 animate-in fade-in slide-in-from-top duration-200">
           <CheckCircle2 size={15} />
           <span>{executionNotice}</span>
         </div>
       )}
 
       {/* Top Navigation Bar */}
-      <header className="h-14 border-b border-zinc-800/80 bg-[#101116]/95 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-50">
+      <header className="h-14 border-b border-line/80 bg-surface/95 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-50">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted hover:text-ink hover:bg-hover transition-colors"
             title="Return to conversation"
           >
             <ArrowLeft size={16} />
             <span>Chat</span>
           </button>
 
-          <div className="h-4 w-px bg-zinc-800" />
+          <div className="h-4 w-px bg-hover" />
 
           {/* Workflow Title Switcher */}
           <div className="relative">
@@ -2283,23 +2290,23 @@ export function WorkflowCanvas({
                     setEditingTitle(false);
                   }
                 }}
-                className="bg-zinc-900 border border-zinc-700 rounded-md px-2 py-0.5 text-sm font-semibold text-white focus:outline-none focus:ring-1 focus:ring-accent"
+                className="bg-raised border border-line rounded-md px-2 py-0.5 text-sm font-semibold text-ink focus:outline-none focus:ring-1 focus:ring-accent"
               />
             ) : (
               <button
                 type="button"
                 onClick={() => setShowWorkflowMenu(!showWorkflowMenu)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-semibold text-zinc-100 hover:bg-zinc-800/80 transition-colors"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-semibold text-ink hover:bg-hover transition-colors"
               >
                 <span>{workflow.name}</span>
-                <ChevronDown size={14} className="text-zinc-400" />
+                <ChevronDown size={14} className="text-muted" />
               </button>
             )}
 
             {/* Switcher Dropdown */}
             {showWorkflowMenu && (
-              <div className="absolute top-full left-0 mt-1 w-64 rounded-xl border border-zinc-800 bg-zinc-900/98 shadow-2xl backdrop-blur-md p-1.5 z-50">
-                <div className="px-2 py-1 text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
+              <div className="absolute top-full left-0 mt-1 w-64 rounded-xl border border-line bg-raised/98 shadow-2xl backdrop-blur-md p-1.5 z-50">
+                <div className="px-2 py-1 text-[10px] font-bold text-faint uppercase tracking-wider">
                   Workflows
                 </div>
                 <div className="max-h-56 overflow-y-auto space-y-0.5">
@@ -2314,8 +2321,8 @@ export function WorkflowCanvas({
                       className={cn(
                         "w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between",
                         wf.id === workflow.id
-                          ? "bg-zinc-800 text-white font-medium"
-                          : "text-zinc-300 hover:bg-zinc-800/60"
+                          ? "bg-hover text-ink font-medium"
+                          : "text-ink/85 hover:bg-hover/70"
                       )}
                     >
                       <span className="truncate">{wf.name}</span>
@@ -2323,14 +2330,14 @@ export function WorkflowCanvas({
                     </button>
                   ))}
                 </div>
-                <div className="h-px bg-zinc-800 my-1" />
+                <div className="h-px bg-hover my-1" />
                 <button
                   type="button"
                   onClick={() => {
                     setShowWorkflowMenu(false);
                     onCreateWorkflow();
                   }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-accent hover:bg-zinc-800/80 flex items-center gap-1.5"
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-accent hover:bg-hover flex items-center gap-1.5"
                 >
                   <Plus size={14} />
                   <span>New workflow</span>
@@ -2348,13 +2355,13 @@ export function WorkflowCanvas({
             className={cn(
               "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors",
               historyDrawerOpen
-                ? "bg-zinc-800 text-white border-zinc-700"
-                : "text-zinc-300 border-zinc-800 hover:bg-zinc-800/60 hover:text-white"
+                ? "bg-hover text-ink border-line"
+                : "text-ink/85 border-line hover:bg-hover/70 hover:text-ink"
             )}
           >
             <History size={14} />
             <span>History</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-zinc-800 text-[10px] text-zinc-400 font-bold border border-zinc-700">
+            <span className="px-1.5 py-0.2 rounded-full bg-hover text-[10px] text-muted font-bold border border-line">
               {runs.length}
             </span>
           </button>
@@ -2363,12 +2370,12 @@ export function WorkflowCanvas({
             type="button"
             disabled={isExecutingWorkflow}
             onClick={handleTriggerFullRun}
-            className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-100 shadow-md transition-all active:scale-95 disabled:opacity-50"
+            className="flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold bg-ink text-app hover:opacity-90 shadow-md transition-all active:scale-95 disabled:opacity-50"
           >
             {isExecutingWorkflow ? (
-              <span className="w-3.5 h-3.5 border-2 border-zinc-950 border-t-transparent rounded-full animate-spin" />
+              <span className="w-3.5 h-3.5 border-2 border-app border-t-transparent rounded-full animate-spin" />
             ) : (
-              <Play size={13} className="fill-zinc-950" />
+              <Play size={13} className="fill-current" />
             )}
             <span>{isExecutingWorkflow ? "Running..." : "Run workflow"}</span>
           </button>
@@ -2393,15 +2400,15 @@ export function WorkflowCanvas({
             : "cursor-default"
         )}
         style={{
-          backgroundColor: "#0d0e12",
-          backgroundImage: `radial-gradient(circle, rgba(255, 255, 255, 0.08) 1.2px, transparent 1.2px)`,
+          backgroundColor: "var(--bg-app)",
+          backgroundImage: `radial-gradient(circle, color-mix(in srgb, var(--ink-muted) 26%, transparent) 1.2px, transparent 1.2px)`,
           backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
         {/* Left Section Pill Badge (Benchmark style) */}
-        <div className="absolute top-4 left-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16171d]/90 border border-zinc-800 text-xs font-semibold text-zinc-300 shadow-xl backdrop-blur-md">
-          <GitBranch size={13} className="text-zinc-400" />
+        <div className="absolute top-4 left-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-raised/90 border border-line text-xs font-semibold text-ink/85 shadow-xl backdrop-blur-md">
+          <GitBranch size={13} className="text-muted" />
           <span>Workflows</span>
         </div>
 
@@ -2463,7 +2470,7 @@ export function WorkflowCanvas({
                 targetId: string,
                 port: "out" | "true" | "false" | "approve" | "reject",
                 targetPort: "text" | "image" | "file" = "text",
-                color: string = "rgba(255, 255, 255, 0.35)"
+                color: string = "color-mix(in srgb, var(--ink-muted) 55%, transparent)"
               ) => {
                 const targetStep = effectiveSteps.find((s) => s.id === targetId);
                 if (
@@ -2570,7 +2577,7 @@ export function WorkflowCanvas({
                 step.next_step_id
               ) {
                 elements.push(
-                  renderWire(step.next_step_id, "out", step.target_port || "text", "rgba(255, 255, 255, 0.35)")
+                  renderWire(step.next_step_id, "out", step.target_port || "text", "color-mix(in srgb, var(--ink-muted) 55%, transparent)")
                 );
               }
               if (step.type === "condition") {
@@ -2621,7 +2628,7 @@ export function WorkflowCanvas({
                 ? "#ef4444"
                 : isValid
                 ? "#10b981"
-                : "rgba(255, 255, 255, 0.4)";
+                : "color-mix(in srgb, var(--ink-muted) 60%, transparent)";
 
               return (
                 <path
@@ -2641,7 +2648,7 @@ export function WorkflowCanvas({
                 key={st.id}
                 d={st.points.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ")}
                 fill="none"
-                stroke={st.color || "#a855f7"}
+                stroke={st.color ? resolveCanvasInk(st.color) : "#a855f7"}
                 strokeWidth={3}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -2651,7 +2658,7 @@ export function WorkflowCanvas({
               <path
                 d={currentStroke.points.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ")}
                 fill="none"
-                stroke={currentStroke.color || "#a855f7"}
+                stroke={currentStroke.color ? resolveCanvasInk(currentStroke.color) : "#a855f7"}
                 strokeWidth={3}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -2688,7 +2695,7 @@ export function WorkflowCanvas({
                     left: `${midX}px`,
                     top: `${midY}px`,
                   }}
-                  className="absolute pointer-events-none -translate-x-1/2 -translate-y-1/2 px-3 py-1 rounded-full bg-[#18181b] border border-red-500/90 shadow-xl shadow-black/80 text-red-400 text-xs font-medium whitespace-nowrap z-50 select-none animate-in fade-in zoom-in-95 duration-100 flex items-center justify-center"
+                  className="absolute pointer-events-none -translate-x-1/2 -translate-y-1/2 px-3 py-1 rounded-full bg-raised border border-red-500/90 shadow-xl shadow-black/80 text-red-600 dark:text-red-400 text-xs font-medium whitespace-nowrap z-50 select-none animate-in fade-in zoom-in-95 duration-100 flex items-center justify-center"
                 >
                   {draggingWire.validationResult.error}
                 </div>
@@ -2785,28 +2792,28 @@ export function WorkflowCanvas({
                     ? "rounded-none border-0 shadow-none p-0 bg-transparent backdrop-blur-none flex items-center justify-center select-none"
                     : step.type === "section"
                     ? (step.color === "amber"
-                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-amber-950/20 border-amber-600/50 border-dashed text-amber-200 z-0"
+                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-amber-500/10 border-amber-500/50 border-dashed text-amber-900 dark:text-amber-200 z-0"
                         : step.color === "emerald"
-                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-emerald-950/20 border-emerald-600/50 border-dashed text-emerald-200 z-0"
+                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-emerald-500/10 border-emerald-500/50 border-dashed text-emerald-900 dark:text-emerald-200 z-0"
                         : step.color === "blue"
-                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-blue-950/20 border-blue-600/50 border-dashed text-blue-200 z-0"
+                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-blue-500/10 border-blue-500/50 border-dashed text-blue-900 dark:text-blue-200 z-0"
                         : step.color === "purple"
-                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-purple-950/20 border-purple-600/50 border-dashed text-purple-200 z-0"
-                        : "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-zinc-900/30 border-zinc-700/60 border-dashed text-zinc-200 z-0")
+                        ? "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-purple-500/10 border-purple-500/50 border-dashed text-purple-900 dark:text-purple-200 z-0"
+                        : "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-inset/50 border-line border-dashed text-ink z-0")
                     : step.type === "text"
-                    ? "rounded-2xl border border-transparent hover:border-zinc-700/50 p-2 shadow-none backdrop-blur-none z-10 flex flex-col gap-3"
-                    : "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-[#16171d] z-10",
+                    ? "rounded-2xl border border-transparent hover:border-line p-2 shadow-none backdrop-blur-none z-10 flex flex-col gap-3"
+                    : "rounded-2xl border shadow-2xl backdrop-blur-md p-4 flex flex-col gap-3 bg-raised z-10",
                   isSelected
                     ? step.type === "note"
                       ? "ring-2 ring-black/30"
-                      : "border-zinc-300 ring-2 ring-zinc-300/20"
+                      : "border-ink ring-2 ring-ink/15"
                     : isRunningThis
                     ? "border-purple-500 shadow-purple-500/20 ring-2 ring-purple-500/30 animate-pulse"
                     : isTargetSnapped
                     ? "border-emerald-400 ring-2 ring-emerald-400/40"
                     : step.type === "note" || step.type === "shape" || step.type === "section" || step.type === "text"
                     ? ""
-                    : "border-zinc-800/90 hover:border-zinc-700/80",
+                    : "border-line hover:border-muted/50",
                   pulsingNodeId === step.id && "ring-4 ring-purple-400 shadow-xl shadow-purple-500/50 scale-[1.03]"
                 )}
                 style={{
@@ -2849,35 +2856,35 @@ export function WorkflowCanvas({
               >
                 {/* Node Category Indicator above the card for standard flow nodes */}
                 {step.type !== "note" && step.type !== "shape" && step.type !== "section" && step.type !== "text" && (
-                  <div className="absolute -top-5 left-1 flex items-center gap-1.5 text-zinc-400 font-medium text-[11px] select-none pointer-events-none">
+                  <div className="absolute -top-5 left-1 flex items-center gap-1.5 text-muted font-medium text-[11px] select-none pointer-events-none">
                     {step.type === "trigger" ? (
                       <>
-                        <Zap size={11} className="text-amber-400 fill-amber-400" />
+                        <Zap size={11} className="text-amber-600 dark:text-amber-400 fill-amber-400" />
                         <span>Trigger</span>
                       </>
                     ) : step.type === "llm" ? (
                       <>
-                        <Sparkles size={11} className="text-purple-400" />
+                        <Sparkles size={11} className="text-purple-600 dark:text-purple-400" />
                         <span>LLM</span>
                       </>
                     ) : step.type === "agent" || step.type === "action" ? (
                       <>
-                        <Bot size={11} className="text-blue-400" />
+                        <Bot size={11} className="text-blue-600 dark:text-blue-400" />
                         <span>Agent</span>
                       </>
                     ) : step.type === "condition" ? (
                       <>
-                        <GitBranch size={11} className="text-amber-400" />
+                        <GitBranch size={11} className="text-amber-600 dark:text-amber-400" />
                         <span>Condition</span>
                       </>
                     ) : step.type === "approval" ? (
                       <>
-                        <ShieldAlert size={11} className="text-rose-400" />
+                        <ShieldAlert size={11} className="text-rose-600 dark:text-rose-400" />
                         <span>Approval</span>
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 size={11} className="text-emerald-400" />
+                        <CheckCircle2 size={11} className="text-emerald-600 dark:text-emerald-400" />
                         <span>End</span>
                       </>
                     )}
@@ -2887,7 +2894,7 @@ export function WorkflowCanvas({
                 {/* Floating Action Bar above selected Note Node (Matching benchmark Note toolbar) */}
                 {isSelected && step.type === "note" && (
                   <div
-                    className="absolute -top-12 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#18181b]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-50 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
+                    className="absolute -top-12 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-raised/95 border border-line shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-50 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
                     onPointerDown={(e) => e.stopPropagation()}
                   >
                     {/* Tone Dropdown */}
@@ -2902,7 +2909,7 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "tone" }
                           )
                         }
-                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-zinc-800 text-zinc-300 transition-colors"
+                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-hover text-ink/85 transition-colors"
                         title="Pick note paper tone"
                       >
                         <span
@@ -2912,10 +2919,10 @@ export function WorkflowCanvas({
                               NOTE_TONE_CONFIG[step.tone || "orange"]?.preview || "#f97316",
                           }}
                         />
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openNoteMenu?.id === step.id && openNoteMenu.type === "tone" && (
-                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
+                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-raised border border-line shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
                           {Object.entries(NOTE_TONE_CONFIG).map(([toneKey, cfg]) => (
                             <button
                               key={toneKey}
@@ -2931,7 +2938,7 @@ export function WorkflowCanvas({
                               className={cn(
                                 "w-5 h-5 rounded-full transition-transform hover:scale-115",
                                 (step.tone || "orange") === toneKey
-                                  ? "ring-2 ring-white ring-offset-2 ring-offset-[#18181b] scale-110"
+                                  ? "ring-2 ring-ink ring-offset-2 ring-offset-raised scale-110"
                                   : ""
                               )}
                               style={{ backgroundColor: cfg.preview }}
@@ -2954,7 +2961,7 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "ink" }
                           )
                         }
-                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-zinc-800 text-zinc-300 transition-colors"
+                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-hover text-ink/85 transition-colors"
                         title="Pick ink color"
                       >
                         <span
@@ -2964,10 +2971,10 @@ export function WorkflowCanvas({
                               step.ink || NOTE_TONE_CONFIG[step.tone || "orange"]?.ink || "#7c2d12",
                           }}
                         />
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openNoteMenu?.id === step.id && openNoteMenu.type === "ink" && (
-                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
+                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-raised border border-line shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
                           {INK_COLOR_LIST.map((c) => (
                             <button
                               key={c.name}
@@ -2979,10 +2986,10 @@ export function WorkflowCanvas({
                               className={cn(
                                 "w-5 h-5 rounded-full transition-transform hover:scale-115",
                                 (step.ink || NOTE_TONE_CONFIG[step.tone || "orange"]?.ink) === c.hex
-                                  ? "ring-2 ring-white ring-offset-2 ring-offset-[#18181b] scale-110"
+                                  ? "ring-2 ring-ink ring-offset-2 ring-offset-raised scale-110"
                                   : ""
                               )}
-                              style={{ backgroundColor: c.hex }}
+                              style={{ backgroundColor: resolveCanvasInk(c.hex) }}
                               title={c.label}
                             />
                           ))}
@@ -2990,7 +2997,7 @@ export function WorkflowCanvas({
                       )}
                     </div>
 
-                    <div className="w-[1px] h-3.5 bg-zinc-700/80 mx-0.5" />
+                    <div className="w-[1px] h-3.5 bg-line mx-0.5" />
 
                     {/* Font Dropdown */}
                     <div className="relative">
@@ -3004,16 +3011,16 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "font" }
                           )
                         }
-                        className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-zinc-800 text-zinc-300 font-medium text-xs transition-colors"
+                        className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-hover text-ink/85 font-medium text-xs transition-colors"
                         title="Font family"
                       >
                         <span>
                           {step.font === "mono" ? "Mono" : step.font === "serif" ? "Serif" : "Aa"}
                         </span>
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openNoteMenu?.id === step.id && openNoteMenu.type === "font" && (
-                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex flex-col gap-0.5 min-w-[90px] animate-in fade-in duration-100">
+                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1 rounded-xl bg-raised border border-line shadow-2xl z-50 flex flex-col gap-0.5 min-w-[90px] animate-in fade-in duration-100">
                           <button
                             type="button"
                             onClick={() => {
@@ -3021,8 +3028,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "px-2 py-1 text-left rounded-lg text-xs font-sans hover:bg-zinc-800 text-zinc-200",
-                              (!step.font || step.font === "sans") && "bg-zinc-800 font-bold"
+                              "px-2 py-1 text-left rounded-lg text-xs font-sans hover:bg-hover text-ink",
+                              (!step.font || step.font === "sans") && "bg-hover font-bold"
                             )}
                           >
                             Sans (Aa)
@@ -3034,8 +3041,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "px-2 py-1 text-left rounded-lg text-xs font-mono hover:bg-zinc-800 text-zinc-200",
-                              step.font === "mono" && "bg-zinc-800 font-bold"
+                              "px-2 py-1 text-left rounded-lg text-xs font-mono hover:bg-hover text-ink",
+                              step.font === "mono" && "bg-hover font-bold"
                             )}
                           >
                             Mono
@@ -3047,8 +3054,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "px-2 py-1 text-left rounded-lg text-xs font-serif hover:bg-zinc-800 text-zinc-200",
-                              step.font === "serif" && "bg-zinc-800 font-bold"
+                              "px-2 py-1 text-left rounded-lg text-xs font-serif hover:bg-hover text-ink",
+                              step.font === "serif" && "bg-hover font-bold"
                             )}
                           >
                             Serif
@@ -3069,14 +3076,14 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "size" }
                           )
                         }
-                        className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-zinc-800 text-zinc-300 font-medium text-xs transition-colors"
+                        className="flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-hover text-ink/85 font-medium text-xs transition-colors"
                         title="Font size"
                       >
                         <span>{step.size || 18}px</span>
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openNoteMenu?.id === step.id && openNoteMenu.type === "size" && (
-                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex flex-col gap-0.5 min-w-[80px] animate-in fade-in duration-100">
+                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1 rounded-xl bg-raised border border-line shadow-2xl z-50 flex flex-col gap-0.5 min-w-[80px] animate-in fade-in duration-100">
                           {[14, 18, 24, 32].map((sz) => (
                             <button
                               key={sz}
@@ -3086,8 +3093,8 @@ export function WorkflowCanvas({
                                 setOpenNoteMenu(null);
                               }}
                               className={cn(
-                                "px-2 py-1 text-left rounded-lg text-xs hover:bg-zinc-800 text-zinc-200",
-                                (step.size || 18) === sz && "bg-zinc-800 font-bold"
+                                "px-2 py-1 text-left rounded-lg text-xs hover:bg-hover text-ink",
+                                (step.size || 18) === sz && "bg-hover font-bold"
                               )}
                             >
                               {sz}px
@@ -3109,7 +3116,7 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "align" }
                           )
                         }
-                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-zinc-800 text-zinc-300 transition-colors"
+                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-hover text-ink/85 transition-colors"
                         title="Text alignment"
                       >
                         {step.align === "center" ? (
@@ -3121,10 +3128,10 @@ export function WorkflowCanvas({
                         ) : (
                           <AlignLeft size={13} />
                         )}
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openNoteMenu?.id === step.id && openNoteMenu.type === "align" && (
-                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex items-center gap-1 animate-in fade-in duration-100">
+                        <div className="popover-dropdown absolute top-full mt-2 left-0 p-1 rounded-xl bg-raised border border-line shadow-2xl z-50 flex items-center gap-1 animate-in fade-in duration-100">
                           <button
                             type="button"
                             onClick={() => {
@@ -3132,8 +3139,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-200",
-                              (!step.align || step.align === "left") && "bg-zinc-800"
+                              "p-1.5 rounded-lg hover:bg-hover text-ink",
+                              (!step.align || step.align === "left") && "bg-hover"
                             )}
                             title="Left"
                           >
@@ -3146,8 +3153,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-200",
-                              step.align === "center" && "bg-zinc-800"
+                              "p-1.5 rounded-lg hover:bg-hover text-ink",
+                              step.align === "center" && "bg-hover"
                             )}
                             title="Center"
                           >
@@ -3160,8 +3167,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-200",
-                              step.align === "right" && "bg-zinc-800"
+                              "p-1.5 rounded-lg hover:bg-hover text-ink",
+                              step.align === "right" && "bg-hover"
                             )}
                             title="Right"
                           >
@@ -3174,8 +3181,8 @@ export function WorkflowCanvas({
                               setOpenNoteMenu(null);
                             }}
                             className={cn(
-                              "p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-200",
-                              step.align === "justify" && "bg-zinc-800"
+                              "p-1.5 rounded-lg hover:bg-hover text-ink",
+                              step.align === "justify" && "bg-hover"
                             )}
                             title="Justify"
                           >
@@ -3192,22 +3199,22 @@ export function WorkflowCanvas({
                       className={cn(
                         "px-2 py-1 rounded-lg font-bold text-xs transition-colors",
                         step.bold
-                          ? "bg-zinc-700 text-white"
-                          : "text-zinc-400 hover:text-white hover:bg-zinc-800"
+                          ? "bg-hover text-ink"
+                          : "text-muted hover:text-ink hover:bg-hover"
                       )}
                       title="Bold"
                     >
                       B
                     </button>
 
-                    <div className="w-[1px] h-3.5 bg-zinc-700/80 mx-0.5" />
+                    <div className="w-[1px] h-3.5 bg-line mx-0.5" />
 
                     {/* Duplicate */}
                     <button
                       type="button"
                       disabled={isLocked}
                       onClick={() => handleDuplicateStep(step.id)}
-                      className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors disabled:opacity-30"
+                      className="p-1.5 text-muted hover:text-ink rounded-lg hover:bg-hover transition-colors disabled:opacity-30"
                       title="Duplicate note"
                     >
                       <CopyPlus size={14} />
@@ -3220,8 +3227,8 @@ export function WorkflowCanvas({
                       className={cn(
                         "p-1.5 rounded-lg transition-colors",
                         isLocked
-                          ? "text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
-                          : "text-zinc-400 hover:text-white hover:bg-zinc-800"
+                          ? "text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
+                          : "text-muted hover:text-ink hover:bg-hover"
                       )}
                       title={isLocked ? "Unlock note" : "Lock note"}
                     >
@@ -3232,7 +3239,7 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => handleDeleteStep(step.id)}
-                      className="p-1.5 text-rose-400 hover:text-rose-300 rounded-lg hover:bg-zinc-800 transition-colors"
+                      className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:text-rose-300 rounded-lg hover:bg-hover transition-colors"
                       title="Delete note"
                     >
                       <Trash2 size={13} />
@@ -3243,7 +3250,7 @@ export function WorkflowCanvas({
                 {/* Floating Action Bar above selected Shape Node */}
                 {isSelected && step.type === "shape" && (
                   <div
-                    className="absolute -top-12 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#18181b]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-50 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
+                    className="absolute -top-12 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-raised/95 border border-line shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-50 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
                     onPointerDown={(e) => e.stopPropagation()}
                   >
                     {/* Shape Kind Dropdown */}
@@ -3257,14 +3264,14 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "kind" }
                           )
                         }
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-zinc-800 text-zinc-300 transition-colors capitalize font-medium"
+                        className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-hover text-ink/85 transition-colors capitalize font-medium"
                         title="Pick shape geometry"
                       >
                         <span>{step.shape || "rectangle"}</span>
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openShapeMenu?.id === step.id && openShapeMenu.type === "kind" && (
-                        <div className="absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex items-center gap-1 animate-in fade-in duration-100">
+                        <div className="absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-raised border border-line shadow-2xl z-50 flex items-center gap-1 animate-in fade-in duration-100">
                           {(
                             [
                               "rectangle",
@@ -3284,8 +3291,8 @@ export function WorkflowCanvas({
                                 setOpenShapeMenu(null);
                               }}
                               className={cn(
-                                "p-2 rounded-lg hover:bg-zinc-800 text-zinc-300 transition-all",
-                                (step.shape || "rectangle") === k && "bg-zinc-800 text-white"
+                                "p-2 rounded-lg hover:bg-hover text-ink/85 transition-all",
+                                (step.shape || "rectangle") === k && "bg-hover text-ink"
                               )}
                               title={k}
                             >
@@ -3327,17 +3334,17 @@ export function WorkflowCanvas({
                               : { id: step.id, type: "color" }
                           )
                         }
-                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-zinc-800 text-zinc-300 transition-colors"
+                        className="flex items-center gap-1 p-1 rounded-lg hover:bg-hover text-ink/85 transition-colors"
                         title="Pick shape outline color"
                       >
                         <span
-                          className="w-3.5 h-3.5 rounded-full border border-white/20"
-                          style={{ backgroundColor: step.color || "#ffffff" }}
+                          className="w-3.5 h-3.5 rounded-full border border-ink/20"
+                          style={{ backgroundColor: resolveCanvasInk(step.color) }}
                         />
-                        <ChevronDown size={11} className="text-zinc-500" />
+                        <ChevronDown size={11} className="text-faint" />
                       </button>
                       {openShapeMenu?.id === step.id && openShapeMenu.type === "color" && (
-                        <div className="absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
+                        <div className="absolute top-full mt-2 left-0 p-1.5 rounded-xl bg-raised border border-line shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
                           {CANVAS_COLOR_PALETTE.map((c) => (
                             <button
                               key={c.name}
@@ -3348,11 +3355,11 @@ export function WorkflowCanvas({
                               }}
                               className={cn(
                                 "w-5 h-5 rounded-full transition-transform hover:scale-115",
-                                (step.color || "#ffffff") === c.hex
-                                  ? "ring-2 ring-white ring-offset-2 ring-offset-[#18181b] scale-110"
+                                resolveCanvasInk(step.color) === resolveCanvasInk(c.hex)
+                                  ? "ring-2 ring-ink ring-offset-2 ring-offset-raised scale-110"
                                   : ""
                               )}
-                              style={{ backgroundColor: c.hex }}
+                              style={{ backgroundColor: resolveCanvasInk(c.hex) }}
                               title={c.label}
                             />
                           ))}
@@ -3360,14 +3367,14 @@ export function WorkflowCanvas({
                       )}
                     </div>
 
-                    <div className="w-[1px] h-3.5 bg-zinc-700/80 mx-0.5" />
+                    <div className="w-[1px] h-3.5 bg-line mx-0.5" />
 
                     {/* Duplicate */}
                     <button
                       type="button"
                       disabled={isLocked}
                       onClick={() => handleDuplicateStep(step.id)}
-                      className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors disabled:opacity-30"
+                      className="p-1.5 text-muted hover:text-ink rounded-lg hover:bg-hover transition-colors disabled:opacity-30"
                       title="Duplicate shape"
                     >
                       <CopyPlus size={14} />
@@ -3380,8 +3387,8 @@ export function WorkflowCanvas({
                       className={cn(
                         "p-1.5 rounded-lg transition-colors",
                         isLocked
-                          ? "text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
-                          : "text-zinc-400 hover:text-white hover:bg-zinc-800"
+                          ? "text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
+                          : "text-muted hover:text-ink hover:bg-hover"
                       )}
                       title={isLocked ? "Unlock shape" : "Lock shape"}
                     >
@@ -3392,7 +3399,7 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => handleDeleteStep(step.id)}
-                      className="p-1.5 text-rose-400 hover:text-rose-300 rounded-lg hover:bg-zinc-800 transition-colors"
+                      className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:text-rose-300 rounded-lg hover:bg-hover transition-colors"
                       title="Delete shape"
                     >
                       <Trash2 size={13} />
@@ -3403,27 +3410,27 @@ export function WorkflowCanvas({
                 {/* Floating Action Bar above selected standard flow node */}
                 {isSelected && step.type !== "note" && step.type !== "shape" && (
                   <div
-                    className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-[#1a1b22] border border-zinc-700 rounded-xl px-2 py-1 shadow-2xl z-30 select-none animate-in fade-in slide-in-from-bottom-2 duration-150"
+                    className="absolute -top-11 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-raised border border-line rounded-xl px-2 py-1 shadow-2xl z-30 select-none animate-in fade-in slide-in-from-bottom-2 duration-150"
                     onPointerDown={(e) => e.stopPropagation()}
                   >
                     <button
                       type="button"
                       disabled={isLocked}
                       onClick={() => handleDuplicateStep(step.id)}
-                      className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
+                      className="p-1.5 text-muted hover:text-ink rounded-lg hover:bg-hover transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
                       title="Duplicate node"
                     >
                       <CopyPlus size={14} />
                     </button>
-                    <div className="w-[1px] h-3 bg-zinc-700/60 mx-0.5" />
+                    <div className="w-[1px] h-3 bg-line mx-0.5" />
                     <button
                       type="button"
                       onClick={() => handleToggleLock(step.id)}
                       className={cn(
                         "p-1.5 rounded-lg transition-colors",
                         isLocked
-                          ? "text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
-                          : "text-zinc-400 hover:text-white hover:bg-zinc-800"
+                          ? "text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
+                          : "text-muted hover:text-ink hover:bg-hover"
                       )}
                       title={isLocked ? "Unlock node" : "Lock node"}
                     >
@@ -3432,7 +3439,7 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => handleDeleteStep(step.id)}
-                      className="p-1.5 text-rose-400 hover:text-rose-300 rounded-lg hover:bg-zinc-800 transition-colors"
+                      className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:text-rose-300 rounded-lg hover:bg-hover transition-colors"
                       title="Delete node"
                     >
                       <Trash2 size={13} />
@@ -3456,7 +3463,7 @@ export function WorkflowCanvas({
                       height="15"
                       viewBox="0 0 15 15"
                       fill="none"
-                      className="text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)] transition-transform group-hover/resize:scale-110"
+                      className="text-muted group-hover/resize:text-ink transition-transform group-hover/resize:scale-110"
                     >
                       <path
                         d="M 2 13 C 7 13 13 7 13 2"
@@ -3514,16 +3521,16 @@ export function WorkflowCanvas({
                                 }
                               }}
                               className={cn(
-                                "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-[#18181b] border transition-all cursor-crosshair flex items-center justify-center z-20 text-[10px] font-mono font-bold select-none shadow-md",
+                                "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-raised border transition-all cursor-crosshair flex items-center justify-center z-20 text-[10px] font-mono font-bold select-none shadow-md",
                                 isInvalid
                                   ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                                   : isValid
-                                  ? "border-emerald-400 bg-emerald-950 text-emerald-300 scale-125 ring-4 ring-emerald-500/40 shadow-lg"
+                                  ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-300 scale-125 ring-4 ring-emerald-500/30 shadow-lg"
                                   : isReverseDraggingThis
-                                  ? "border-white bg-zinc-800 text-white scale-115"
+                                  ? "border-ink bg-hover text-ink scale-115"
                                   : incoming
-                                  ? "border-zinc-400 text-zinc-100 bg-zinc-800 hover:border-white hover:scale-115"
-                                  : "border-zinc-600/90 text-zinc-400 hover:border-white hover:text-white hover:scale-115 hover:bg-zinc-800"
+                                  ? "border-muted text-ink bg-hover hover:border-ink hover:scale-115"
+                                  : "border-line text-muted hover:border-ink hover:text-ink hover:scale-115 hover:bg-hover"
                               )}
                               title={
                                 incoming
@@ -3533,7 +3540,7 @@ export function WorkflowCanvas({
                             >
                               T
                               {isReverseDraggingThis && (
-                                <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border border-zinc-700 text-zinc-100 text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
+                                <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border border-line text-ink text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
                                   Text
                                 </div>
                               )}
@@ -3582,16 +3589,16 @@ export function WorkflowCanvas({
                                 }
                               }}
                               className={cn(
-                                "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-[#18181b] border transition-all cursor-crosshair flex items-center justify-center z-20 select-none shadow-md",
+                                "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-raised border transition-all cursor-crosshair flex items-center justify-center z-20 select-none shadow-md",
                                 isInvalid
                                   ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                                   : isValid
-                                  ? "border-emerald-400 bg-emerald-950 text-emerald-300 scale-125 ring-4 ring-emerald-500/40 shadow-lg"
+                                  ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-300 scale-125 ring-4 ring-emerald-500/30 shadow-lg"
                                   : isReverseDraggingThis
-                                  ? "border-white bg-zinc-800 text-white scale-115"
+                                  ? "border-ink bg-hover text-ink scale-115"
                                   : incoming
-                                  ? "border-zinc-400 text-zinc-100 bg-zinc-800 hover:border-white hover:scale-115"
-                                  : "border-zinc-600/90 text-zinc-400 hover:border-white hover:text-white hover:scale-115 hover:bg-zinc-800"
+                                  ? "border-muted text-ink bg-hover hover:border-ink hover:scale-115"
+                                  : "border-line text-muted hover:border-ink hover:text-ink hover:scale-115 hover:bg-hover"
                               )}
                               title={
                                 incoming
@@ -3601,7 +3608,7 @@ export function WorkflowCanvas({
                             >
                               <ImageIcon size={11} strokeWidth={2} />
                               {isReverseDraggingThis && (
-                                <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border border-zinc-700 text-zinc-100 text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
+                                <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border border-line text-ink text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
                                   Image
                                 </div>
                               )}
@@ -3650,16 +3657,16 @@ export function WorkflowCanvas({
                                 }
                               }}
                               className={cn(
-                                "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-[#18181b] border transition-all cursor-crosshair flex items-center justify-center z-20 select-none shadow-md",
+                                "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-raised border transition-all cursor-crosshair flex items-center justify-center z-20 select-none shadow-md",
                                 isInvalid
                                   ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                                   : isValid
-                                  ? "border-emerald-400 bg-emerald-950 text-emerald-300 scale-125 ring-4 ring-emerald-500/40 shadow-lg"
+                                  ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-300 scale-125 ring-4 ring-emerald-500/30 shadow-lg"
                                   : isReverseDraggingThis
-                                  ? "border-white bg-zinc-800 text-white scale-115"
+                                  ? "border-ink bg-hover text-ink scale-115"
                                   : incoming
-                                  ? "border-zinc-400 text-zinc-100 bg-zinc-800 hover:border-white hover:scale-115"
-                                  : "border-zinc-600/90 text-zinc-400 hover:border-white hover:text-white hover:scale-115 hover:bg-zinc-800"
+                                  ? "border-muted text-ink bg-hover hover:border-ink hover:scale-115"
+                                  : "border-line text-muted hover:border-ink hover:text-ink hover:scale-115 hover:bg-hover"
                               )}
                               title={
                                 incoming
@@ -3669,7 +3676,7 @@ export function WorkflowCanvas({
                             >
                               <FileText size={11} strokeWidth={2} />
                               {isReverseDraggingThis && (
-                                <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border border-zinc-700 text-zinc-100 text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
+                                <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border border-line text-ink text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
                                   File
                                 </div>
                               )}
@@ -3717,16 +3724,16 @@ export function WorkflowCanvas({
                               }
                             }}
                             className={cn(
-                              "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-[#18181b] border transition-all cursor-crosshair flex items-center justify-center z-20 text-[10px] font-mono font-bold select-none shadow-md",
+                              "absolute -left-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-raised border transition-all cursor-crosshair flex items-center justify-center z-20 text-[10px] font-mono font-bold select-none shadow-md",
                               isInvalid
                                 ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                                 : isValid
-                                ? "border-emerald-400 bg-emerald-950 text-emerald-300 scale-125 ring-4 ring-emerald-500/40 shadow-lg"
+                                ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-300 scale-125 ring-4 ring-emerald-500/30 shadow-lg"
                                 : isReverseDraggingThis
-                                ? "border-white bg-zinc-800 text-white scale-115"
+                                ? "border-ink bg-hover text-ink scale-115"
                                 : incoming
-                                ? "border-zinc-400 text-zinc-100 bg-zinc-800 hover:border-white hover:scale-115"
-                                : "border-zinc-600/90 text-zinc-400 hover:border-white hover:text-white hover:scale-115 hover:bg-zinc-800"
+                                ? "border-muted text-ink bg-hover hover:border-ink hover:scale-115"
+                                : "border-line text-muted hover:border-ink hover:text-ink hover:scale-115 hover:bg-hover"
                             )}
                             title={
                               incoming
@@ -3737,12 +3744,12 @@ export function WorkflowCanvas({
                             }
                           >
                             {step.type === "end" ? (
-                              <CheckCircle2 size={11} className="text-emerald-400" />
+                              <CheckCircle2 size={11} className="text-emerald-600 dark:text-emerald-400" />
                             ) : (
                               "T"
                             )}
                             {isReverseDraggingThis && (
-                              <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border border-zinc-700 text-zinc-100 text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
+                              <div className="absolute right-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border border-line text-ink text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30">
                                 Text
                               </div>
                             )}
@@ -3757,15 +3764,15 @@ export function WorkflowCanvas({
                 {step.type !== "trigger" && step.type !== "section" && step.type !== "text" && step.type !== "note" && step.type !== "shape" && (
                   <div className="flex items-center justify-between text-xs cursor-grab active:cursor-grabbing select-none" data-drag-handle="true">
                     <div className="flex items-center gap-2">
-                      {step.type === "llm" && <Sparkles size={15} className="text-purple-400" />}
+                      {step.type === "llm" && <Sparkles size={15} className="text-purple-600 dark:text-purple-400" />}
                       {(step.type === "agent" || step.type === "action") && (
-                        <Bot size={15} className="text-blue-400" />
+                        <Bot size={15} className="text-blue-600 dark:text-blue-400" />
                       )}
-                      {step.type === "condition" && <GitBranch size={15} className="text-amber-400" />}
-                      {step.type === "approval" && <ShieldAlert size={15} className="text-rose-400" />}
-                      {step.type === "end" && <CheckCircle2 size={15} className="text-emerald-400" />}
+                      {step.type === "condition" && <GitBranch size={15} className="text-amber-600 dark:text-amber-400" />}
+                      {step.type === "approval" && <ShieldAlert size={15} className="text-rose-600 dark:text-rose-400" />}
+                      {step.type === "end" && <CheckCircle2 size={15} className="text-emerald-600 dark:text-emerald-400" />}
 
-                      <span className="font-semibold text-zinc-200 text-xs">
+                      <span className="font-semibold text-ink text-xs">
                         {step.type === "llm"
                           ? "LLM"
                           : step.type === "agent" || step.type === "action"
@@ -3786,7 +3793,7 @@ export function WorkflowCanvas({
                             e.stopPropagation();
                             handleToggleLock(step.id);
                           }}
-                          className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-medium hover:bg-amber-500/20 transition-colors"
+                          className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 text-[10px] font-medium hover:bg-amber-500/20 transition-colors"
                           title="Click to unlock"
                         >
                           <Lock size={10} />
@@ -3794,15 +3801,15 @@ export function WorkflowCanvas({
                         </button>
                       )}
                       {step.type === "llm" && (
-                        <span className="text-[11px] font-mono text-zinc-500">{step.id}</span>
+                        <span className="text-[11px] font-mono text-faint">{step.id}</span>
                       )}
                       {isRunningThis ? (
-                        <span className="flex items-center gap-1 text-[11px] text-purple-400 font-medium">
+                        <span className="flex items-center gap-1 text-[11px] text-purple-600 dark:text-purple-400 font-medium">
                           <span className="w-2 h-2 rounded-full bg-purple-400 animate-ping" />
                           Running...
                         </span>
                       ) : isCompleted ? (
-                        <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+                        <span className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                           <CheckCircle2 size={12} />
                           Done
                         </span>
@@ -3824,39 +3831,39 @@ export function WorkflowCanvas({
                             e.stopPropagation();
                             setActiveTriggerMenuStepId(activeTriggerMenuStepId === step.id ? null : step.id);
                           }}
-                          className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-700/80 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 transition-colors shadow-sm disabled:opacity-50"
+                          className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-raised/90 border border-line text-xs font-semibold text-ink hover:bg-hover transition-colors shadow-sm disabled:opacity-50"
                         >
                           <div className="flex items-center gap-2">
                             {step.trigger_type === "manual" ? (
-                              <div className="w-5 h-5 rounded-md bg-blue-500/20 text-blue-400 flex items-center justify-center">
+                              <div className="w-5 h-5 rounded-md bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center">
                                 <MousePointerClick size={13} />
                               </div>
                             ) : step.trigger_type === "webhook" ? (
-                              <div className="w-5 h-5 rounded-md bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                              <div className="w-5 h-5 rounded-md bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                                 <Webhook size={13} />
                               </div>
                             ) : step.trigger_type === "message" ? (
-                              <div className="w-5 h-5 rounded-md bg-purple-500/20 text-purple-400 flex items-center justify-center">
+                              <div className="w-5 h-5 rounded-md bg-purple-500/20 text-purple-600 dark:text-purple-400 flex items-center justify-center">
                                 <MessageSquare size={13} />
                               </div>
                             ) : (
-                              <div className="w-5 h-5 rounded-md bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                              <div className="w-5 h-5 rounded-md bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                                 <CalendarClock size={13} />
                               </div>
                             )}
                             <span className="capitalize">{step.trigger_type || "Schedule"}</span>
                           </div>
-                          <ChevronDown size={13} className="text-zinc-400" />
+                          <ChevronDown size={13} className="text-muted" />
                         </button>
 
                         {/* Dropdown Menu for Trigger Type */}
                         {activeTriggerMenuStepId === step.id && !isLocked && (
-                          <div className="popover-dropdown absolute top-full left-0 mt-1 w-full rounded-xl border border-zinc-700 bg-zinc-900/98 shadow-2xl p-1.5 z-50 flex flex-col gap-0.5 backdrop-blur-md">
+                          <div className="popover-dropdown absolute top-full left-0 mt-1 w-full rounded-xl border border-line bg-raised/98 shadow-2xl p-1.5 z-50 flex flex-col gap-0.5 backdrop-blur-md">
                             {[
-                              { id: "schedule", label: "Schedule", icon: CalendarClock, color: "text-amber-400" },
-                              { id: "manual", label: "Manual", icon: MousePointerClick, color: "text-blue-400" },
-                              { id: "webhook", label: "Webhook", icon: Webhook, color: "text-emerald-400" },
-                              { id: "message", label: "Chat Message", icon: MessageSquare, color: "text-purple-400" },
+                              { id: "schedule", label: "Schedule", icon: CalendarClock, color: "text-amber-600 dark:text-amber-400" },
+                              { id: "manual", label: "Manual", icon: MousePointerClick, color: "text-blue-600 dark:text-blue-400" },
+                              { id: "webhook", label: "Webhook", icon: Webhook, color: "text-emerald-600 dark:text-emerald-400" },
+                              { id: "message", label: "Chat Message", icon: MessageSquare, color: "text-purple-600 dark:text-purple-400" },
                             ].map((tItem) => {
                               const TIcon = tItem.icon;
                               return (
@@ -3870,8 +3877,8 @@ export function WorkflowCanvas({
                                   className={cn(
                                     "w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors",
                                     (step.trigger_type || "schedule") === tItem.id
-                                      ? "bg-zinc-800 text-white font-medium"
-                                      : "text-zinc-300 hover:bg-zinc-800/60"
+                                      ? "bg-hover text-ink font-medium"
+                                      : "text-ink/85 hover:bg-hover/70"
                                   )}
                                 >
                                   <div className="flex items-center gap-2">
@@ -3896,7 +3903,7 @@ export function WorkflowCanvas({
                               e.stopPropagation();
                               handleToggleLock(step.id);
                             }}
-                            className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-medium hover:bg-amber-500/20 transition-colors"
+                            className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 text-[10px] font-medium hover:bg-amber-500/20 transition-colors"
                             title="Click to unlock"
                           >
                             <Lock size={10} />
@@ -3904,12 +3911,12 @@ export function WorkflowCanvas({
                           </button>
                         )}
                         {isRunningThis ? (
-                          <span className="flex items-center gap-1 text-[11px] text-purple-400 font-medium">
+                          <span className="flex items-center gap-1 text-[11px] text-purple-600 dark:text-purple-400 font-medium">
                             <span className="w-2 h-2 rounded-full bg-purple-400 animate-ping" />
                             Running...
                           </span>
                         ) : isCompleted ? (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                             <CheckCircle2 size={12} />
                             Done
                           </span>
@@ -3920,7 +3927,7 @@ export function WorkflowCanvas({
                     {/* Schedule Configuration (Matching workflow RoutineSchedulePicker Sentence Chips) */}
                     {(step.trigger_type || "schedule") === "schedule" && (
                       <div className="flex flex-col gap-2.5 pt-0.5">
-                        <div className="flex items-center flex-wrap gap-1.5 text-xs text-zinc-400">
+                        <div className="flex items-center flex-wrap gap-1.5 text-xs text-muted">
                           {/* Frequency Chip */}
                           <div className="relative">
                             <button
@@ -3934,13 +3941,13 @@ export function WorkflowCanvas({
                                     : { stepId: step.id, type: "kind" }
                                 );
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                              className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                             >
                               <span className="capitalize">{step.schedule_kind || "Daily"}</span>
-                              <ChevronDown size={11} className="text-zinc-400" />
+                              <ChevronDown size={11} className="text-muted" />
                             </button>
                             {activeChipMenu?.stepId === step.id && activeChipMenu?.type === "kind" && !isLocked && (
-                              <div className="popover-dropdown absolute top-full left-0 mt-1 w-28 rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5">
+                              <div className="popover-dropdown absolute top-full left-0 mt-1 w-28 rounded-xl border border-line bg-raised shadow-2xl p-1 z-50 flex flex-col gap-0.5">
                                 {["daily", "hourly", "weekly", "monthly", "cron"].map((k) => (
                                   <button
                                     key={k}
@@ -3949,7 +3956,7 @@ export function WorkflowCanvas({
                                       handleUpdateStep(step.id, { schedule_kind: k as "daily" | "hourly" | "weekly" | "monthly" | "cron" });
                                       setActiveChipMenu(null);
                                     }}
-                                    className="w-full text-left px-2 py-1 rounded-lg text-xs capitalize hover:bg-zinc-800 text-zinc-200"
+                                    className="w-full text-left px-2 py-1 rounded-lg text-xs capitalize hover:bg-hover text-ink"
                                   >
                                     {k}
                                   </button>
@@ -3961,7 +3968,7 @@ export function WorkflowCanvas({
                           {/* Daily settings */}
                           {(step.schedule_kind || "daily") === "daily" && (
                             <>
-                              <span className="text-zinc-500 font-normal">on</span>
+                              <span className="text-faint font-normal">on</span>
                               <div className="relative">
                                 <button
                                   type="button"
@@ -3974,7 +3981,7 @@ export function WorkflowCanvas({
                                         : { stepId: step.id, type: "days" }
                                     );
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                                  className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                                 >
                                   <span>
                                     {step.schedule_days === "weekdays"
@@ -3983,10 +3990,10 @@ export function WorkflowCanvas({
                                       ? "Weekends"
                                       : "Every day"}
                                   </span>
-                                  <ChevronDown size={11} className="text-zinc-400" />
+                                  <ChevronDown size={11} className="text-muted" />
                                 </button>
                                 {activeChipMenu?.stepId === step.id && activeChipMenu?.type === "days" && !isLocked && (
-                                  <div className="popover-dropdown absolute top-full left-0 mt-1 w-32 rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5">
+                                  <div className="popover-dropdown absolute top-full left-0 mt-1 w-32 rounded-xl border border-line bg-raised shadow-2xl p-1 z-50 flex flex-col gap-0.5">
                                     {[
                                       { id: "every_day", label: "Every day" },
                                       { id: "weekdays", label: "Weekdays" },
@@ -3999,7 +4006,7 @@ export function WorkflowCanvas({
                                           handleUpdateStep(step.id, { schedule_days: d.id });
                                           setActiveChipMenu(null);
                                         }}
-                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-zinc-800 text-zinc-200"
+                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-hover text-ink"
                                       >
                                         {d.label}
                                       </button>
@@ -4007,7 +4014,7 @@ export function WorkflowCanvas({
                                   </div>
                                 )}
                               </div>
-                              <span className="text-zinc-500 font-normal">at</span>
+                              <span className="text-faint font-normal">at</span>
                               <div className="relative">
                                 <button
                                   type="button"
@@ -4020,17 +4027,17 @@ export function WorkflowCanvas({
                                         : { stepId: step.id, type: "time" }
                                     );
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                                  className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                                 >
                                   <span>
                                     {step.schedule_time === "09:00"
                                       ? "9 AM"
                                       : step.schedule_time || "9 AM"}
                                   </span>
-                                  <ChevronDown size={11} className="text-zinc-400" />
+                                  <ChevronDown size={11} className="text-muted" />
                                 </button>
                                 {activeChipMenu?.stepId === step.id && activeChipMenu?.type === "time" && !isLocked && (
-                                  <div className="absolute top-full left-0 mt-1 w-28 max-h-48 overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5">
+                                  <div className="absolute top-full left-0 mt-1 w-28 max-h-48 overflow-y-auto rounded-xl border border-line bg-raised shadow-2xl p-1 z-50 flex flex-col gap-0.5">
                                     {[
                                       "06:00", "07:00", "08:00", "09:00", "10:00", "11:00",
                                       "12:00", "13:00", "14:00", "15:00", "16:00", "17:00",
@@ -4048,7 +4055,7 @@ export function WorkflowCanvas({
                                             handleUpdateStep(step.id, { schedule_time: tVal });
                                             setActiveChipMenu(null);
                                           }}
-                                          className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-zinc-800 text-zinc-200"
+                                          className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-hover text-ink"
                                         >
                                           {label}
                                         </button>
@@ -4063,7 +4070,7 @@ export function WorkflowCanvas({
                           {/* Hourly settings */}
                           {step.schedule_kind === "hourly" && (
                             <>
-                              <span className="text-zinc-500 font-normal">every</span>
+                              <span className="text-faint font-normal">every</span>
                               <div className="relative">
                                 <button
                                   type="button"
@@ -4076,13 +4083,13 @@ export function WorkflowCanvas({
                                         : { stepId: step.id, type: "hours" }
                                     );
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                                  className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                                 >
                                   <span>{step.schedule_hours || 1} hour{(step.schedule_hours || 1) > 1 ? "s" : ""}</span>
-                                  <ChevronDown size={11} className="text-zinc-400" />
+                                  <ChevronDown size={11} className="text-muted" />
                                 </button>
                                 {activeChipMenu?.stepId === step.id && activeChipMenu?.type === "hours" && !isLocked && (
-                                  <div className="absolute top-full left-0 mt-1 w-28 rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5">
+                                  <div className="absolute top-full left-0 mt-1 w-28 rounded-xl border border-line bg-raised shadow-2xl p-1 z-50 flex flex-col gap-0.5">
                                     {[1, 2, 4, 6, 12].map((hr) => (
                                       <button
                                         key={hr}
@@ -4091,7 +4098,7 @@ export function WorkflowCanvas({
                                           handleUpdateStep(step.id, { schedule_hours: hr });
                                           setActiveChipMenu(null);
                                         }}
-                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-zinc-800 text-zinc-200"
+                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-hover text-ink"
                                       >
                                         {hr} hour{hr > 1 ? "s" : ""}
                                       </button>
@@ -4105,7 +4112,7 @@ export function WorkflowCanvas({
                           {/* Weekly settings */}
                           {step.schedule_kind === "weekly" && (
                             <>
-                              <span className="text-zinc-500 font-normal">on</span>
+                              <span className="text-faint font-normal">on</span>
                               <div className="relative">
                                 <button
                                   type="button"
@@ -4118,13 +4125,13 @@ export function WorkflowCanvas({
                                         : { stepId: step.id, type: "days" }
                                     );
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                                  className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                                 >
                                   <span className="capitalize">{step.schedule_days || "Monday"}</span>
-                                  <ChevronDown size={11} className="text-zinc-400" />
+                                  <ChevronDown size={11} className="text-muted" />
                                 </button>
                                 {activeChipMenu?.stepId === step.id && activeChipMenu?.type === "days" && !isLocked && (
-                                  <div className="popover-dropdown absolute top-full left-0 mt-1 w-32 rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5">
+                                  <div className="popover-dropdown absolute top-full left-0 mt-1 w-32 rounded-xl border border-line bg-raised shadow-2xl p-1 z-50 flex flex-col gap-0.5">
                                     {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((wDay) => (
                                       <button
                                         key={wDay}
@@ -4133,7 +4140,7 @@ export function WorkflowCanvas({
                                           handleUpdateStep(step.id, { schedule_days: wDay.toLowerCase() });
                                           setActiveChipMenu(null);
                                         }}
-                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-zinc-800 text-zinc-200"
+                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-hover text-ink"
                                       >
                                         {wDay}
                                       </button>
@@ -4141,7 +4148,7 @@ export function WorkflowCanvas({
                                   </div>
                                 )}
                               </div>
-                              <span className="text-zinc-500 font-normal">at</span>
+                              <span className="text-faint font-normal">at</span>
                               <div className="relative">
                                 <button
                                   type="button"
@@ -4154,10 +4161,10 @@ export function WorkflowCanvas({
                                         : { stepId: step.id, type: "time" }
                                     );
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                                  className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                                 >
                                   <span>{step.schedule_time || "9 AM"}</span>
-                                  <ChevronDown size={11} className="text-zinc-400" />
+                                  <ChevronDown size={11} className="text-muted" />
                                 </button>
                               </div>
                             </>
@@ -4166,7 +4173,7 @@ export function WorkflowCanvas({
                           {/* Monthly settings */}
                           {step.schedule_kind === "monthly" && (
                             <>
-                              <span className="text-zinc-500 font-normal">on day</span>
+                              <span className="text-faint font-normal">on day</span>
                               <div className="relative">
                                 <button
                                   type="button"
@@ -4179,13 +4186,13 @@ export function WorkflowCanvas({
                                         : { stepId: step.id, type: "days" }
                                     );
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60 transition-colors disabled:opacity-50"
+                                  className="px-2.5 py-1 rounded-lg bg-inset hover:bg-hover text-ink font-medium text-xs flex items-center gap-1 border border-line/80 transition-colors disabled:opacity-50"
                                 >
                                   <span>{step.schedule_days === "15th" ? "15th" : step.schedule_days === "last" ? "Last day" : "1st"}</span>
-                                  <ChevronDown size={11} className="text-zinc-400" />
+                                  <ChevronDown size={11} className="text-muted" />
                                 </button>
                                 {activeChipMenu?.stepId === step.id && activeChipMenu?.type === "days" && !isLocked && (
-                                  <div className="absolute top-full left-0 mt-1 w-28 rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-1 z-50 flex flex-col gap-0.5">
+                                  <div className="absolute top-full left-0 mt-1 w-28 rounded-xl border border-line bg-raised shadow-2xl p-1 z-50 flex flex-col gap-0.5">
                                     {[
                                       { id: "1st", label: "1st" },
                                       { id: "15th", label: "15th" },
@@ -4198,7 +4205,7 @@ export function WorkflowCanvas({
                                           handleUpdateStep(step.id, { schedule_days: mDay.id });
                                           setActiveChipMenu(null);
                                         }}
-                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-zinc-800 text-zinc-200"
+                                        className="w-full text-left px-2 py-1 rounded-lg text-xs hover:bg-hover text-ink"
                                       >
                                         {mDay.label}
                                       </button>
@@ -4206,12 +4213,12 @@ export function WorkflowCanvas({
                                   </div>
                                 )}
                               </div>
-                              <span className="text-zinc-500 font-normal">at</span>
+                              <span className="text-faint font-normal">at</span>
                               <div className="relative">
                                 <button
                                   type="button"
                                   disabled={isLocked}
-                                  className="px-2.5 py-1 rounded-lg bg-zinc-800/90 text-zinc-100 font-medium text-xs flex items-center gap-1 border border-zinc-700/60"
+                                  className="px-2.5 py-1 rounded-lg bg-inset text-ink font-medium text-xs flex items-center gap-1 border border-line/80"
                                 >
                                   <span>{step.schedule_time || "9 AM"}</span>
                                 </button>
@@ -4227,15 +4234,15 @@ export function WorkflowCanvas({
                               value={step.schedule_cron || "0 9 * * 1-5"}
                               placeholder="0 9 * * 1-5"
                               onChange={(e) => handleUpdateStep(step.id, { schedule_cron: e.target.value })}
-                              className="bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-200 font-mono w-32 focus:outline-none disabled:opacity-50"
+                              className="bg-inset border border-line rounded-lg px-2 py-1 text-xs text-ink font-mono w-32 focus:outline-none disabled:opacity-50"
                             />
                           )}
                         </div>
 
                         {/* Next Run Row (Matching workflow nextRun view) */}
-                        <div className="flex items-center justify-between text-xs pt-1 px-1 border-t border-zinc-800/70">
-                          <span className="text-zinc-500 text-[11px] font-normal">Next run</span>
-                          <span className="text-zinc-300 text-[11px] font-medium font-sans">
+                        <div className="flex items-center justify-between text-xs pt-1 px-1 border-t border-line/70">
+                          <span className="text-faint text-[11px] font-normal">Next run</span>
+                          <span className="text-ink/85 text-[11px] font-medium font-sans">
                             {computeNextRun(step)}
                           </span>
                         </div>
@@ -4244,7 +4251,7 @@ export function WorkflowCanvas({
 
                     {/* Manual Info */}
                     {step.trigger_type === "manual" && (
-                      <div className="text-[11px] text-zinc-400 bg-zinc-900/60 rounded-xl p-2 border border-zinc-800/80 leading-relaxed">
+                      <div className="text-[11px] text-muted bg-inset/60 rounded-xl p-2 border border-line/80 leading-relaxed">
                         Starts manually when you click Run workflow or trigger via API.
                       </div>
                     )}
@@ -4253,9 +4260,9 @@ export function WorkflowCanvas({
                     {step.trigger_type === "webhook" && (
                       <div className="flex flex-col gap-2 pt-0.5 text-xs">
                         <div className="flex flex-col gap-1">
-                          <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-semibold">Webhook Address</span>
-                          <div className="flex items-center gap-1.5 bg-zinc-950 rounded-lg p-1.5 border border-zinc-800">
-                            <span className="truncate font-mono text-[11px] text-zinc-300 flex-1" title={`http://localhost:8000/api/v1/workflows/${workflow.id}/trigger`}>
+                          <span className="text-[10px] text-faint uppercase tracking-wider font-semibold">Webhook Address</span>
+                          <div className="flex items-center gap-1.5 bg-inset rounded-lg p-1.5 border border-line">
+                            <span className="truncate font-mono text-[11px] text-ink/85 flex-1" title={`http://localhost:8000/api/v1/workflows/${workflow.id}/trigger`}>
                               {`http://localhost:8000/api/v1/workflows/${workflow.id}/trigger`}
                             </span>
                             <button
@@ -4265,7 +4272,7 @@ export function WorkflowCanvas({
                                 setExecutionNotice("Webhook URL copied to clipboard!");
                                 setTimeout(() => setExecutionNotice(null), 3000);
                               }}
-                              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+                              className="p-1 rounded text-muted hover:text-ink hover:bg-hover transition-colors"
                               title="Copy Webhook Address"
                             >
                               <Copy size={12} />
@@ -4275,7 +4282,7 @@ export function WorkflowCanvas({
 
                         <div className="flex flex-col gap-1">
                           <div className="flex items-center justify-between">
-                            <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-semibold">Signing Secret</span>
+                            <span className="text-[10px] text-faint uppercase tracking-wider font-semibold">Signing Secret</span>
                             <button
                               type="button"
                               disabled={isLocked}
@@ -4285,14 +4292,14 @@ export function WorkflowCanvas({
                                 setExecutionNotice("Signing secret regenerated!");
                                 setTimeout(() => setExecutionNotice(null), 3000);
                               }}
-                              className="text-[10px] text-zinc-400 hover:text-white flex items-center gap-1 transition-colors disabled:opacity-40"
+                              className="text-[10px] text-muted hover:text-ink flex items-center gap-1 transition-colors disabled:opacity-40"
                               title="Rotate secret"
                             >
                               <RefreshCw size={10} /> Rotate
                             </button>
                           </div>
-                          <div className="flex items-center gap-1.5 bg-zinc-950 rounded-lg p-1.5 border border-zinc-800">
-                            <span className="truncate font-mono text-[11px] text-zinc-400 flex-1">
+                          <div className="flex items-center gap-1.5 bg-inset rounded-lg p-1.5 border border-line">
+                            <span className="truncate font-mono text-[11px] text-muted flex-1">
                               {step.webhook_secret || "Click Rotate to generate a signing secret"}
                             </span>
                             <button
@@ -4304,7 +4311,7 @@ export function WorkflowCanvas({
                                 setExecutionNotice("Secret copied to clipboard!");
                                 setTimeout(() => setExecutionNotice(null), 3000);
                               }}
-                              className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors disabled:opacity-40"
+                              className="p-1 rounded text-muted hover:text-ink hover:bg-hover transition-colors disabled:opacity-40"
                               title="Copy Secret"
                             >
                               <Copy size={12} />
@@ -4317,16 +4324,16 @@ export function WorkflowCanvas({
                     {/* Chat Message Info */}
                     {step.trigger_type === "message" && (
                       <div className="flex flex-col gap-1 pt-0.5 text-xs">
-                        <span className="text-[10px] text-zinc-500 uppercase tracking-wider font-semibold">Chat Keyword</span>
+                        <span className="text-[10px] text-faint uppercase tracking-wider font-semibold">Chat Keyword</span>
                         <input
                           type="text"
                           disabled={isLocked}
                           value={step.message_keyword || ""}
                           placeholder="e.g. #workflow or /run"
                           onChange={(e) => handleUpdateStep(step.id, { message_keyword: e.target.value })}
-                          className="bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-xs text-zinc-200 focus:outline-none disabled:opacity-50"
+                          className="bg-inset border border-line rounded-lg p-2 text-xs text-ink focus:outline-none disabled:opacity-50"
                         />
-                        <span className="text-[10px] text-zinc-500">Runs automatically when chat message starts with this keyword.</span>
+                        <span className="text-[10px] text-faint">Runs automatically when chat message starts with this keyword.</span>
                       </div>
                     )}
 
@@ -4335,12 +4342,12 @@ export function WorkflowCanvas({
                       type="button"
                       disabled={isLocked || isExecutingWorkflow}
                       onClick={() => handleTriggerFullRun()}
-                      className="w-full py-1.5 px-3 rounded-xl bg-white text-zinc-950 font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-zinc-200 transition-colors shadow-sm disabled:opacity-50 active:scale-98"
+                      className="w-full py-1.5 px-3 rounded-xl bg-ink text-app font-semibold text-xs flex items-center justify-center gap-1.5 hover:opacity-90 transition-colors shadow-sm disabled:opacity-50 active:scale-98"
                     >
                       {isExecutingWorkflow ? (
-                        <span className="w-3 h-3 border-2 border-zinc-950 border-t-transparent rounded-full animate-spin" />
+                        <span className="w-3 h-3 border-2 border-app border-t-transparent rounded-full animate-spin" />
                       ) : (
-                        <Play size={12} className="fill-zinc-950" />
+                        <Play size={12} className="fill-current" />
                       )}
                       <span>
                         {isExecutingWorkflow
@@ -4363,24 +4370,24 @@ export function WorkflowCanvas({
                         value={step.prompt || ""}
                         placeholder={step.type === "llm" ? "Type your prompt here" : "Tell the agent what to do"}
                         onChange={(e) => handleUpdateStep(step.id, { prompt: e.target.value })}
-                        className="w-full flex-1 min-h-[70px] bg-transparent border-none text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none resize-none font-sans leading-relaxed"
+                        className="w-full flex-1 min-h-[70px] bg-transparent border-none text-xs text-ink placeholder:text-faint focus:outline-none resize-none font-sans leading-relaxed"
                       />
 
                       {/* Bottom Controls Row */}
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/80 text-xs shrink-0">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/80 text-xs shrink-0">
                         {step.type === "llm" ? (
                           <Select
                             value={step.model || availableModels[0]?.id || "gemini-2.0-flash"}
                             onChange={(e) => handleUpdateStep(step.id, { model: e.target.value })}
                             containerClassName="w-auto max-w-[200px]"
-                            triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-zinc-800/90 border-zinc-700/80 hover:bg-zinc-700 text-zinc-200"
-                            menuClassName="bg-zinc-900 border-zinc-700 text-zinc-200 z-50 max-h-56"
+                            triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-inset border-line hover:bg-hover text-ink"
+                            menuClassName="bg-raised border-line text-ink z-50 max-h-56"
                             options={availableModels.map((m) => ({
                               value: m.id,
                               label: (
                                 <div className="flex items-center justify-between gap-3 w-full">
                                   <span className="truncate">{m.label}</span>
-                                  <span className="text-[10px] text-zinc-500 shrink-0">{m.provider}</span>
+                                  <span className="text-[10px] text-faint shrink-0">{m.provider}</span>
                                 </div>
                               ),
                             }))}
@@ -4392,8 +4399,8 @@ export function WorkflowCanvas({
                               value={String(step.agent_id || agents[0]?.id || 1)}
                               onChange={(e) => handleUpdateStep(step.id, { agent_id: Number(e.target.value) })}
                               containerClassName="w-auto max-w-[150px]"
-                              triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-zinc-800/90 border-zinc-700/80 hover:bg-zinc-700 text-zinc-200"
-                              menuClassName="bg-zinc-900 border-zinc-700 text-zinc-200 z-50 max-h-56"
+                              triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-inset border-line hover:bg-hover text-ink"
+                              menuClassName="bg-raised border-line text-ink z-50 max-h-56"
                               leadingIcon={<span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />}
                               options={agents.map((ag) => ({
                                 value: String(ag.id),
@@ -4411,15 +4418,15 @@ export function WorkflowCanvas({
                               value={step.model || availableModels[0]?.id || "gemini-2.0-flash"}
                               onChange={(e) => handleUpdateStep(step.id, { model: e.target.value })}
                               containerClassName="w-auto max-w-[160px]"
-                              triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-zinc-800/90 border-zinc-700/80 hover:bg-zinc-700 text-zinc-300"
-                              menuClassName="bg-zinc-900 border-zinc-700 text-zinc-200 z-50 max-h-56"
-                              leadingIcon={<Sparkles size={11} className="text-blue-400 shrink-0" />}
+                              triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-inset border-line hover:bg-hover text-ink/85"
+                              menuClassName="bg-raised border-line text-ink z-50 max-h-56"
+                              leadingIcon={<Sparkles size={11} className="text-blue-600 dark:text-blue-400 shrink-0" />}
                               options={availableModels.map((m) => ({
                                 value: m.id,
                                 label: (
                                   <div className="flex items-center justify-between gap-3 w-full">
                                     <span className="truncate">{m.label}</span>
-                                    <span className="text-[10px] text-zinc-500 shrink-0">{m.provider}</span>
+                                    <span className="text-[10px] text-faint shrink-0">{m.provider}</span>
                                   </div>
                                 ),
                               }))}
@@ -4432,13 +4439,13 @@ export function WorkflowCanvas({
                             value={step.effort || "medium"}
                             onChange={(e) => handleUpdateStep(step.id, { effort: e.target.value })}
                             containerClassName="w-auto min-w-[105px]"
-                            triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-zinc-800/90 border-zinc-700/80 hover:bg-zinc-700 text-zinc-200 capitalize"
-                            menuClassName="bg-zinc-900 border-zinc-700 text-zinc-200 z-50"
+                            triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-inset border-line hover:bg-hover text-ink capitalize"
+                            menuClassName="bg-raised border-line text-ink z-50"
                             leadingIcon={
                               <div className="flex items-end gap-0.5 h-3">
-                                <span className={cn("w-0.5 rounded-full bg-zinc-300", step.effort === "high" || step.effort === "medium" || !step.effort ? "h-2" : "h-1.5")} />
-                                <span className={cn("w-0.5 rounded-full", step.effort === "high" || step.effort === "medium" || !step.effort ? "h-2.5 bg-zinc-300" : "h-1 bg-zinc-600")} />
-                                <span className={cn("w-0.5 rounded-full", step.effort === "high" ? "h-3 bg-zinc-300" : "h-1 bg-zinc-600")} />
+                                <span className={cn("w-0.5 rounded-full bg-ink", step.effort === "high" || step.effort === "medium" || !step.effort ? "h-2" : "h-1.5")} />
+                                <span className={cn("w-0.5 rounded-full", step.effort === "high" || step.effort === "medium" || !step.effort ? "h-2.5 bg-ink" : "h-1 bg-line")} />
+                                <span className={cn("w-0.5 rounded-full", step.effort === "high" ? "h-3 bg-ink" : "h-1 bg-line")} />
                               </div>
                             }
                             options={[
@@ -4463,7 +4470,7 @@ export function WorkflowCanvas({
                                 return next;
                               });
                             }}
-                            className="text-left text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors flex items-center gap-1"
+                            className="text-left text-[11px] text-faint hover:text-ink transition-colors flex items-center gap-1"
                           >
                             <ChevronRight
                               size={11}
@@ -4480,7 +4487,7 @@ export function WorkflowCanvas({
                               value={step.system_prompt || ""}
                               placeholder="Enter custom persona or system instructions..."
                               onChange={(e) => handleUpdateStep(step.id, { system_prompt: e.target.value })}
-                              className="w-full bg-zinc-950/80 border border-zinc-800 rounded-lg p-2 text-xs text-zinc-300 placeholder-zinc-600 focus:outline-none resize-none font-sans"
+                              className="w-full bg-inset/80 border border-line rounded-lg p-2 text-xs text-ink/85 placeholder:text-faint focus:outline-none resize-none font-sans"
                             />
                           )}
                         </div>
@@ -4488,10 +4495,10 @@ export function WorkflowCanvas({
 
                       {/* Benchmark-matching Result Box */}
                       {outputText && (
-                        <div className="rounded-xl bg-zinc-950/90 border border-zinc-800/90 p-2.5 flex flex-col gap-1.5 shrink-0 shadow-inner">
-                          <div className="flex items-center justify-between text-[11px] font-medium text-zinc-300">
-                            <span className="flex items-center gap-1.5 font-semibold text-zinc-200">
-                              <CheckCircle2 size={12} className="text-emerald-400" />
+                        <div className="rounded-xl bg-inset/90 border border-line p-2.5 flex flex-col gap-1.5 shrink-0 shadow-inner">
+                          <div className="flex items-center justify-between text-[11px] font-medium text-ink/85">
+                            <span className="flex items-center gap-1.5 font-semibold text-ink">
+                              <CheckCircle2 size={12} className="text-emerald-600 dark:text-emerald-400" />
                               <span>Result</span>
                             </span>
 
@@ -4506,13 +4513,13 @@ export function WorkflowCanvas({
                                   // fallback
                                 }
                               }}
-                              className="text-zinc-400 hover:text-white flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded hover:bg-zinc-800 transition-colors"
+                              className="text-muted hover:text-ink flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded hover:bg-hover transition-colors"
                               title="Copy result to clipboard"
                             >
                               {copiedStepId === step.id ? (
                                 <>
-                                  <Check size={11} className="text-emerald-400" />
-                                  <span className="text-emerald-400">Copied!</span>
+                                  <Check size={11} className="text-emerald-600 dark:text-emerald-400" />
+                                  <span className="text-emerald-600 dark:text-emerald-400">Copied!</span>
                                 </>
                               ) : (
                                 <>
@@ -4523,7 +4530,7 @@ export function WorkflowCanvas({
                             </button>
                           </div>
 
-                          <div className="text-xs text-zinc-300 bg-zinc-900/80 rounded-lg p-2.5 whitespace-pre-wrap font-sans max-h-44 overflow-y-auto leading-relaxed border border-zinc-800">
+                          <div className="text-xs text-ink/85 bg-inset/80 rounded-lg p-2.5 whitespace-pre-wrap font-sans max-h-44 overflow-y-auto leading-relaxed border border-line">
                             {outputText}
                           </div>
                         </div>
@@ -4535,12 +4542,12 @@ export function WorkflowCanvas({
                       type="button"
                       disabled={isRunningThis}
                       onClick={() => handleRunStep(step.id)}
-                      className="w-full py-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-98 disabled:opacity-50 shrink-0"
+                      className="w-full py-2 rounded-xl bg-inset hover:bg-hover text-ink text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-98 disabled:opacity-50 shrink-0"
                     >
                       {isRunningThis ? (
-                        <span className="w-3 h-3 border-2 border-zinc-300 border-t-transparent rounded-full animate-spin" />
+                        <span className="w-3 h-3 border-2 border-ink border-t-transparent rounded-full animate-spin" />
                       ) : (
-                        <Play size={11} className="fill-zinc-300" />
+                        <Play size={11} className="fill-current" />
                       )}
                       <span>Run</span>
                     </button>
@@ -4555,7 +4562,7 @@ export function WorkflowCanvas({
                       value={step.target || ""}
                       placeholder="Context field (e.g. steps.step_1.output)"
                       onChange={(e) => handleUpdateStep(step.id, { target: e.target.value })}
-                      className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono"
+                      className="bg-inset border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink font-mono"
                     />
                     <div className="flex items-center gap-2">
                       <Select
@@ -4566,8 +4573,8 @@ export function WorkflowCanvas({
                           })
                         }
                         containerClassName="w-auto min-w-[130px]"
-                        triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-zinc-800/90 border-zinc-700/80 hover:bg-zinc-700 text-zinc-200"
-                        menuClassName="bg-zinc-900 border-zinc-700 text-zinc-200 z-50"
+                        triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-inset border-line hover:bg-hover text-ink"
+                        menuClassName="bg-raised border-line text-ink z-50"
                         options={[
                           { value: "contains", label: "contains" },
                           { value: "equals", label: "equals" },
@@ -4583,7 +4590,7 @@ export function WorkflowCanvas({
                         value={step.value || ""}
                         placeholder="Value to check"
                         onChange={(e) => handleUpdateStep(step.id, { value: e.target.value })}
-                        className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200"
+                        className="flex-1 bg-inset border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink"
                       />
                     </div>
                   </div>
@@ -4597,7 +4604,7 @@ export function WorkflowCanvas({
                       value={step.prompt || ""}
                       placeholder="Instructions for human reviewer..."
                       onChange={(e) => handleUpdateStep(step.id, { prompt: e.target.value })}
-                      className="bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-xs text-zinc-200 resize-none font-sans"
+                      className="bg-inset border border-line rounded-lg p-2 text-xs text-ink resize-none font-sans"
                     />
 
                     {liveRun?.status === "waiting_approval" && (
@@ -4677,7 +4684,7 @@ export function WorkflowCanvas({
                       value={step.text || ""}
                       onChange={(e) => handleUpdateStep(step.id, { text: e.target.value })}
                       placeholder="Add text..."
-                      className="relative z-10 w-full h-full bg-transparent border-none outline-none resize-none flex items-center justify-center text-center font-medium text-white placeholder-zinc-500 leading-normal p-2 select-text"
+                      className="relative z-10 w-full h-full bg-transparent border-none outline-none resize-none flex items-center justify-center text-center font-medium text-ink placeholder:text-faint leading-normal p-2 select-text"
                     />
                   </div>
                 )}
@@ -4686,7 +4693,7 @@ export function WorkflowCanvas({
                 {step.type === "end" && (
                   <div className="flex flex-col gap-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-zinc-400 text-[11px]">Completion status</span>
+                      <span className="text-muted text-[11px]">Completion status</span>
                       <Select
                         value={step.status || "completed"}
                         onChange={(e) =>
@@ -4695,8 +4702,8 @@ export function WorkflowCanvas({
                           })
                         }
                         containerClassName="w-auto min-w-[125px]"
-                        triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-zinc-800/90 border-zinc-700/80 hover:bg-zinc-700 text-zinc-200 capitalize"
-                        menuClassName="bg-zinc-900 border-zinc-700 text-zinc-200 z-50"
+                        triggerClassName="h-7 !py-1 !px-2.5 text-xs rounded-lg bg-inset border-line hover:bg-hover text-ink capitalize"
+                        menuClassName="bg-raised border-line text-ink z-50"
                         leadingIcon={
                           <span
                             className={cn(
@@ -4732,7 +4739,7 @@ export function WorkflowCanvas({
                       value={step.message || ""}
                       placeholder="Workflow completion message..."
                       onChange={(e) => handleUpdateStep(step.id, { message: e.target.value })}
-                      className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none"
+                      className="bg-inset border border-line rounded-lg px-2.5 py-1.5 text-xs text-ink placeholder:text-faint focus:outline-none"
                     />
                   </div>
                 )}
@@ -4740,15 +4747,15 @@ export function WorkflowCanvas({
                 {/* Section Group Frame Form */}
                 {step.type === "section" && (
                   <div className="flex-1 min-h-0 flex flex-col justify-between">
-                    <div className="flex items-center justify-between pb-2 border-b border-zinc-800/60 shrink-0">
+                    <div className="flex items-center justify-between pb-2 border-b border-line/60 shrink-0">
                       <div className="flex items-center gap-2">
-                        <Layers size={13} className="text-zinc-400" />
+                        <Layers size={13} className="text-muted" />
                         <input
                           type="text"
                           value={step.name || ""}
                           placeholder="Section Title..."
                           onChange={(e) => handleUpdateStep(step.id, { name: e.target.value })}
-                          className="bg-transparent border-none text-xs font-semibold text-zinc-100 placeholder-zinc-500 focus:outline-none"
+                          className="bg-transparent border-none text-xs font-semibold text-ink placeholder:text-faint focus:outline-none"
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -4759,12 +4766,12 @@ export function WorkflowCanvas({
                             onClick={() => handleUpdateStep(step.id, { color: c })}
                             className={cn(
                               "w-3 h-3 rounded-full transition-transform hover:scale-125",
-                              c === "zinc" && "bg-zinc-400",
+                              c === "zinc" && "bg-muted",
                               c === "amber" && "bg-amber-400",
                               c === "emerald" && "bg-emerald-400",
                               c === "blue" && "bg-blue-400",
                               c === "purple" && "bg-purple-400",
-                              (step.color || "zinc") === c ? "ring-2 ring-white scale-110" : "opacity-40"
+                              (step.color || "zinc") === c ? "ring-2 ring-ink scale-110" : "opacity-40"
                             )}
                             title={`Color ${c}`}
                           />
@@ -4775,7 +4782,7 @@ export function WorkflowCanvas({
                       value={step.prompt || ""}
                       placeholder="Optional section description or pipeline note..."
                       onChange={(e) => handleUpdateStep(step.id, { prompt: e.target.value })}
-                      className="mt-2 flex-1 w-full bg-transparent border-none text-[11px] text-zinc-400 leading-relaxed focus:outline-none resize-none font-sans"
+                      className="mt-2 flex-1 w-full bg-transparent border-none text-[11px] text-muted leading-relaxed focus:outline-none resize-none font-sans"
                     />
                   </div>
                 )}
@@ -4784,14 +4791,14 @@ export function WorkflowCanvas({
                 {step.type === "text" && (
                   <div className="flex flex-col gap-1 w-full h-full">
                     {isSelected && (
-                      <div className="flex items-center justify-between pb-1 border-b border-zinc-800/60 text-[10px] text-zinc-400">
+                      <div className="flex items-center justify-between pb-1 border-b border-line/60 text-[10px] text-muted">
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => handleUpdateStep(step.id, { font_size: "small" })}
                             className={cn(
                               "px-1.5 py-0.5 rounded font-mono",
-                              (step.font_size || "medium") === "small" ? "bg-zinc-700 text-white" : "hover:text-zinc-200"
+                              (step.font_size || "medium") === "small" ? "bg-hover text-ink" : "hover:text-ink"
                             )}
                           >
                             S
@@ -4801,7 +4808,7 @@ export function WorkflowCanvas({
                             onClick={() => handleUpdateStep(step.id, { font_size: "medium" })}
                             className={cn(
                               "px-1.5 py-0.5 rounded font-mono",
-                              (step.font_size || "medium") === "medium" ? "bg-zinc-700 text-white" : "hover:text-zinc-200"
+                              (step.font_size || "medium") === "medium" ? "bg-hover text-ink" : "hover:text-ink"
                             )}
                           >
                             M
@@ -4811,7 +4818,7 @@ export function WorkflowCanvas({
                             onClick={() => handleUpdateStep(step.id, { font_size: "large" })}
                             className={cn(
                               "px-1.5 py-0.5 rounded font-mono",
-                              step.font_size === "large" ? "bg-zinc-700 text-white" : "hover:text-zinc-200"
+                              step.font_size === "large" ? "bg-hover text-ink" : "hover:text-ink"
                             )}
                           >
                             L
@@ -4821,7 +4828,7 @@ export function WorkflowCanvas({
                             onClick={() => handleUpdateStep(step.id, { font_size: "h1" })}
                             className={cn(
                               "px-1.5 py-0.5 rounded font-bold font-mono",
-                              step.font_size === "h1" ? "bg-zinc-700 text-white" : "hover:text-zinc-200"
+                              step.font_size === "h1" ? "bg-hover text-ink" : "hover:text-ink"
                             )}
                           >
                             H1
@@ -4835,12 +4842,12 @@ export function WorkflowCanvas({
                               onClick={() => handleUpdateStep(step.id, { color: c })}
                               className={cn(
                                 "w-2.5 h-2.5 rounded-full transition-transform hover:scale-125",
-                                c === "zinc" && "bg-zinc-300",
+                                c === "zinc" && "bg-ink",
                                 c === "amber" && "bg-amber-400",
                                 c === "emerald" && "bg-emerald-400",
                                 c === "blue" && "bg-blue-400",
                                 c === "rose" && "bg-rose-400",
-                                (step.color || "zinc") === c ? "ring-1 ring-white scale-125" : "opacity-40"
+                                (step.color || "zinc") === c ? "ring-1 ring-ink scale-125" : "opacity-40"
                               )}
                               title={`Color ${c}`}
                             />
@@ -4859,14 +4866,14 @@ export function WorkflowCanvas({
                         step.font_size === "large" && "text-lg font-semibold",
                         step.font_size === "h1" && "text-2xl font-bold tracking-tight",
                         step.color === "amber"
-                          ? "text-amber-300"
+                          ? "text-amber-700 dark:text-amber-300"
                           : step.color === "emerald"
-                          ? "text-emerald-300"
+                          ? "text-emerald-700 dark:text-emerald-300"
                           : step.color === "blue"
-                          ? "text-blue-300"
+                          ? "text-blue-700 dark:text-blue-300"
                           : step.color === "rose"
-                          ? "text-rose-300"
-                          : "text-zinc-100"
+                          ? "text-rose-700 dark:text-rose-700 dark:text-rose-300"
+                          : "text-ink"
                       )}
                     />
                   </div>
@@ -4900,13 +4907,13 @@ export function WorkflowCanvas({
                           }
                           style={{ top: "46px" }}
                           className={cn(
-                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-emerald-950 border border-emerald-500/90 text-emerald-300 hover:bg-emerald-900 hover:scale-115 hover:border-emerald-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
+                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-emerald-50 border border-emerald-500 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950 dark:border-emerald-500/90 dark:text-emerald-300 dark:hover:bg-emerald-900 hover:scale-115 dark:hover:border-emerald-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
                             isTrueInvalid
                               ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                               : isTrueValid
                               ? "scale-125 ring-4 ring-emerald-500/40 shadow-lg border-emerald-300"
                               : isTrueActive
-                              ? "border-white bg-emerald-900 text-white scale-115"
+                              ? "border-ink bg-emerald-600 text-white scale-115"
                               : ""
                           )}
                           title="True branch port"
@@ -4915,8 +4922,8 @@ export function WorkflowCanvas({
                           {isTrueActive && (
                             <div
                               className={cn(
-                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
-                                isTrueInvalid ? "border-red-500/80 text-red-300" : "border-zinc-700 text-zinc-100"
+                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
+                                isTrueInvalid ? "border-red-500/80 text-red-600 dark:text-red-300" : "border-line text-ink"
                               )}
                             >
                               True
@@ -4950,13 +4957,13 @@ export function WorkflowCanvas({
                           }
                           style={{ top: "74px" }}
                           className={cn(
-                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-amber-950 border border-amber-500/90 text-amber-300 hover:bg-amber-900 hover:scale-115 hover:border-amber-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
+                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-amber-50 border border-amber-500 text-amber-700 hover:bg-amber-100 dark:bg-amber-950 dark:border-amber-500/90 dark:text-amber-300 dark:hover:bg-amber-900 hover:scale-115 dark:hover:border-amber-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
                             isFalseInvalid
                               ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                               : isFalseValid
                               ? "scale-125 ring-4 ring-amber-500/40 shadow-lg border-amber-300"
                               : isFalseActive
-                              ? "border-white bg-amber-900 text-white scale-115"
+                              ? "border-ink bg-amber-600 text-white scale-115"
                               : ""
                           )}
                           title="False branch port"
@@ -4965,8 +4972,8 @@ export function WorkflowCanvas({
                           {isFalseActive && (
                             <div
                               className={cn(
-                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
-                                isFalseInvalid ? "border-red-500/80 text-red-300" : "border-zinc-700 text-zinc-100"
+                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
+                                isFalseInvalid ? "border-red-500/80 text-red-600 dark:text-red-300" : "border-line text-ink"
                               )}
                             >
                               False
@@ -5003,13 +5010,13 @@ export function WorkflowCanvas({
                           }
                           style={{ top: "46px" }}
                           className={cn(
-                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-emerald-950 border border-emerald-500/90 text-emerald-300 hover:bg-emerald-900 hover:scale-115 hover:border-emerald-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
+                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-emerald-50 border border-emerald-500 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950 dark:border-emerald-500/90 dark:text-emerald-300 dark:hover:bg-emerald-900 hover:scale-115 dark:hover:border-emerald-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
                             isApproveInvalid
                               ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                               : isApproveValid
                               ? "scale-125 ring-4 ring-emerald-500/40 shadow-lg border-emerald-300"
                               : isApproveActive
-                              ? "border-white bg-emerald-900 text-white scale-115"
+                              ? "border-ink bg-emerald-600 text-white scale-115"
                               : ""
                           )}
                           title="Approve branch port"
@@ -5018,8 +5025,8 @@ export function WorkflowCanvas({
                           {isApproveActive && (
                             <div
                               className={cn(
-                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
-                                isApproveInvalid ? "border-red-500/80 text-red-300" : "border-zinc-700 text-zinc-100"
+                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
+                                isApproveInvalid ? "border-red-500/80 text-red-600 dark:text-red-300" : "border-line text-ink"
                               )}
                             >
                               Approve
@@ -5053,13 +5060,13 @@ export function WorkflowCanvas({
                           }
                           style={{ top: "74px" }}
                           className={cn(
-                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-rose-950 border border-rose-500/90 text-rose-300 hover:bg-rose-900 hover:scale-115 hover:border-rose-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
+                            "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-rose-50 border border-rose-500 text-rose-700 hover:bg-rose-100 dark:bg-rose-950 dark:border-rose-500/90 dark:text-rose-700 dark:text-rose-300 dark:hover:bg-rose-900 hover:scale-115 dark:hover:border-rose-300 cursor-crosshair flex items-center justify-center z-20 shadow-md transition-all select-none",
                             isRejectInvalid
                               ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                               : isRejectValid
                               ? "scale-125 ring-4 ring-rose-500/40 shadow-lg border-rose-300"
                               : isRejectActive
-                              ? "border-white bg-rose-900 text-white scale-115"
+                              ? "border-ink bg-rose-600 text-white scale-115"
                               : ""
                           )}
                           title="Reject branch port"
@@ -5068,8 +5075,8 @@ export function WorkflowCanvas({
                           {isRejectActive && (
                             <div
                               className={cn(
-                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
-                                isRejectInvalid ? "border-red-500/80 text-red-300" : "border-zinc-700 text-zinc-100"
+                                "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
+                                isRejectInvalid ? "border-red-500/80 text-red-600 dark:text-red-300" : "border-line text-ink"
                               )}
                             >
                               Reject
@@ -5113,14 +5120,14 @@ export function WorkflowCanvas({
                           top: `${step.type === "trigger" ? getTriggerPortOffsetY(step) : 48}px`,
                         }}
                         className={cn(
-                          "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-[#18181b] border transition-all cursor-crosshair flex items-center justify-center z-20 text-[10px] font-mono font-bold select-none shadow-md",
+                          "absolute -right-[11px] -translate-y-1/2 w-[22px] h-[22px] rounded-full bg-raised border transition-all cursor-crosshair flex items-center justify-center z-20 text-[10px] font-mono font-bold select-none shadow-md",
                           isOutInvalid
                             ? "border-red-400 bg-red-600 text-white scale-125 ring-4 ring-red-500/40 shadow-lg"
                             : isOutValid
-                            ? "border-emerald-400 bg-emerald-950 text-emerald-300 scale-125 ring-4 ring-emerald-500/40 shadow-lg"
+                            ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:border-emerald-400 dark:bg-emerald-950 dark:text-emerald-300 scale-125 ring-4 ring-emerald-500/30 shadow-lg"
                             : isOutActive
-                            ? "border-white bg-zinc-800 text-white scale-115"
-                            : "border-zinc-600/90 text-zinc-400 hover:border-white hover:text-white hover:scale-115 hover:bg-zinc-800"
+                            ? "border-ink bg-hover text-ink scale-115"
+                            : "border-line text-muted hover:border-ink hover:text-ink hover:scale-115 hover:bg-hover"
                         )}
                         title={step.type === "trigger" ? "Trigger output (drag to connect)" : "Output text (drag to connect)"}
                       >
@@ -5128,8 +5135,8 @@ export function WorkflowCanvas({
                         {isOutActive && (
                           <div
                             className={cn(
-                              "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-[#18181b] border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
-                              isOutInvalid ? "border-red-500/80 text-red-300" : "border-zinc-700 text-zinc-100"
+                              "absolute left-[calc(100%+8px)] top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md bg-raised border text-[11px] font-medium whitespace-nowrap shadow-md pointer-events-none select-none z-30 transition-all",
+                              isOutInvalid ? "border-red-500/80 text-red-600 dark:text-red-300" : "border-line text-ink"
                             )}
                           >
                             Text
@@ -5147,18 +5154,18 @@ export function WorkflowCanvas({
         {/* Interactive Canvas Minimap Panel */}
         {showMinimap && (
           <div
-            className="fixed bottom-20 left-6 w-64 bg-[#14151a]/95 border border-zinc-700/80 rounded-2xl shadow-2xl backdrop-blur-xl p-3 z-40 flex flex-col gap-2 select-none animate-in fade-in zoom-in-95 duration-150"
+            className="absolute bottom-20 left-6 w-64 bg-raised/95 border border-line rounded-2xl shadow-2xl backdrop-blur-xl p-3 z-40 flex flex-col gap-2 select-none animate-in fade-in zoom-in-95 duration-150"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between text-xs font-semibold text-zinc-300">
+            <div className="flex items-center justify-between text-xs font-semibold text-ink/85">
               <span className="flex items-center gap-1.5">
-                <Map size={13} className="text-zinc-400" />
+                <Map size={13} className="text-muted" />
                 <span>Canvas Minimap</span>
               </span>
               <button
                 type="button"
                 onClick={() => setShowMinimap(false)}
-                className="p-1 rounded-md text-zinc-500 hover:text-white hover:bg-zinc-800 transition-colors"
+                className="p-1 rounded-md text-faint hover:text-ink hover:bg-hover transition-colors"
                 title="Close minimap"
               >
                 <X size={13} />
@@ -5208,7 +5215,7 @@ export function WorkflowCanvas({
               };
 
               return (
-                <div className="relative rounded-xl overflow-hidden bg-zinc-950/90 border border-zinc-800/80 cursor-crosshair">
+                <div className="relative rounded-xl overflow-hidden bg-inset/90 border border-line/80 cursor-crosshair">
                   <svg
                     width={miniW}
                     height={miniH}
@@ -5252,7 +5259,7 @@ export function WorkflowCanvas({
                           rx={1.5}
                           fill={fill}
                           opacity={s.type === "section" ? 0.35 : 0.85}
-                          stroke={s.id === selectedNodeId ? "#ffffff" : "none"}
+                          stroke={s.id === selectedNodeId ? "var(--ink)" : "none"}
                           strokeWidth={s.id === selectedNodeId ? 1.5 : 0}
                         />
                       );
@@ -5265,8 +5272,8 @@ export function WorkflowCanvas({
                       width={Math.max(8, vpW * scale)}
                       height={Math.max(6, vpH * scale)}
                       rx={2}
-                      fill="rgba(255, 255, 255, 0.08)"
-                      stroke="#ffffff"
+                      fill="color-mix(in srgb, var(--ink) 8%, transparent)"
+                      stroke="var(--ink)"
                       strokeWidth={1.2}
                       className="pointer-events-none"
                     />
@@ -5280,29 +5287,29 @@ export function WorkflowCanvas({
         {/* Search & Navigation Command Palette */}
         {showSearchPalette && (
           <div
-            className="fixed top-20 left-1/2 -translate-x-1/2 w-[460px] max-w-[92vw] bg-[#14151a]/98 border border-zinc-700/90 rounded-2xl shadow-2xl backdrop-blur-2xl p-3 z-50 flex flex-col gap-2.5 animate-in fade-in zoom-in-95 duration-150 select-none"
+            className="absolute top-6 left-1/2 -translate-x-1/2 w-[460px] max-w-[92vw] bg-raised/98 border border-line rounded-2xl shadow-2xl backdrop-blur-2xl p-3 z-50 flex flex-col gap-2.5 animate-in fade-in zoom-in-95 duration-150 select-none"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-zinc-900 border border-zinc-800 rounded-xl">
-              <Search size={14} className="text-zinc-400 shrink-0" />
+            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-raised border border-line rounded-xl">
+              <Search size={14} className="text-muted shrink-0" />
               <input
                 autoFocus
                 type="text"
                 placeholder="Find any node in canvas by name, prompt or type..."
                 value={canvasSearchQuery}
                 onChange={(e) => setCanvasSearchQuery(e.target.value)}
-                className="bg-transparent border-none text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none w-full"
+                className="bg-transparent border-none text-xs text-ink placeholder:text-faint focus:outline-none w-full"
               />
               {canvasSearchQuery && (
                 <button
                   type="button"
                   onClick={() => setCanvasSearchQuery("")}
-                  className="text-zinc-500 hover:text-white p-0.5"
+                  className="text-faint hover:text-ink p-0.5"
                 >
                   <X size={12} />
                 </button>
               )}
-              <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 text-[10px] text-zinc-400 font-mono">
+              <kbd className="px-1.5 py-0.5 rounded bg-hover text-[10px] text-muted font-mono">
                 ESC
               </kbd>
             </div>
@@ -5323,7 +5330,7 @@ export function WorkflowCanvas({
 
                 if (matched.length === 0) {
                   return (
-                    <div className="py-6 text-center text-xs text-zinc-500">
+                    <div className="py-6 text-center text-xs text-faint">
                       No nodes matching &quot;{canvasSearchQuery}&quot;
                     </div>
                   );
@@ -5334,32 +5341,32 @@ export function WorkflowCanvas({
                     key={st.id}
                     type="button"
                     onClick={() => handleJumpToNode(st.id)}
-                    className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-zinc-800/80 transition-colors flex items-center justify-between group"
+                    className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-hover transition-colors flex items-center justify-between group"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="p-1 rounded-lg bg-zinc-800 text-zinc-300 group-hover:text-white shrink-0">
-                        {st.type === "trigger" && <Zap size={13} className="text-amber-400" />}
-                        {st.type === "llm" && <Sparkles size={13} className="text-purple-400" />}
+                      <span className="p-1 rounded-lg bg-hover text-ink/85 group-hover:text-ink shrink-0">
+                        {st.type === "trigger" && <Zap size={13} className="text-amber-600 dark:text-amber-400" />}
+                        {st.type === "llm" && <Sparkles size={13} className="text-purple-600 dark:text-purple-400" />}
                         {(st.type === "agent" || st.type === "action") && (
-                          <Bot size={13} className="text-blue-400" />
+                          <Bot size={13} className="text-blue-600 dark:text-blue-400" />
                         )}
-                        {st.type === "condition" && <GitBranch size={13} className="text-amber-400" />}
-                        {st.type === "approval" && <ShieldAlert size={13} className="text-rose-400" />}
-                        {st.type === "note" && <StickyNote size={13} className="text-yellow-400" />}
-                        {st.type === "section" && <Layers size={13} className="text-zinc-400" />}
-                        {st.type === "text" && <Type size={13} className="text-zinc-400" />}
-                        {st.type === "end" && <CheckCircle2 size={13} className="text-emerald-400" />}
+                        {st.type === "condition" && <GitBranch size={13} className="text-amber-600 dark:text-amber-400" />}
+                        {st.type === "approval" && <ShieldAlert size={13} className="text-rose-600 dark:text-rose-400" />}
+                        {st.type === "note" && <StickyNote size={13} className="text-yellow-600 dark:text-yellow-400" />}
+                        {st.type === "section" && <Layers size={13} className="text-muted" />}
+                        {st.type === "text" && <Type size={13} className="text-muted" />}
+                        {st.type === "end" && <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />}
                       </span>
                       <div className="min-w-0 flex flex-col">
-                        <span className="text-xs font-semibold text-zinc-200 truncate group-hover:text-white">
+                        <span className="text-xs font-semibold text-ink truncate group-hover:text-ink">
                           {st.name || st.id}
                         </span>
-                        <span className="text-[10px] text-zinc-500 truncate">
+                        <span className="text-[10px] text-faint truncate">
                           {st.prompt || st.text || st.type}
                         </span>
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
+                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-raised border border-line text-muted shrink-0">
                       {st.type}
                     </span>
                   </button>
@@ -5372,11 +5379,11 @@ export function WorkflowCanvas({
 
 
         {/* Left Floating Dock: Zoom Controls, Fit Screen, Minimap */}
-        <div className="ui-dock-left fixed bottom-6 left-6 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/60 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs">
+        <div className="ui-dock-left absolute bottom-6 left-6 flex items-center gap-1.5 bg-raised/95 border border-line/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs">
           <button
             type="button"
             onClick={() => handleZoom(-0.1)}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+            className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-hover transition-colors"
             title="Zoom out"
           >
             <Minus size={14} />
@@ -5384,7 +5391,7 @@ export function WorkflowCanvas({
           <button
             type="button"
             onClick={handleResetZoom}
-            className="w-11 text-center font-mono font-medium text-zinc-300 hover:text-white transition-colors"
+            className="w-11 text-center font-mono font-medium text-ink/85 hover:text-ink transition-colors"
             title="Click to reset zoom (100%)"
           >
             {Math.round(zoom * 100)}%
@@ -5392,18 +5399,18 @@ export function WorkflowCanvas({
           <button
             type="button"
             onClick={() => handleZoom(0.1)}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+            className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-hover transition-colors"
             title="Zoom in"
           >
             <Plus size={14} />
           </button>
 
-          <div className="w-[1px] h-3.5 bg-zinc-800 mx-0.5" />
+          <div className="w-[1px] h-3.5 bg-hover mx-0.5" />
 
           <button
             type="button"
             onClick={handleFitToScreen}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+            className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-hover transition-colors"
             title="Fit view (Scan all nodes)"
           >
             <Scan size={14} />
@@ -5413,7 +5420,7 @@ export function WorkflowCanvas({
             onClick={() => setShowMinimap(!showMinimap)}
             className={cn(
               "p-1.5 rounded-lg transition-colors",
-              showMinimap ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white hover:bg-zinc-800"
+              showMinimap ? "bg-hover text-ink" : "text-muted hover:text-ink hover:bg-hover"
             )}
             title="Toggle Minimap"
           >
@@ -5423,15 +5430,15 @@ export function WorkflowCanvas({
 
         {/* Draw Tool Sub-Bar (Matching benchmark pencil toolbar) */}
         {tool === "draw" && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-raised/95 border border-line shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
             <button
               type="button"
               onClick={() => setDrawMode("pen")}
               className={cn(
                 "w-8 h-8 rounded-xl transition-all flex items-center justify-center",
                 drawMode === "pen"
-                  ? "bg-zinc-800 text-white ring-1 ring-zinc-600"
-                  : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
+                  ? "bg-hover text-ink ring-1 ring-line"
+                  : "text-muted hover:text-ink hover:bg-hover/60"
               )}
               title="Draw (P)"
             >
@@ -5443,8 +5450,8 @@ export function WorkflowCanvas({
               className={cn(
                 "w-8 h-8 rounded-xl transition-all flex items-center justify-center",
                 drawMode === "pen"
-                  ? "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
-                  : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
+                  ? "text-muted hover:text-ink hover:bg-hover/60"
+                  : "text-muted hover:text-ink hover:bg-hover/60"
               )}
               title="Pen (P)"
             >
@@ -5456,15 +5463,15 @@ export function WorkflowCanvas({
               className={cn(
                 "w-8 h-8 rounded-xl transition-all flex items-center justify-center",
                 drawMode === "eraser"
-                  ? "bg-zinc-800 text-white ring-1 ring-zinc-600"
-                  : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
+                  ? "bg-hover text-ink ring-1 ring-line"
+                  : "text-muted hover:text-ink hover:bg-hover/60"
               )}
               title="Eraser (E)"
             >
               <Eraser size={15} />
             </button>
 
-            <span className="w-px h-4 bg-zinc-800 mx-1" />
+            <span className="w-px h-4 bg-hover mx-1" />
 
             <div className="flex items-center gap-1.5">
               {CANVAS_COLOR_PALETTE.map((c) => (
@@ -5474,11 +5481,11 @@ export function WorkflowCanvas({
                   onClick={() => setDrawColor(c.hex)}
                   className={cn(
                     "w-5 h-5 rounded-full transition-transform hover:scale-115 relative cursor-pointer",
-                    drawColor === c.hex
-                      ? "ring-2 ring-white ring-offset-2 ring-offset-[#16171d] scale-110"
+                    resolveCanvasInk(drawColor) === resolveCanvasInk(c.hex)
+                      ? "ring-2 ring-ink ring-offset-2 ring-offset-raised scale-110"
                       : ""
                   )}
-                  style={{ backgroundColor: c.hex }}
+                  style={{ backgroundColor: resolveCanvasInk(c.hex) }}
                   title={c.label}
                 />
               ))}
@@ -5488,23 +5495,23 @@ export function WorkflowCanvas({
 
         {/* Shape Tool Sub-Bar (Matching benchmark shape toolbar) */}
         {tool === "shape" && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-raised/95 border border-line shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
             {/* Color picker dropdown */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowShapeColorMenu(!showShapeColorMenu)}
-                className="flex items-center gap-1 px-2 py-1.5 rounded-xl hover:bg-zinc-800 text-zinc-300 transition-colors"
+                className="flex items-center gap-1 px-2 py-1.5 rounded-xl hover:bg-hover text-ink/85 transition-colors"
                 title="Pick Shape Color"
               >
                 <span
-                  className="w-4 h-4 rounded-full border border-white/20"
-                  style={{ backgroundColor: activeShapeColor }}
+                  className="w-4 h-4 rounded-full border border-ink/20"
+                  style={{ backgroundColor: resolveCanvasInk(activeShapeColor) }}
                 />
-                <ChevronDown size={11} className="text-zinc-500" />
+                <ChevronDown size={11} className="text-faint" />
               </button>
               {showShapeColorMenu && (
-                <div className="absolute bottom-full mb-2.5 left-0 p-1.5 rounded-xl bg-[#18181b] border border-zinc-700 shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
+                <div className="absolute bottom-full mb-2.5 left-0 p-1.5 rounded-xl bg-raised border border-line shadow-2xl z-50 flex items-center gap-1.5 animate-in fade-in duration-100">
                   {CANVAS_COLOR_PALETTE.map((c) => (
                     <button
                       key={c.name}
@@ -5515,11 +5522,11 @@ export function WorkflowCanvas({
                       }}
                       className={cn(
                         "w-5 h-5 rounded-full transition-transform hover:scale-115 cursor-pointer",
-                        activeShapeColor === c.hex
-                          ? "ring-2 ring-white ring-offset-2 ring-offset-[#18181b] scale-110"
+                        resolveCanvasInk(activeShapeColor) === resolveCanvasInk(c.hex)
+                          ? "ring-2 ring-ink ring-offset-2 ring-offset-raised scale-110"
                           : ""
                       )}
-                      style={{ backgroundColor: c.hex }}
+                      style={{ backgroundColor: resolveCanvasInk(c.hex) }}
                       title={c.label}
                     />
                   ))}
@@ -5527,7 +5534,7 @@ export function WorkflowCanvas({
               )}
             </div>
 
-            <span className="w-px h-4 bg-zinc-800 mx-1" />
+            <span className="w-px h-4 bg-hover mx-1" />
 
             {/* Shape Buttons */}
             {(
@@ -5548,8 +5555,8 @@ export function WorkflowCanvas({
                 className={cn(
                   "p-2 rounded-xl transition-all flex items-center justify-center cursor-pointer",
                   activeShapeKind === kind
-                    ? "bg-zinc-800 text-white ring-1 ring-zinc-600"
-                    : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                    ? "bg-hover text-ink ring-1 ring-line"
+                    : "text-muted hover:text-ink hover:bg-hover/70"
                 )}
                 title={`Shape ${kind}`}
               >
@@ -5581,8 +5588,8 @@ export function WorkflowCanvas({
 
         {/* Note Tool Sub-Bar (Matching benchmark note tones toolbar) */}
         {tool === "note" && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
-            <span className="text-[11px] text-zinc-400 font-medium px-1">Note tone:</span>
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-raised/95 border border-line shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150 select-none">
+            <span className="text-[11px] text-muted font-medium px-1">Note tone:</span>
             {Object.entries(NOTE_TONE_CONFIG).map(([toneKey, cfg]) => (
               <button
                 key={toneKey}
@@ -5591,7 +5598,7 @@ export function WorkflowCanvas({
                 className={cn(
                   "w-5 h-5 rounded-full transition-transform hover:scale-115 cursor-pointer",
                   activeNoteTone === toneKey
-                    ? "ring-2 ring-white ring-offset-2 ring-offset-[#16171d] scale-110"
+                    ? "ring-2 ring-ink ring-offset-2 ring-offset-raised scale-110"
                     : ""
                 )}
                 style={{ backgroundColor: cfg.preview }}
@@ -5602,14 +5609,14 @@ export function WorkflowCanvas({
         )}
 
         {/* Main Floating Dock: Tools, Shapes, Search, Add Node */}
-        <div className="ui-dock-main fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-[#16171d]/95 border border-zinc-700/60 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40">
-          <div className="flex items-center gap-1 pr-1.5 border-r border-zinc-800">
+        <div className="ui-dock-main absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-raised/95 border border-line/80 shadow-2xl backdrop-blur-xl px-2.5 py-1.5 rounded-2xl z-40">
+          <div className="flex items-center gap-1 pr-1.5 border-r border-line">
             <button
               type="button"
               onClick={() => setTool("select")}
               className={cn(
                 "w-8 h-8 rounded-xl transition-colors flex items-center justify-center",
-                tool === "select" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                tool === "select" ? "bg-hover text-ink" : "text-muted hover:text-ink hover:bg-hover/70"
               )}
               title="Pointer / Select (V)"
             >
@@ -5620,7 +5627,7 @@ export function WorkflowCanvas({
               onClick={() => setTool("pan")}
               className={cn(
                 "w-8 h-8 rounded-xl transition-colors flex items-center justify-center",
-                tool === "pan" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                tool === "pan" ? "bg-hover text-ink" : "text-muted hover:text-ink hover:bg-hover/70"
               )}
               title="Hand / Pan canvas (H)"
             >
@@ -5628,7 +5635,7 @@ export function WorkflowCanvas({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 pr-1.5 border-r border-zinc-800">
+          <div className="flex items-center gap-1 pr-1.5 border-r border-line">
             {/* Draw / Pencil Tool Button with Hover Tooltip */}
             <div className="relative group/drawtip">
               <button
@@ -5640,17 +5647,17 @@ export function WorkflowCanvas({
                 className={cn(
                   "w-8 h-8 rounded-xl transition-all relative flex items-center justify-center",
                   tool === "draw"
-                    ? "bg-zinc-800 text-white ring-1 ring-zinc-600"
-                    : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                    ? "bg-hover text-ink ring-1 ring-line"
+                    : "text-muted hover:text-ink hover:bg-hover/70"
                 )}
                 title="Draw (P)"
               >
                 <DrawArt color={drawColor} eraser={drawMode === "eraser"} />
               </button>
               {/* Tooltip matching benchmark "Draw P" */}
-              <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-lg bg-[#18181b] border border-zinc-700/80 text-[11px] text-zinc-100 font-medium shadow-xl pointer-events-none whitespace-nowrap opacity-0 group-hover/drawtip:opacity-100 transition-opacity flex items-center gap-1.5 z-50">
+              <div className="absolute -top-9 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-lg bg-raised border border-line text-[11px] text-ink font-medium shadow-xl pointer-events-none whitespace-nowrap opacity-0 group-hover/drawtip:opacity-100 transition-opacity flex items-center gap-1.5 z-50">
                 <span>Draw</span>
-                <span className="text-[10px] text-zinc-400 font-mono">P</span>
+                <span className="text-[10px] text-muted font-mono">P</span>
               </div>
             </div>
 
@@ -5664,8 +5671,8 @@ export function WorkflowCanvas({
               className={cn(
                 "w-8 h-8 rounded-xl transition-all relative flex items-center justify-center",
                 tool === "note"
-                  ? "bg-zinc-800 text-white ring-1 ring-zinc-600"
-                  : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                  ? "bg-hover text-ink ring-1 ring-line"
+                  : "text-muted hover:text-ink hover:bg-hover/70"
               )}
               title="Sticky Note (N)"
             >
@@ -5682,8 +5689,8 @@ export function WorkflowCanvas({
               className={cn(
                 "w-8 h-8 rounded-xl transition-all relative flex items-center justify-center",
                 tool === "shape"
-                  ? "bg-zinc-800 text-white ring-1 ring-zinc-600"
-                  : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                  ? "bg-hover text-ink ring-1 ring-line"
+                  : "text-muted hover:text-ink hover:bg-hover/70"
               )}
               title="Shapes (R)"
             >
@@ -5694,7 +5701,7 @@ export function WorkflowCanvas({
             <button
               type="button"
               onClick={() => handleAddNode("text")}
-              className="w-8 h-8 rounded-xl text-zinc-300 hover:text-white hover:bg-zinc-800/60 transition-colors font-serif font-bold text-base leading-none flex items-center justify-center select-none"
+              className="w-8 h-8 rounded-xl text-ink/85 hover:text-ink hover:bg-hover/70 transition-colors font-serif font-bold text-base leading-none flex items-center justify-center select-none"
               title="Add Text Label (T)"
             >
               T
@@ -5707,7 +5714,7 @@ export function WorkflowCanvas({
               onClick={() => setShowSearchPalette(!showSearchPalette)}
               className={cn(
                 "w-8 h-8 rounded-xl transition-colors flex items-center justify-center",
-                showSearchPalette ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
+                showSearchPalette ? "bg-hover text-ink" : "text-muted hover:text-ink hover:bg-hover/70"
               )}
               title="Search canvas nodes (Ctrl+F)"
             >
@@ -5721,23 +5728,23 @@ export function WorkflowCanvas({
                   setShowAddMenu(!showAddMenu);
                   setNodeSearch("");
                 }}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white text-zinc-950 font-semibold text-xs hover:bg-zinc-100 shadow-md transition-all active:scale-95"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-ink text-app font-semibold text-xs hover:opacity-90 shadow-md transition-all active:scale-95"
               >
                 <Plus size={15} />
                 <span>Add node</span>
               </button>
 
               {showAddMenu && (
-                <div className="absolute bottom-full mb-3 right-0 w-64 rounded-2xl border border-zinc-700/80 bg-[#14151a] shadow-2xl backdrop-blur-xl p-2 z-50 flex flex-col gap-1">
-                  <div className="px-2 py-1 border-b border-zinc-800 flex items-center gap-1.5 mb-1">
-                    <Search size={13} className="text-zinc-500" />
+                <div className="absolute bottom-full mb-3 right-0 w-64 rounded-2xl border border-line bg-raised shadow-2xl backdrop-blur-xl p-2 z-50 flex flex-col gap-1">
+                  <div className="px-2 py-1 border-b border-line flex items-center gap-1.5 mb-1">
+                    <Search size={13} className="text-faint" />
                     <input
                       type="text"
                       autoFocus
                       placeholder="Search node types..."
                       value={nodeSearch}
                       onChange={(e) => setNodeSearch(e.target.value)}
-                      className="bg-transparent border-none text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none w-full"
+                      className="bg-transparent border-none text-xs text-ink placeholder:text-faint focus:outline-none w-full"
                     />
                   </div>
 
@@ -5745,9 +5752,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("trigger"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <Zap size={15} className="text-amber-400 fill-amber-400" />
+                      <Zap size={15} className="text-amber-600 dark:text-amber-400 fill-amber-400" />
                       <span>Trigger Node</span>
                     </button>
                   )}
@@ -5755,9 +5762,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("llm"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <Sparkles size={15} className="text-purple-400" />
+                      <Sparkles size={15} className="text-purple-600 dark:text-purple-400" />
                       <span>LLM Step</span>
                     </button>
                   )}
@@ -5765,9 +5772,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("agent"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <Bot size={15} className="text-blue-400" />
+                      <Bot size={15} className="text-blue-600 dark:text-blue-400" />
                       <span>Agent Step</span>
                     </button>
                   )}
@@ -5775,9 +5782,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("condition"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <GitBranch size={15} className="text-amber-400" />
+                      <GitBranch size={15} className="text-amber-600 dark:text-amber-400" />
                       <span>Condition Branch</span>
                     </button>
                   )}
@@ -5785,9 +5792,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("approval"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <ShieldAlert size={15} className="text-rose-400" />
+                      <ShieldAlert size={15} className="text-rose-600 dark:text-rose-400" />
                       <span>Human Approval</span>
                     </button>
                   )}
@@ -5795,7 +5802,7 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("note", "amber"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
                       <div className="w-3.5 h-3.5 rounded bg-amber-500" />
                       <span>Orange Sticky Note</span>
@@ -5805,9 +5812,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("note", "neutral"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <div className="w-3.5 h-3.5 rounded bg-zinc-200" />
+                      <div className="w-3.5 h-3.5 rounded bg-ink" />
                       <span>White Sticky Note</span>
                     </button>
                   )}
@@ -5815,9 +5822,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("section"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <Layers size={15} className="text-zinc-400" />
+                      <Layers size={15} className="text-muted" />
                       <span>Section Frame</span>
                     </button>
                   )}
@@ -5825,9 +5832,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("text"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <Type size={15} className="text-zinc-400" />
+                      <Type size={15} className="text-muted" />
                       <span>Text Label</span>
                     </button>
                   )}
@@ -5835,9 +5842,9 @@ export function WorkflowCanvas({
                     <button
                       type="button"
                       onClick={() => { handleAddNode("end"); setShowAddMenu(false); }}
-                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-800 flex items-center gap-2.5 text-left"
+                      className="w-full px-2.5 py-1.5 rounded-xl text-xs font-medium text-ink hover:bg-hover flex items-center gap-2.5 text-left"
                     >
-                      <CheckCircle2 size={15} className="text-emerald-400" />
+                      <CheckCircle2 size={15} className="text-emerald-600 dark:text-emerald-400" />
                       <span>End</span>
                     </button>
                   )}
@@ -5850,16 +5857,16 @@ export function WorkflowCanvas({
 
       {/* Slide-over Run History Drawer */}
       {historyDrawerOpen && (
-        <aside className="fixed top-14 right-0 bottom-0 w-[420px] max-w-full bg-[#101116]/98 border-l border-zinc-800 shadow-2xl z-50 flex flex-col backdrop-blur-xl animate-in slide-in-from-right duration-200">
-          <div className="h-13 border-b border-zinc-800 px-4 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2 font-semibold text-sm text-zinc-100">
-              <History size={16} className="text-zinc-400" />
+        <aside className="absolute top-14 right-0 bottom-0 w-[420px] max-w-full bg-surface/98 border-l border-line shadow-2xl z-50 flex flex-col backdrop-blur-xl animate-in slide-in-from-right duration-200">
+          <div className="h-13 border-b border-line px-4 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2 font-semibold text-sm text-ink">
+              <History size={16} className="text-muted" />
               <span>Workflow Runs ({runs.length})</span>
             </div>
             <button
               type="button"
               onClick={() => setHistoryDrawerOpen(false)}
-              className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800"
+              className="p-1.5 text-muted hover:text-ink rounded-lg hover:bg-hover"
             >
               <X size={16} />
             </button>
@@ -5867,7 +5874,7 @@ export function WorkflowCanvas({
 
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
             {runs.length === 0 ? (
-              <div className="py-12 text-center text-xs text-zinc-500">
+              <div className="py-12 text-center text-xs text-faint">
                 No runs recorded yet. Click &quot;Run workflow&quot; to test!
               </div>
             ) : (
@@ -5880,74 +5887,74 @@ export function WorkflowCanvas({
                     className={cn(
                       "rounded-xl border p-3.5 cursor-pointer transition-all flex flex-col gap-2",
                       isSelected
-                        ? "border-accent bg-zinc-900/90 shadow-md ring-1 ring-accent/30"
-                        : "border-zinc-800/80 bg-zinc-900/40 hover:bg-zinc-900/80 hover:border-zinc-700"
+                        ? "border-accent bg-raised/90 shadow-md ring-1 ring-accent/30"
+                        : "border-line/80 bg-surface/60 hover:bg-hover/60 hover:border-muted/50"
                     )}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        {r.status === "completed" && <CheckCircle2 size={14} className="text-emerald-400" />}
+                        {r.status === "completed" && <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />}
                         {r.status === "running" && (
                           <span className="w-3.5 h-3.5 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
                         )}
                         {r.status === "waiting_approval" && (
-                          <ShieldAlert size={14} className="text-amber-400 animate-pulse" />
+                          <ShieldAlert size={14} className="text-amber-600 dark:text-amber-400 animate-pulse" />
                         )}
                         {(r.status === "failed" || r.status === "cancelled") && (
-                          <AlertTriangle size={14} className="text-rose-400" />
+                          <AlertTriangle size={14} className="text-rose-600 dark:text-rose-400" />
                         )}
 
-                        <span className="text-xs font-semibold text-zinc-200">Run #{r.id}</span>
+                        <span className="text-xs font-semibold text-ink">Run #{r.id}</span>
                       </div>
 
                       <span
                         className={cn(
                           "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider",
                           r.status === "completed"
-                            ? "bg-emerald-950/60 text-emerald-400 border border-emerald-800/60"
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
                             : r.status === "running"
-                            ? "bg-blue-950/60 text-blue-400 border border-blue-800/60"
+                            ? "bg-blue-500/15 text-blue-700 dark:text-blue-600 dark:text-blue-400 border border-blue-500/30"
                             : r.status === "waiting_approval"
-                            ? "bg-amber-950/60 text-amber-400 border border-amber-800/60"
-                            : "bg-rose-950/60 text-rose-400 border border-rose-800/60"
+                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-600 dark:text-amber-400 border border-amber-500/30"
+                            : "bg-rose-500/15 text-rose-700 dark:text-rose-600 dark:text-rose-400 border border-rose-500/30"
                         )}
                       >
                         {r.status}
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-zinc-500 flex items-center justify-between">
+                    <div className="text-[11px] text-faint flex items-center justify-between">
                       <span>Trigger: {r.trigger}</span>
                       <span>{new Date(r.started_at || "").toLocaleTimeString()}</span>
                     </div>
 
                     {/* Step Execution Timeline */}
                     {isSelected && (
-                      <div className="mt-2 pt-3 border-t border-zinc-800 flex flex-col gap-2.5">
-                        <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                      <div className="mt-2 pt-3 border-t border-line flex flex-col gap-2.5">
+                        <span className="text-[11px] font-semibold text-muted uppercase tracking-wider">
                           Step Execution Output
                         </span>
 
                         {Object.values(r.step_states || {}).length === 0 ? (
-                          <span className="text-xs text-zinc-500 italic">No step outputs recorded.</span>
+                          <span className="text-xs text-faint italic">No step outputs recorded.</span>
                         ) : (
                           Object.values(r.step_states || {}).map((st) => (
                             <div
                               key={st.id}
-                              className="rounded-lg bg-zinc-950 border border-zinc-800/90 p-2.5 flex flex-col gap-1.5"
+                              className="rounded-lg bg-inset border border-line p-2.5 flex flex-col gap-1.5"
                             >
                               <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-zinc-200">{st.name}</span>
-                                <span className="text-[10px] text-zinc-500 uppercase">{st.status}</span>
+                                <span className="text-ink">{st.name}</span>
+                                <span className="text-[10px] text-faint uppercase">{st.status}</span>
                               </div>
 
                               {st.output ? (
-                                <div className="text-xs text-zinc-300 bg-zinc-900/80 rounded-md p-2 whitespace-pre-wrap font-sans border border-zinc-800/60 leading-relaxed max-h-48 overflow-y-auto">
+                                <div className="text-xs text-ink/85 bg-inset/80 rounded-md p-2 whitespace-pre-wrap font-sans border border-line/60 leading-relaxed max-h-48 overflow-y-auto">
                                   {st.output}
                                 </div>
                               ) : st.result !== undefined ? (
-                                <div className="text-xs text-zinc-400">
-                                  Result: <span className="font-semibold text-zinc-200">{String(st.result)}</span>
+                                <div className="text-xs text-muted">
+                                  Result: <span className="font-semibold text-ink">{String(st.result)}</span>
                                 </div>
                               ) : null}
                             </div>

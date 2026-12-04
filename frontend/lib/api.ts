@@ -599,6 +599,10 @@ export type Agent = {
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
   cache_keep_warm?: boolean | null;
+  team_id?: number | null;
+  delegation_enabled?: boolean;
+  is_department_lead?: boolean;
+  managed_sections?: string[] | null;
   auto_continue?: boolean;
   archived_at: string | null;
   created_at?: string;
@@ -670,6 +674,8 @@ export type AgentInput = {
   reply_style?: ReplyStyle;
   check_work?: CheckWorkConfig;
   cache_keep_warm?: boolean | null;
+  is_department_lead?: boolean;
+  managed_sections?: string[] | null;
   auto_continue?: boolean;
   // Update only: connected apps this agent may read, {app: "read"}; null or {} for none.
   connector_scopes?: Record<string, string> | null;
@@ -945,6 +951,10 @@ export type Thread = {
   folder_id?: string | null;
   closed_at?: string | null;
   snoozed_until?: string | null;
+  team_id?: number | null;
+  delegation_enabled?: boolean;
+  is_department_lead?: boolean;
+  managed_sections?: string[] | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
@@ -1475,7 +1485,16 @@ export const api = {
   getNeedsYou: () => request<import("./needs-you").NeedsYouSnapshot>("/needs-you?refresh=true"),
   requestTeamLead: (agentId: number) => request<{ id: number; lead_agent_id: number }>("/team/lead", { method: "POST", body: JSON.stringify({ agent_id: agentId }) }),
   getEngines: (refresh = false) => request<Engine[]>(`/engines${refresh ? "?refresh=true" : ""}`),
-  getEngineUsageLimits: (engineId: string) => request<EngineUsageReport | null>(`/engines/${encodeURIComponent(engineId)}/usage-limits`),
+  getEngine: (engineId: string, refresh = false) =>
+    request<Engine>(`/engines/${encodeURIComponent(engineId)}${refresh ? "?refresh=true" : ""}`),
+  refreshEngineModels: (engineId: string) =>
+    request<Engine>(`/engines/${encodeURIComponent(engineId)}/refresh-models`, {
+      method: "POST",
+    }),
+  getEngineUsageLimits: (engineId: string, refresh = false) =>
+    request<EngineUsageReport | null>(
+      `/engines/${encodeURIComponent(engineId)}/usage-limits${refresh ? "?refresh=true" : ""}`,
+    ),
   getEnginePreference: () => request<EnginePreference>("/engines/preference"),
   setEnginePreference: (preference: EnginePreference) => request<EnginePreference>("/engines/preference", { method: "PUT", body: JSON.stringify(preference) }),
   logoutClaudeEngine: () => request<void>("/engines/claude/logout", { method: "POST" }),
@@ -1975,6 +1994,7 @@ export const api = {
   // as "computers are not available" and keep working. ---
 
   computersHealth: () => request<ComputerHealth>("/computers/health"),
+  listComputers: () => request<Computer[]>("/computers"),
   muapiCredentialStatus: () => request<{ configured: boolean }>("/computers/muapi-credentials"),
   saveMuapiCredential: (apiKey: string) => request<{ configured: boolean }>("/computers/muapi-credentials", { method: "PUT", body: JSON.stringify({ api_key: apiKey }) }),
   deleteMuapiCredential: () => request<void>("/computers/muapi-credentials", { method: "DELETE" }),

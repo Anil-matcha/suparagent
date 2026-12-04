@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import {
   api,
   ApiError,
@@ -68,8 +68,8 @@ import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { AgentHistory } from "./AgentHistory";
 import { DataPanel } from "./DataPanel";
-import { EngineModelFields } from "./EngineModelFields";
 import { MemoryPanel } from "./MemoryPanel";
+import { ModelPicker, effortName } from "./ModelPicker";
 import { RightPanelShell } from "./RightPanelShell";
 import { SkillsPanel } from "./SkillsPanel";
 import { UsageView } from "./UsagePanel";
@@ -156,14 +156,18 @@ export function AgentSettingsAccordion({
   agent,
   agents,
   engines,
+  requestedSection = null,
   onOpenFiles,
+  onEnginesRefreshed,
   onChanged,
   topSlot,
 }: {
   agent: Agent;
   agents: Agent[];
   engines: Engine[];
+  requestedSection?: { id: AgentInspectorSectionId; nonce: number } | null;
   onOpenFiles?: () => void;
+  onEnginesRefreshed?: (engines: Engine[]) => void;
   onChanged: () => void;
   topSlot?: React.ReactNode;
 }) {
@@ -171,11 +175,29 @@ export function AgentSettingsAccordion({
   const { session } = useSession();
   const admin = session === null || session.scopes.includes("admin");
 
+  const listContainerRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<Partial<Record<AgentInspectorSectionId, boolean>>>({});
+  const [expanded, setExpanded] = useState<Partial<Record<AgentInspectorSectionId, boolean>>>(() =>
+    requestedSection ? { [requestedSection.id]: true } : {},
+  );
+  const reqId = requestedSection?.id ?? null;
+  const reqNonce = requestedSection?.nonce ?? null;
+  const reqKey = reqId ? `${reqId}:${reqNonce ?? ""}` : "";
+  const [prevReqKey, setPrevReqKey] = useState(reqKey);
+  if (reqKey && reqKey !== prevReqKey && reqId) {
+    setPrevReqKey(reqKey);
+    if (query) setQuery("");
+    if (!expanded[reqId]) {
+      setExpanded((prev) => ({ ...prev, [reqId]: true }));
+    }
+  }
   const [draft, setDraft] = useState<Draft>(() => makeDraft(agent));
-  const [savedSnapshot, setSavedSnapshot] = useState<string>(() => JSON.stringify(makeDraft(agent)));
+  const latestDraftRef = useRef<Draft>(draft);
+  const savedSnapshotRef = useRef<string>(JSON.stringify(draft));
+  const saveTimerRef = useRef<number | null>(null);
+  const savedBadgeTimerRef = useRef<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
 
   const [claudeAccounts, setClaudeAccounts] = useState<ClaudeAccount[]>([]);
@@ -186,7 +208,12 @@ export function AgentSettingsAccordion({
   const [voices, setVoices] = useState<SpeechVoices | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
 
-  const dirty = JSON.stringify(draft) !== savedSnapshot;
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (savedBadgeTimerRef.current !== null) window.clearTimeout(savedBadgeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!admin) return;
@@ -224,6 +251,16 @@ export function AgentSettingsAccordion({
     };
   }, [agent.id]);
 
+  useEffect(() => {
+    if (!reqId) return;
+    const frame = window.requestAnimationFrame(() => {
+      listContainerRef.current
+        ?.querySelector<HTMLElement>(`[data-agent-settings-section="${reqId}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [reqId, reqNonce]);
+
   const toggleSection = (id: AgentInspectorSectionId) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -233,72 +270,107 @@ export function AgentSettingsAccordion({
     setExpanded((prev) => ({ ...prev, [target]: true }));
   };
 
-  const saveDraft = async () => {
-    const trimmedName = draft.name.trim();
+  const saveDraftValue = async (target: Draft) => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const serialized = JSON.stringify(target);
+    if (serialized === savedSnapshotRef.current) return;
+    const trimmedName = target.name.trim();
     if (!trimmedName) {
       setError("Name cannot be empty.");
       return;
     }
-    setBusy(true);
+    setSaveState("saving");
     setError(null);
     try {
       const input: AgentInput = {
         name: trimmedName,
-        title: draft.title.trim() || null,
-        description: draft.description.trim() || null,
-        instructions: draft.instructions,
-        reply_style: draft.reply_style,
-        provider: draft.provider,
-        model: draft.model || null,
-        effort: draft.effort || null,
-        workspace_path: draft.workspace_path.trim() || null,
-        works_on: draft.works_on,
-        approval_mode: draft.approval_mode,
-        memory_enabled: draft.memory_enabled,
-        recall_enabled: draft.recall_enabled,
-        memory_upkeep: draft.memory_upkeep,
-        compaction_summary: draft.compaction_summary,
-        use_helper: draft.use_helper,
-        cache_keep_warm: draft.cache_keep_warm,
-        tools_off: draft.tools_off,
-        section: draft.section.trim() || null,
+        title: target.title.trim() || null,
+        description: target.description.trim() || null,
+        instructions: target.instructions,
+        reply_style: target.reply_style,
+        provider: target.provider,
+        model: target.model || null,
+        effort: target.effort || null,
+        workspace_path: target.workspace_path.trim() || null,
+        works_on: target.works_on,
+        approval_mode: target.approval_mode,
+        memory_enabled: target.memory_enabled,
+        recall_enabled: target.recall_enabled,
+        memory_upkeep: target.memory_upkeep,
+        compaction_summary: target.compaction_summary,
+        use_helper: target.use_helper,
+        cache_keep_warm: target.cache_keep_warm,
+        tools_off: target.tools_off,
+        section: target.section.trim() || null,
         fallback_provider:
-          draft.fallback_provider && draft.fallback_provider !== draft.provider
-            ? draft.fallback_provider
+          target.fallback_provider && target.fallback_provider !== target.provider
+            ? target.fallback_provider
             : null,
         fallback_model:
-          draft.fallback_provider && draft.fallback_provider !== draft.provider
-            ? draft.fallback_model?.trim() || null
+          target.fallback_provider && target.fallback_provider !== target.provider
+            ? target.fallback_model?.trim() || null
             : null,
       };
       if (admin) {
-        input.claude_account = draft.provider === "claude" ? draft.claude_account : null;
-        input.tool_scope = draft.tool_scope;
-        input.outbound_policy = draft.outbound_policy;
-        input.check_work = draft.check_work;
+        input.claude_account = target.provider === "claude" ? target.claude_account : null;
+        input.tool_scope = target.tool_scope;
+        input.outbound_policy = target.outbound_policy;
+        input.check_work = target.check_work;
       }
-      input.connector_scopes = scopesToSend(draft.connector_scopes, draft.provider);
+      input.connector_scopes = scopesToSend(target.connector_scopes, target.provider);
       input.connector_account_scopes = accountScopesToSend(
-        draft.connector_account_scopes,
-        draft.connector_scopes,
-        draft.provider,
+        target.connector_account_scopes,
+        target.connector_scopes,
+        target.provider,
       );
       input.connector_shares = sharesToSend(
-        draft.connector_shares,
-        draft.connector_account_scopes,
-        draft.connector_scopes,
-        draft.provider,
+        target.connector_shares,
+        target.connector_account_scopes,
+        target.connector_scopes,
+        target.provider,
       );
 
       await api.updateAgent(agent.id, input);
-      setSavedSnapshot(JSON.stringify(draft));
+      savedSnapshotRef.current = serialized;
       onChanged();
-      toast("Saved agent settings");
+      setSaveState("saved");
+      if (savedBadgeTimerRef.current !== null) window.clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = window.setTimeout(() => setSaveState("idle"), 1400);
     } catch (err) {
+      try {
+        const previous = JSON.parse(savedSnapshotRef.current) as Draft;
+        latestDraftRef.current = previous;
+        setDraft(previous);
+      } catch {
+        // ignore parse fallback
+      }
+      setSaveState("idle");
       setError(err instanceof ApiError ? err.message : "Could not save agent settings.");
-    } finally {
-      setBusy(false);
     }
+  };
+
+  const applyImmediate = (patch: Partial<Draft>) => {
+    const next = { ...latestDraftRef.current, ...patch };
+    latestDraftRef.current = next;
+    setDraft(next);
+    void saveDraftValue(next);
+  };
+
+  const updateTextDraft = (patch: Partial<Draft>) => {
+    const next = { ...latestDraftRef.current, ...patch };
+    latestDraftRef.current = next;
+    setDraft(next);
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void saveDraftValue(latestDraftRef.current);
+    }, 550);
+  };
+
+  const flushTextSave = () => {
+    void saveDraftValue(latestDraftRef.current);
   };
 
   const toggleLead = async () => {
@@ -352,6 +424,20 @@ export function AgentSettingsAccordion({
   const canEditApps = admin && supportsConnectedApps(draft.provider);
   const isLead = team?.team?.lead_agent_id === agent.id;
   const approvalModes = approvalModesForProvider(draft.provider);
+  const currentEngine = engines.find((e) => e.id === draft.provider);
+  const effectiveModelId = draft.model ?? currentEngine?.default_model ?? currentEngine?.models[0]?.id ?? null;
+  const currentModelObj = currentEngine?.models.find((m) => m.id === effectiveModelId);
+  const supportedEfforts =
+    currentModelObj?.supported_reasoning_efforts &&
+    currentModelObj.supported_reasoning_efforts.length > 1 &&
+    currentModelObj.reasoning_effort_configurable !== false
+      ? currentModelObj.supported_reasoning_efforts
+      : [];
+  const activeEffort =
+    draft.effort ??
+    currentModelObj?.default_reasoning_effort ??
+    supportedEfforts[0] ??
+    null;
 
   const renderSectionBody = (id: AgentInspectorSectionId) => {
     switch (id) {
@@ -360,37 +446,40 @@ export function AgentSettingsAccordion({
 
       case "identity":
         return (
-          <div className="space-y-3 text-xs">
+          <div className="space-y-3 rounded-xl border border-line/70 bg-surface p-3.5 text-xs">
             <label className="block text-muted">
-              Name
+              <span className="mb-1 block font-medium text-ink">Name</span>
               <input
                 type="text"
                 value={draft.name}
                 disabled={busy}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                className={cn(FIELD, "mt-1")}
+                onChange={(e) => updateTextDraft({ name: e.target.value })}
+                onBlur={flushTextSave}
+                className={FIELD}
               />
             </label>
             <label className="block text-muted">
-              Short role / title
+              <span className="mb-1 block font-medium text-ink">Short role / title</span>
               <input
                 type="text"
                 value={draft.title}
                 disabled={busy}
                 placeholder="e.g. Executive Assistant, Research Analyst"
-                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                className={cn(FIELD, "mt-1")}
+                onChange={(e) => updateTextDraft({ title: e.target.value })}
+                onBlur={flushTextSave}
+                className={FIELD}
               />
             </label>
             <label className="block text-muted">
-              Description
+              <span className="mb-1 block font-medium text-ink">Description</span>
               <textarea
                 rows={3}
                 value={draft.description}
                 disabled={busy}
                 placeholder="What this agent specializes in (shown to you and teammates)."
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                className={cn(FIELD, "mt-1 resize-y")}
+                onChange={(e) => updateTextDraft({ description: e.target.value })}
+                onBlur={flushTextSave}
+                className={cn(FIELD, "resize-y")}
               />
             </label>
           </div>
@@ -399,22 +488,27 @@ export function AgentSettingsAccordion({
       case "soul":
         return (
           <div className="space-y-3 text-xs">
-            <label className="block text-muted">
-              Instructions
-              <textarea
-                rows={7}
-                value={draft.instructions}
+            <div className="rounded-xl border border-line/70 bg-surface p-3.5">
+              <label className="block text-muted">
+                <span className="mb-1.5 block font-medium text-ink">Instructions</span>
+                <textarea
+                  rows={7}
+                  value={draft.instructions}
+                  disabled={busy}
+                  placeholder="Write how this agent thinks, prioritizes, and formats answers…"
+                  onChange={(e) => updateTextDraft({ instructions: e.target.value })}
+                  onBlur={flushTextSave}
+                  className={cn(FIELD, "resize-y font-mono text-xs")}
+                />
+              </label>
+            </div>
+            <div className="rounded-xl border border-line/70 bg-surface p-3.5">
+              <ReplyStyleField
+                value={draft.reply_style}
                 disabled={busy}
-                placeholder="Write how this agent thinks, prioritizes, and formats answers…"
-                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
-                className={cn(FIELD, "mt-1 resize-y font-mono text-xs")}
+                onChange={(reply_style) => applyImmediate({ reply_style })}
               />
-            </label>
-            <ReplyStyleField
-              value={draft.reply_style}
-              disabled={busy}
-              onChange={(reply_style) => setDraft({ ...draft, reply_style })}
-            />
+            </div>
           </div>
         );
 
@@ -424,13 +518,13 @@ export function AgentSettingsAccordion({
       case "memory":
         return (
           <div className="space-y-3 text-xs">
-            <div className="space-y-2 rounded-field border border-line/80 p-3">
+            <div className="space-y-2 rounded-xl border border-line/70 bg-surface p-3.5">
               <label className="flex cursor-pointer items-center gap-2 text-ink">
                 <input
                   type="checkbox"
                   checked={draft.memory_enabled}
                   disabled={busy}
-                  onChange={() => setDraft({ ...draft, memory_enabled: !draft.memory_enabled })}
+                  onChange={() => applyImmediate({ memory_enabled: !draft.memory_enabled })}
                 />
                 Load MEMORY.md notes into each conversation
               </label>
@@ -439,7 +533,7 @@ export function AgentSettingsAccordion({
                   type="checkbox"
                   checked={draft.recall_enabled}
                   disabled={busy}
-                  onChange={() => setDraft({ ...draft, recall_enabled: !draft.recall_enabled })}
+                  onChange={() => applyImmediate({ recall_enabled: !draft.recall_enabled })}
                 />
                 Recall past conversations and notes automatically
               </label>
@@ -448,7 +542,7 @@ export function AgentSettingsAccordion({
                   type="checkbox"
                   checked={draft.memory_upkeep}
                   disabled={busy}
-                  onChange={() => setDraft({ ...draft, memory_upkeep: !draft.memory_upkeep })}
+                  onChange={() => applyImmediate({ memory_upkeep: !draft.memory_upkeep })}
                 />
                 Propose memory updates after quiet conversations
               </label>
@@ -456,12 +550,17 @@ export function AgentSettingsAccordion({
             <MemoryPanel
               agent={agent}
               onAgentChange={(patch) => {
-                setDraft((prev) => ({
-                  ...prev,
-                  memory_enabled: patch.memory_enabled ?? prev.memory_enabled,
-                  recall_enabled: patch.recall_enabled ?? prev.recall_enabled,
-                  memory_upkeep: patch.memory_upkeep ?? prev.memory_upkeep,
-                }));
+                setDraft((prev) => {
+                  const next = {
+                    ...prev,
+                    memory_enabled: patch.memory_enabled ?? prev.memory_enabled,
+                    recall_enabled: patch.recall_enabled ?? prev.recall_enabled,
+                    memory_upkeep: patch.memory_upkeep ?? prev.memory_upkeep,
+                  };
+                  latestDraftRef.current = next;
+                  savedSnapshotRef.current = JSON.stringify(next);
+                  return next;
+                });
                 onChanged();
               }}
               onNotesChanged={onChanged}
@@ -506,53 +605,58 @@ export function AgentSettingsAccordion({
 
       case "access":
         return (
-          <div className="space-y-4 text-xs">
-            <label className="block text-muted">
-              Workspace folder
-              <input
-                type="text"
-                value={draft.workspace_path}
-                disabled={busy}
-                placeholder="Default workspace folder"
-                onChange={(e) => setDraft({ ...draft, workspace_path: e.target.value })}
-                className={cn(FIELD, "mt-1 font-mono text-xs")}
-              />
-            </label>
-            <fieldset className="space-y-1.5">
-              <legend className="text-muted">Runs commands on</legend>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    { id: "auto", label: "Auto" },
-                    { id: "local", label: "This computer" },
-                    { id: "cloud", label: "Agent computer" },
-                    { id: "browser", label: "Browser only" },
-                    { id: "off", label: "Off" },
-                  ] as const
-                ).map((opt) => (
-                  <label
-                    key={opt.id}
-                    className={cn(
-                      "cursor-pointer rounded-md border px-3 py-1.5",
-                      draft.works_on === opt.id ? "border-accent bg-inset text-ink" : "border-line text-muted",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="inspector-works-on"
-                      className="sr-only"
-                      checked={draft.works_on === opt.id}
-                      disabled={busy}
-                      onChange={() => setDraft({ ...draft, works_on: opt.id })}
-                    />
-                    {opt.label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+          <div className="space-y-3 text-xs">
+            <div className="space-y-3 rounded-xl border border-line/70 bg-surface p-3.5">
+              <label className="block text-muted">
+                <span className="mb-1 block font-medium text-ink">Workspace folder</span>
+                <input
+                  type="text"
+                  value={draft.workspace_path}
+                  disabled={busy}
+                  placeholder="Default workspace folder"
+                  onChange={(e) => updateTextDraft({ workspace_path: e.target.value })}
+                  onBlur={flushTextSave}
+                  className={cn(FIELD, "font-mono text-xs")}
+                />
+              </label>
+              <fieldset className="space-y-1.5">
+                <legend className="font-medium text-ink">Runs commands on</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "auto", label: "Auto" },
+                      { id: "local", label: "This computer" },
+                      { id: "cloud", label: "Agent computer" },
+                      { id: "browser", label: "Browser only" },
+                      { id: "off", label: "Off" },
+                    ] as const
+                  ).map((opt) => (
+                    <label
+                      key={opt.id}
+                      className={cn(
+                        "cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors",
+                        draft.works_on === opt.id
+                          ? "border-accent bg-accent/10 text-ink"
+                          : "border-line bg-inset/40 text-muted hover:text-ink",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="inspector-works-on"
+                        className="sr-only"
+                        checked={draft.works_on === opt.id}
+                        disabled={busy}
+                        onChange={() => applyImmediate({ works_on: opt.id })}
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
 
             {canEditApps && (
-              <div className="space-y-3 border-t border-line/60 pt-3">
+              <div className="space-y-3 rounded-xl border border-line/70 bg-surface p-3.5">
                 <p className="font-medium text-ink">Connected apps</p>
                 <ConnectedAppsSection
                   appAccounts={appAccounts}
@@ -560,18 +664,16 @@ export function AgentSettingsAccordion({
                   connectorAccountScopes={draft.connector_account_scopes}
                   connectorShares={draft.connector_shares}
                   busy={busy}
-                  onScopesChange={(connector_scopes) => setDraft({ ...draft, connector_scopes })}
+                  onScopesChange={(connector_scopes) => applyImmediate({ connector_scopes })}
                   onAccountScopesChange={(connector_account_scopes) =>
-                    setDraft({ ...draft, connector_account_scopes })
+                    applyImmediate({ connector_account_scopes })
                   }
-                  onSharesChange={(connector_shares) => setDraft({ ...draft, connector_shares })}
+                  onSharesChange={(connector_shares) => applyImmediate({ connector_shares })}
                 />
                 <ShadowResultsPanel
                   agentId={agent.id}
                   connectorScopes={draft.connector_scopes}
-                  onSharesChanged={(connector_shares) =>
-                    setDraft((cur) => ({ ...cur, connector_shares }))
-                  }
+                  onSharesChanged={(connector_shares) => applyImmediate({ connector_shares })}
                 />
                 <WorkerLabelsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
                 <HistoryLearningPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
@@ -580,13 +682,13 @@ export function AgentSettingsAccordion({
             )}
 
             {admin && (
-              <div className="border-t border-line/60 pt-3">
+              <div className="rounded-xl border border-line/70 bg-surface p-3.5">
                 <ToolScopeSection
                   toolScope={draft.tool_scope}
                   toolsOff={draft.tools_off}
                   disabled={busy}
-                  onToolScopeChange={(tool_scope) => setDraft({ ...draft, tool_scope })}
-                  onToolsOffChange={(tools_off) => setDraft({ ...draft, tools_off })}
+                  onToolScopeChange={(tool_scope) => applyImmediate({ tool_scope })}
+                  onToolsOffChange={(tools_off) => applyImmediate({ tools_off })}
                 />
               </div>
             )}
@@ -595,107 +697,172 @@ export function AgentSettingsAccordion({
 
       case "model":
         return (
-          <div className="space-y-4 text-xs">
-            <EngineModelFields
-              engines={engines}
-              provider={draft.provider}
-              model={draft.model}
-              effort={draft.effort}
-              hasComputer={Boolean(agent.computer_id)}
-              disabled={busy}
-              onChange={(provider, model, effort) =>
-                setDraft({ ...draft, provider, model, effort: effort ?? null })
-              }
-            />
-            {admin && draft.provider === "claude" && claudeAccounts.length > 0 && (
-              <label className="block text-muted">
-                Claude account
-                <Select
-                  value={draft.claude_account ?? ""}
-                  disabled={busy}
-                  onChange={(e) => setDraft({ ...draft, claude_account: e.target.value || null })}
-                  className="mt-1 h-8 w-full text-xs"
-                >
-                  <option value="">Default account</option>
-                  {claudeAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.label || acc.id}
-                    </option>
-                  ))}
-                </Select>
-              </label>
+          <div className="space-y-3 text-xs">
+            {/* Default model card matching clean provider/model popover pattern */}
+            <div className="rounded-xl border border-line/70 bg-surface p-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-[140px] flex-1">
+                  <p className="text-[13px] font-medium text-ink">Default model</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                    Used for groups and new threads unless overridden inside a conversation.
+                  </p>
+                </div>
+                <div className="shrink-0">
+                  <ModelPicker
+                    engines={engines}
+                    selectedProvider={draft.provider}
+                    selectedModel={draft.model}
+                    selectedEffort={draft.effort}
+                    hideThreadScope
+                    placement="down-end"
+                    disabled={busy}
+                    onEnginesRefreshed={onEnginesRefreshed}
+                    onChange={(provider, model, effort) =>
+                      applyImmediate({ provider, model, effort: effort ?? null })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            {supportedEfforts.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-line/70 bg-surface p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[13px] font-medium text-ink">Reasoning</p>
+                  {draft.effort && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => applyImmediate({ effort: null })}
+                      className="cursor-pointer text-[11px] text-muted underline hover:text-ink"
+                    >
+                      Clear variant selection
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-muted">
+                  Controls thinking depth for conversations that inherit this agent&apos;s model.
+                </p>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Reasoning effort">
+                  {supportedEfforts.map((eff) => {
+                    const isSelected = activeEffort?.toLowerCase() === eff.toLowerCase();
+                    return (
+                      <button
+                        key={eff}
+                        type="button"
+                        aria-pressed={isSelected}
+                        disabled={busy}
+                        onClick={() => applyImmediate({ effort: eff })}
+                        className={cn(
+                          "cursor-pointer rounded-lg border px-3 py-1 text-[11px] font-medium transition-colors",
+                          isSelected
+                            ? "border-accent bg-accent/10 font-semibold text-ink"
+                            : "border-line bg-inset/40 text-muted hover:text-ink",
+                        )}
+                      >
+                        {effortName(eff)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
-            <label className="block text-muted">
-              Fallback engine (on rate limits)
-              <Select
-                value={draft.fallback_provider ?? ""}
-                disabled={busy}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    fallback_provider: e.target.value || null,
-                    fallback_model: null,
-                  })
-                }
-                className="mt-1 h-8 w-full text-xs"
-              >
-                <option value="">None</option>
-                {engines
-                  .filter((eng) => eng.id !== draft.provider)
-                  .map((eng) => (
-                    <option key={eng.id} value={eng.id}>
-                      {eng.label}
-                    </option>
-                  ))}
-              </Select>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-ink">
-              <input
-                type="checkbox"
-                checked={draft.use_helper}
-                disabled={busy}
-                onChange={() => setDraft({ ...draft, use_helper: !draft.use_helper })}
-              />
-              Use fast helper model for summaries and titles
-            </label>
+
             {admin && (
               <CheckWorkSetting
                 value={draft.check_work}
                 agents={agents}
                 currentAgentId={agent.id}
                 disabled={busy}
-                onChange={(check_work) => setDraft({ ...draft, check_work })}
+                onChange={(check_work) => applyImmediate({ check_work })}
               />
             )}
+
+            <div className="space-y-3 rounded-xl border border-line/70 bg-surface p-3.5">
+              {admin && draft.provider === "claude" && claudeAccounts.length > 0 && (
+                <div>
+                  <span className="mb-1.5 block text-[12px] font-medium text-ink">Claude account</span>
+                  <Select
+                    value={draft.claude_account ?? ""}
+                    disabled={busy}
+                    onChange={(e) => applyImmediate({ claude_account: e.target.value || null })}
+                    className="h-8 w-full text-xs"
+                  >
+                    <option value="">Default account</option>
+                    {claudeAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.label || acc.id}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
+              <div>
+                <span className="mb-1.5 block text-[12px] font-medium text-ink">
+                  Fallback engine <span className="font-normal text-muted">(on rate limits)</span>
+                </span>
+                <Select
+                  value={draft.fallback_provider ?? ""}
+                  disabled={busy}
+                  onChange={(e) =>
+                    applyImmediate({
+                      fallback_provider: e.target.value || null,
+                      fallback_model: null,
+                    })
+                  }
+                  className="h-8 w-full text-xs"
+                >
+                  <option value="">None</option>
+                  {engines
+                    .filter((eng) => eng.id !== draft.provider)
+                    .map((eng) => (
+                      <option key={eng.id} value={eng.id}>
+                        {eng.label}
+                      </option>
+                    ))}
+                </Select>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-ink">
+                <input
+                  type="checkbox"
+                  checked={draft.use_helper}
+                  disabled={busy}
+                  onChange={() => applyImmediate({ use_helper: !draft.use_helper })}
+                />
+                Use fast helper model for summaries and titles
+              </label>
+            </div>
           </div>
         );
 
       case "permissions":
         return (
-          <div className="space-y-4 text-xs">
-            <label className="block text-muted">
-              Approval mode
-              <Select
-                value={draft.approval_mode}
-                disabled={busy}
-                onChange={(e) => setDraft({ ...draft, approval_mode: e.target.value as ApprovalMode })}
-                className="mt-1 h-8 w-full text-xs"
-              >
-                {approvalModes.map((mode) => (
-                  <option key={mode.value} value={mode.value}>
-                    {mode.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            {admin && (
-              <OutboundPolicyControl
-                value={draft.outbound_policy}
-                disabled={busy}
-                onChange={(outbound_policy) => setDraft({ ...draft, outbound_policy })}
-              />
-            )}
-            <div className="flex items-center justify-between rounded-field border border-line/80 p-3">
+          <div className="space-y-3 text-xs">
+            <div className="space-y-3 rounded-xl border border-line/70 bg-surface p-3.5">
+              <div>
+                <span className="mb-1.5 block font-medium text-ink">Approval mode</span>
+                <Select
+                  value={draft.approval_mode}
+                  disabled={busy}
+                  onChange={(e) => applyImmediate({ approval_mode: e.target.value as ApprovalMode })}
+                  className="h-8 w-full text-xs"
+                >
+                  {approvalModes.map((mode) => (
+                    <option key={mode.value} value={mode.value}>
+                      {mode.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              {admin && (
+                <OutboundPolicyControl
+                  value={draft.outbound_policy}
+                  disabled={busy}
+                  onChange={(outbound_policy) => applyImmediate({ outbound_policy })}
+                />
+              )}
+            </div>
+            <div className="flex items-center justify-between rounded-xl border border-line/70 bg-surface p-3.5">
               <div>
                 <p className="font-medium text-ink">Team lead role</p>
                 <p className="text-muted">Allow this agent to delegate tasks to teammates.</p>
@@ -704,19 +871,22 @@ export function AgentSettingsAccordion({
                 {isLead ? "Lead" : "Make lead"}
               </Button>
             </div>
-            <label className="block text-muted">
-              Sidebar section
-              <input
-                type="text"
-                value={draft.section}
-                disabled={busy}
-                placeholder="e.g. Work, Personal, Research"
-                onChange={(e) => setDraft({ ...draft, section: e.target.value })}
-                className={cn(FIELD, "mt-1")}
-              />
-            </label>
+            <div className="rounded-xl border border-line/70 bg-surface p-3.5">
+              <label className="block text-muted">
+                <span className="mb-1.5 block font-medium text-ink">Department / section</span>
+                <input
+                  type="text"
+                  value={draft.section}
+                  disabled={busy}
+                  placeholder="e.g. Work, Personal, Research"
+                  onChange={(e) => updateTextDraft({ section: e.target.value })}
+                  onBlur={flushTextSave}
+                  className={FIELD}
+                />
+              </label>
+            </div>
             {admin && isLocalApiEndpoint() && (
-              <div className="space-y-2 rounded-field border border-line/80 p-3">
+              <div className="space-y-2 rounded-xl border border-line/70 bg-surface p-3.5">
                 <p className="font-medium text-ink">Saved command allowlist</p>
                 <ApprovalRules workspace={draft.workspace_path.trim() || null} />
               </div>
@@ -800,23 +970,35 @@ export function AgentSettingsAccordion({
     <div className="flex min-h-0 flex-1 flex-col">
       {topSlot}
       <div className="shrink-0 border-b border-line/60 px-4 py-2.5">
-        <label className="relative block">
-          <Search
-            size={14}
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search"
-            aria-label="Search agent settings"
-            className="h-8 w-full rounded-full border border-line/80 bg-inset/70 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none"
-          />
-        </label>
+        <div className="flex items-center gap-2">
+          <label className="relative block min-w-0 flex-1">
+            <Search
+              size={14}
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search"
+              aria-label="Search agent settings"
+              className="h-8 w-full rounded-full border border-line/80 bg-inset/70 pl-8 pr-3 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none"
+            />
+          </label>
+          {saveState !== "idle" && (
+            <span className="shrink-0 text-[11px] font-medium text-muted" aria-live="polite">
+              {saveState === "saving" ? "Saving…" : "Saved"}
+            </span>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="mt-2 rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
+            {error}
+          </p>
+        )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listContainerRef} className="min-h-0 flex-1 overflow-y-auto">
         {visibleSections.length === 0 ? (
           <p className="px-4 py-8 text-center text-xs text-muted">
             No settings matching &ldquo;{query}&rdquo;.
@@ -827,7 +1009,7 @@ export function AgentSettingsAccordion({
               const Icon = SECTION_ICONS[sec.id];
               const isOpen = needle ? true : Boolean(expanded[sec.id]);
               return (
-                <li key={sec.id}>
+                <li key={sec.id} data-agent-settings-section={sec.id}>
                   <button
                     type="button"
                     aria-expanded={isOpen}
@@ -848,7 +1030,7 @@ export function AgentSettingsAccordion({
                     />
                   </button>
                   {isOpen && (
-                    <div className="bg-inset/25 px-4 pb-4 pt-1">
+                    <div className="animate-accordion-in bg-inset/30 px-4 pb-4 pt-2.5">
                       {renderSectionBody(sec.id)}
                     </div>
                   )}
@@ -858,34 +1040,6 @@ export function AgentSettingsAccordion({
           </ul>
         )}
       </div>
-
-      {(dirty || error) && (
-        <div className="shrink-0 border-t border-line bg-surface px-4 py-2.5">
-          {error && <p className="mb-2 text-xs text-danger">{error}</p>}
-          {dirty && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">Unsaved changes</span>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    const reset = makeDraft(agent);
-                    setDraft(reset);
-                    setError(null);
-                  }}
-                >
-                  Discard
-                </Button>
-                <Button size="sm" variant="primary" disabled={busy} onClick={() => void saveDraft()}>
-                  {busy ? "Saving…" : "Save"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -895,10 +1049,12 @@ export function AgentSettingsSidePanel({
   agents,
   engines,
   inline,
+  requestedSection = null,
   onSelectAgent,
   onOpenWorkspace,
   onOpenModalEditor,
   onOpenFiles,
+  onEnginesRefreshed,
   onChanged,
   onClose,
 }: {
@@ -906,10 +1062,12 @@ export function AgentSettingsSidePanel({
   agents: Agent[];
   engines: Engine[];
   inline: boolean;
+  requestedSection?: { id: AgentInspectorSectionId; nonce: number } | null;
   onSelectAgent?: (agentId: number) => void;
   onOpenWorkspace?: () => void;
   onOpenModalEditor?: (agent: Agent) => void;
   onOpenFiles?: () => void;
+  onEnginesRefreshed?: (engines: Engine[]) => void;
   onChanged: () => void;
   onClose: () => void;
 }) {
@@ -1000,7 +1158,9 @@ export function AgentSettingsSidePanel({
         agent={agent}
         agents={agents}
         engines={engines}
+        requestedSection={requestedSection}
         onOpenFiles={onOpenFiles}
+        onEnginesRefreshed={onEnginesRefreshed}
         onChanged={onChanged}
       />
     </RightPanelShell>

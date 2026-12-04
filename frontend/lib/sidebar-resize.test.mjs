@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  NAV_RAIL_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
@@ -17,6 +18,9 @@ test("sidebar width clamps between minimum and viewport/panel maximum", () => {
   // Narrower viewport reserves room for main chat and optional right panel.
   assert.equal(maxSidebarWidth(1000, true), 320);
   assert.equal(clampSidebarWidth(450, 1000, true), 320);
+  // Dedicated left navigation rail reduces available sidebar width by NAV_RAIL_WIDTH.
+  assert.equal(maxSidebarWidth(1000, true, NAV_RAIL_WIDTH), 320 - NAV_RAIL_WIDTH);
+  assert.equal(clampSidebarWidth(450, 1000, true, NAV_RAIL_WIDTH), 320 - NAV_RAIL_WIDTH);
 });
 
 test("sidebar width reads and writes storage safely", () => {

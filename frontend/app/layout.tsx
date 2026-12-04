@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { AppShell } from "@/components/shell/AppShell";
 import { ToastProvider } from "@/components/ui/Toast";
 import { LANGUAGE_INIT_SCRIPT } from "@/lib/i18n";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
@@ -40,7 +41,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: LANGUAGE_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-full flex flex-col"><ToastProvider><SettingsShortcutMount />{children}</ToastProvider></body>
+      <body className="min-h-full flex flex-col"><ToastProvider><SettingsShortcutMount /><AppShell>{children}</AppShell></ToastProvider></body>
     </html>
   );
 }

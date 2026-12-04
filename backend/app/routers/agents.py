@@ -430,13 +430,35 @@ def _settle_connector_shares(agent, changes: dict, seeds: dict | None = None) ->
 @router.post("", response_model=AgentResponse, status_code=201)
 async def create_agent(payload: AgentCreateRequest, request: Request, rt: ThreadRuntime = Depends(get_runtime)):
     _guard_create(request, payload)
+    from app.team import departments as team_departments
+
+    provider = payload.provider
+    model = payload.model
+    effort = payload.effort
+    approval_mode = payload.approval_mode
+    instructions = payload.instructions
+    if payload.section:
+        async with rt.session() as db:
+            dept_defaults = await team_departments.get_department_defaults_for_section(db, rt.owner_id, payload.section)
+        if dept_defaults:
+            if "provider" not in payload.model_fields_set and dept_defaults.get("provider"):
+                provider = dept_defaults["provider"]
+            if "model" not in payload.model_fields_set and dept_defaults.get("model"):
+                model = dept_defaults["model"]
+            if "effort" not in payload.model_fields_set and dept_defaults.get("effort"):
+                effort = dept_defaults["effort"]
+            if "approval_mode" not in payload.model_fields_set and dept_defaults.get("approval_mode"):
+                approval_mode = dept_defaults["approval_mode"]
+            if "instructions" not in payload.model_fields_set and dept_defaults.get("soul"):
+                instructions = dept_defaults["soul"]
+
     if payload.make_lead:
         from app.services.engine_registry import capabilities_of
-        adapter = rt.adapters.get(payload.provider)
+        adapter = rt.adapters.get(provider)
         if adapter is None or not capabilities_of(adapter).mcp:
-            raise _error(409, 'lead_engine', 'A lead needs an engine with team tools (Claude or Codex).')
-    _check_engine(rt, payload.provider, payload.model)
-    _check_fallback(rt, payload.provider, payload.fallback_provider, payload.fallback_model)
+            raise _error(409, 'lead_engine', 'A lead needs an engine with team tools (Claude, Codex, or Antigravity).')
+    _check_engine(rt, provider, model)
+    _check_fallback(rt, provider, payload.fallback_provider, payload.fallback_model)
     _check_claude_account(payload.claude_account)
     check_work = await _check_work_target(
         rt, None, payload.check_work.model_dump() if payload.check_work is not None else None
@@ -450,12 +472,12 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
                 name=payload.name,
                 title=payload.title,
                 description=payload.description,
-                instructions=payload.instructions,
-                provider=payload.provider,
-                model=payload.model,
-                effort=payload.effort,
+                instructions=instructions,
+                provider=provider,
+                model=model,
+                effort=effort,
                 workspace_path=workspace,
-                approval_mode=payload.approval_mode,
+                approval_mode=approval_mode,
                 pinned=payload.pinned,
                 section=payload.section,
                 sidebar_order=payload.sidebar_order,
@@ -475,6 +497,8 @@ async def create_agent(payload: AgentCreateRequest, request: Request, rt: Thread
                 reply_style=payload.reply_style,
                 check_work=check_work,
                 cache_keep_warm=payload.cache_keep_warm,
+                is_department_lead=payload.is_department_lead,
+                managed_sections=payload.managed_sections,
                 auto_continue=payload.auto_continue,
                 make_lead=payload.make_lead,
             )
@@ -507,8 +531,14 @@ async def save_sidebar_sections(payload: SidebarSectionOrderRequest, rt: ThreadR
 
 @router.post("/sidebar-sections/rename", response_model=SidebarSectionOrderResponse)
 async def rename_sidebar_section(payload: SidebarSectionRenameRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    from app.db.transactions import begin_write
+    from app.team import departments
+
     async with rt.session() as db:
         await store.rename_section(db, rt.owner_id, payload.old_name, payload.new_name)
+        await begin_write(db)
+        await departments.sync_renamed_department(db, rt.owner_id, payload.old_name, payload.new_name)
+        await db.commit()
         current = await store.get_sidebar_sections(db, rt.owner_id)
         updated: list[str] = []
         for item in current:
@@ -523,8 +553,14 @@ async def rename_sidebar_section(payload: SidebarSectionRenameRequest, rt: Threa
 
 @router.post("/sidebar-sections/remove", response_model=SidebarSectionOrderResponse)
 async def remove_sidebar_section(payload: SidebarSectionRemoveRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    from app.db.transactions import begin_write
+    from app.team import departments
+
     async with rt.session() as db:
         await store.remove_section(db, rt.owner_id, payload.name)
+        await begin_write(db)
+        await departments.sync_removed_department(db, rt.owner_id, payload.name)
+        await db.commit()
         current = await store.get_sidebar_sections(db, rt.owner_id)
         updated = [item for item in current if item != payload.name]
         sections = await store.set_sidebar_sections(db, rt.owner_id, updated)
@@ -607,6 +643,8 @@ async def _apply_update(
             "reply_style",
             "check_work",
             "cache_keep_warm",
+            "is_department_lead",
+            "managed_sections",
             "auto_continue",
         )
         if field in payload.model_fields_set
@@ -680,7 +718,7 @@ async def _apply_update(
         current_team = await team_for(db, rt.owner_id)
     keeps_lead = payload.make_lead is True or (payload.make_lead is not False and current_team is not None and current_team.lead_agent_id == agent_id)
     if keeps_lead and not rt.engines.capabilities(provider).mcp:
-        raise _error(409, 'lead_engine', 'A lead needs an engine with team tools (Claude or Codex). Remove the lead role to change to this engine.')
+        raise _error(409, 'lead_engine', 'A lead needs an engine with team tools (Claude, Codex, or Antigravity). Remove the lead role to change to this engine.')
     if "provider" in changes or "model" in changes:
         _check_engine(rt, provider, changes.get("model", agent.model if provider == agent.provider else None))
     if {"provider", "fallback_provider", "fallback_model"} & set(changes):

@@ -262,3 +262,32 @@ def test_experimental_engines_are_left_alone_off_the_desktop_and_when_the_enviro
     monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "gemini")
     engine_registry.sync_experimental_engines(adapters)
     assert adapters == {}
+
+
+async def test_refresh_models_clears_cache_and_calls_adapter_hook():
+    class Refreshable(Minimal):
+        models = [ModelOption("old-model", "Old Model")]
+
+        def __init__(self):
+            super().__init__()
+            self.refreshed = 0
+
+        async def refresh_models(self):
+            self.refreshed += 1
+            self.models = [ModelOption("new-model", "New Model", default=True)]
+
+        async def probe(self):
+            return EngineProbe(installed=True, ready=True, models=self.models)
+
+    adapter = Refreshable()
+    rt = Runtime({"refreshable": adapter})
+    registry = EngineRegistry(rt)
+
+    first = (await registry.describe(only="refreshable"))[0]
+    assert [m["id"] for m in first["models"]] == ["old-model"]
+
+    refreshed = await registry.refresh_models("refreshable")
+    assert adapter.refreshed == 1
+    assert rt.prepared.count("refreshable") >= 2
+    assert [m["id"] for m in refreshed["models"]] == ["new-model"]
+    assert refreshed["default_model"] == "new-model"

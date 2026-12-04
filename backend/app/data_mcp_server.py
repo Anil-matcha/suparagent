@@ -8,8 +8,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from app.services.data_prompt import DATA_INSTRUCTIONS
-from app.services.data_types import DATA_LIMITS, DATA_TOOL_NAMES
+from app.services.data_types import DATA_INSTRUCTIONS, DATA_LIMITS, DATA_TOOL_NAMES
 
 
 def _schema(properties: dict, required: tuple[str, ...] = ()) -> dict:

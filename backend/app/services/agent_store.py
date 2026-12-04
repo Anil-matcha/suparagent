@@ -55,6 +55,8 @@ _EDITABLE = (
     "reply_style",
     "check_work",
     "cache_keep_warm",
+    "is_department_lead",
+    "managed_sections",
     "auto_continue",
 )
 
@@ -125,6 +127,8 @@ async def create_agent(
     reply_style: str = "default",
     check_work: dict | None = None,
     cache_keep_warm: bool | None = None,
+    is_department_lead: bool = False,
+    managed_sections: list[str] | None = None,
     auto_continue: bool = False,
 ) -> Agent:
     """Raises ValueError (blank name, unknown approval mode) or AgentNameTaken."""
@@ -165,6 +169,8 @@ async def create_agent(
         reply_style=reply_style,
         check_work=check_work,
         cache_keep_warm=cache_keep_warm,
+        is_department_lead=is_department_lead,
+        managed_sections=list(managed_sections) if managed_sections is not None else None,
         auto_continue=bool(auto_continue),
         created_at=now,
         updated_at=now,

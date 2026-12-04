@@ -10,8 +10,83 @@ export type RoomDispatch = { id: number; agent_id: number; status: string; reaso
 export type Room = { id: number; name: string; bulletin: string; thread_id: number; default_responder_kind: "member" | "everyone" | "mentions" | "auto"; default_responder_agent_id: number | null; last_read_seq: number; last_seq: number; unread: number; webhook_enabled?: boolean; members: RoomMember[]; dispatches: RoomDispatch[] };
 export type RoomMessage = { seq: number; text: string; author?: { kind: string; agent_id?: number; label?: string }; source?: { thread_id?: number; routine_id?: number } | null; created_at: string };
 export type RoomInput = { name: string; member_ids: number[]; bulletin?: string; default_responder_kind?: Room["default_responder_kind"]; default_responder_agent_id?: number | null };
+export type TeamMapEdgeSnapshot = {
+  job_id: number;
+  source_agent_id: number;
+  target_agent_id: number;
+  mode: string;
+  status: string;
+  thread_id: number | null;
+  created_at: string | null;
+};
+
+export type TeamMapCollaborationSnapshot = {
+  room_id: number;
+  room_name: string;
+  agent_ids: number[];
+  last_at: number;
+};
+
+export type TeamMapComputerSnapshot = {
+  id: number;
+  agent_id: number;
+  provider: string;
+  kind: string;
+  state: string;
+  browser_enabled: boolean;
+};
+
+export type TeamMapSnapshot = {
+  collaborations: TeamMapCollaborationSnapshot[];
+  queued: TeamMapEdgeSnapshot[];
+  running: TeamMapEdgeSnapshot[];
+  computers: TeamMapComputerSnapshot[];
+  active_browsers?: number[];
+};
+
+export type DepartmentCoordination = {
+  enabled: boolean;
+  mode: "all" | "chiefs";
+  links: Array<[string, string]>;
+};
+
+export type DepartmentDefaults = {
+  provider?: string;
+  model?: string;
+  effort?: string;
+  approval_mode?: string;
+  soul?: string;
+};
+
+export type DepartmentMemorySnapshot = {
+  section: string;
+  memory_key: string | null;
+  text: string;
+  max_bytes: number;
+  updated_at: string | null;
+};
+
+export type DepartmentMetaSnapshot = {
+  sections: string[];
+  briefs: Record<string, { text: string; updated_at: string }>;
+  memory_keys: Record<string, string>;
+  defaults: Record<string, DepartmentDefaults>;
+  coordination: DepartmentCoordination;
+};
+
+export type MapDispatchTarget =
+  | { target_kind: "everyone" }
+  | { target_kind: "department"; target_section: string }
+  | { target_kind: "agent"; target_agent_id: number };
+
+export type MapDispatchResult = {
+  dispatched: Array<{ agent_id: number; agent_name: string; thread_id: number; turn_id: number }>;
+  skipped: Array<{ agent_id: number; agent_name: string; reason: string }>;
+};
+
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 const patch = (body: unknown): RequestInit => ({ method: "PATCH", body: JSON.stringify(body) });
+const put = (body: unknown): RequestInit => ({ method: "PUT", body: JSON.stringify(body) });
 
 export const collaboration = {
   team: () => request<TeamState>("/team"),
@@ -31,6 +106,22 @@ export const collaboration = {
   job: (id: number) => request<TeamJob>(`/team/jobs/${id}`),
   cancelJob: (id: number) => request<void>(`/team/jobs/${id}/cancel`, post({})),
   activity: () => request<{ id: number; kind: string; agent_id?: number; job_id?: number; thread_id?: number; created_at: string }[]>("/team/activity"),
+  map: () => request<TeamMapSnapshot>("/team/map"),
+  departments: () => request<DepartmentMetaSnapshot>("/team/departments"),
+  departmentMemory: (section: string) =>
+    request<DepartmentMemorySnapshot>(`/team/departments/memory?section=${encodeURIComponent(section)}`),
+  saveDepartmentMemory: (section: string, text: string) =>
+    request<DepartmentMemorySnapshot>("/team/departments/memory", put({ section, text })),
+  saveDepartmentBrief: (section: string, brief: string) =>
+    request<DepartmentMetaSnapshot>("/team/departments/brief", put({ section, brief })),
+  saveDepartmentDefaults: (section: string, defaults: DepartmentDefaults | null) =>
+    request<DepartmentMetaSnapshot>("/team/departments/defaults", put({ section, defaults })),
+  saveCoordination: (coordination: DepartmentCoordination) =>
+    request<DepartmentMetaSnapshot>("/team/departments/coordination", put(coordination)),
+  assignDepartment: (section: string | null, agent_ids: number[]) =>
+    request<DepartmentMetaSnapshot>("/team/departments/assign", post({ section, agent_ids })),
+  dispatchMapMessage: (text: string, target: MapDispatchTarget) =>
+    request<MapDispatchResult>("/team/map/dispatch", post({ text, ...target })),
   rooms: () => request<Room[]>("/rooms"),
   room: (id: number) => request<Room>(`/rooms/${id}`),
   createRoom: (input: RoomInput) => request<Room>("/rooms", post(input)),

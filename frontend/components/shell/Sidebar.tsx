@@ -35,7 +35,6 @@ import {
   agentTarget,
   orderSections,
   partitionAgents,
-  recentConversations,
   recentVisible,
   rowStatus,
   sidebarAgents,
@@ -74,7 +73,6 @@ import { SkeletonList } from "@/components/ui/Skeleton";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { AGENT_DRAG_TYPE, AgentRow, type AgentActions } from "./AgentRow";
 import { ArchivedAgentsDialog } from "./ArchivedAgentsDialog";
-import { StatusDot } from "./StatusDot";
 import { ThreadRow, type RowActions } from "./ThreadRow";
 import { useUnread } from "./useUnread";
 import { markThreadsSeen, markThreadsUnread } from "@/lib/unread";
@@ -86,7 +84,6 @@ export type SidebarLive = {
   waiting: boolean;
 };
 
-const RECENT_CONVERSATIONS_ID = "builtin:recent";
 const PINNED_SECTION_ID = "builtin:pinned";
 const AGENTS_SECTION_ID = "builtin:agents";
 const DIRECT_SECTION_ID = "builtin:direct";
@@ -268,6 +265,7 @@ export function Sidebar({
   onOpenPlanner,
   onOpenWorkflows,
   showApps = true,
+  showToolsFooter = true,
   onNavigate,
   collaboration,
   workspaces,
@@ -305,6 +303,7 @@ export function Sidebar({
   onOpenPlanner?: () => void;
   onOpenWorkflows?: () => void;
   showApps?: boolean;
+  showToolsFooter?: boolean;
   onNavigate?: () => void;
   collaboration?: React.ReactNode;
   workspaces?: React.ReactNode;
@@ -375,7 +374,6 @@ export function Sidebar({
     }
   }
 
-  const recentCrossAgent = recentConversations(threads);
   const { pinnedAgents, unsectionedAgents, sectionedAgents, sections } = partitionAgents(listed, showPinnedTiles);
   const mergedSectionNames = Array.from(new Set([...customSections, ...sections]));
   const orderedSectionNames = orderSections(
@@ -542,7 +540,7 @@ export function Sidebar({
               </button>
             );
           })()}
-          {onOpenRoutines && (
+          {showToolsFooter && onOpenRoutines && (
             <button
               type="button"
               onClick={() => {
@@ -579,7 +577,7 @@ export function Sidebar({
           >
             <SlidersHorizontal size={16} />
           </IconButton>
-          {showApps && (
+          {showToolsFooter && showApps && (
             <Link
               href="/apps/"
               aria-label={t("sidebar.apps")}
@@ -589,14 +587,16 @@ export function Sidebar({
               <LayoutGrid size={17} />
             </Link>
           )}
-          <Link
-            href="/settings/"
-            aria-label={t("sidebar.settings")}
-            title={t("sidebar.settings")}
-            className="flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover/60 hover:text-ink"
-          >
-            <Settings size={17} />
-          </Link>
+          {showToolsFooter && (
+            <Link
+              href="/settings/"
+              aria-label={t("sidebar.settings")}
+              title={t("sidebar.settings")}
+              className="flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover/60 hover:text-ink"
+            >
+              <Settings size={17} />
+            </Link>
+          )}
         </div>
       </nav>
     );
@@ -787,66 +787,7 @@ export function Sidebar({
           );
         })()}
 
-        {/* 1. Cross-agent Recent Conversations (Expanded tree mode) */}
-        {viewMode === "expanded" && recentCrossAgent.length > 0 && (
-          <section aria-label="Recent conversations">
-            <SectionHeader
-              title="Recent conversations"
-              count={recentCrossAgent.length}
-              collapsed={isCollapsed(RECENT_CONVERSATIONS_ID)}
-              onToggle={() => toggleSection(RECENT_CONVERSATIONS_ID)}
-            >
-              <IconButton
-                label={showArchived ? t("sidebar.hideArchived") : t("sidebar.showArchived")}
-                pressed={showArchived}
-                onClick={onToggleArchived}
-                className="size-6 touch:size-9"
-              >
-                <Archive size={13} />
-              </IconButton>
-            </SectionHeader>
-            {!isCollapsed(RECENT_CONVERSATIONS_ID) && (
-              <ul className="space-y-0.5 pt-0.5">
-                {recentCrossAgent.map((thread) => {
-                  const active = thread.id === selectedThreadId;
-                  const agentName = thread.agent_id != null ? names.get(thread.agent_id) : undefined;
-                  const st = rowStatus({
-                    working: thread.id === live.threadId ? live.working : Boolean(thread.is_working),
-                    waiting: thread.id === live.threadId ? live.waiting : Boolean(thread.is_waiting),
-                    unread: unread.has(thread.id) || Boolean(thread.has_unread),
-                    brokenSession: thread.session_state === "broken",
-                  });
-                  return (
-                    <li key={`rec-${thread.id}`}>
-                      <Link
-                        href={chatRouteHref(`thread=${thread.id}`, activePanel)}
-                        onClick={(event) => {
-                          if (onOpenThread && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-                            event.preventDefault();
-                            onOpenThread(thread.id);
-                          }
-                          onNavigate?.();
-                        }}
-                        className={cn(
-                          "flex min-h-7 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] leading-[18px] transition-colors",
-                          active ? "bg-raised ring-1 ring-inset ring-ink/[0.06] font-medium text-ink" : "text-ink/90 hover:bg-hover/60",
-                        )}
-                      >
-                        <StatusDot status={st === "reset" ? null : st} />
-                        <span className="min-w-0 flex-1 truncate">{thread.title || t("sidebar.untitled")}</span>
-                        {agentName && (
-                          <span className="max-w-[42%] shrink-0 truncate text-[11px] text-muted">{agentName}</span>
-                        )}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {/* 2. Pinned Agents Section (when not shown purely as top tiles) */}
+        {/* 1. Pinned Agents Section (when not shown purely as top tiles) */}
         {!showPinnedTiles && pinnedAgents.length > 0 && (
           <section aria-label="Pinned agents" className="mt-1">
             <SectionHeader
@@ -1011,16 +952,14 @@ export function Sidebar({
               collapsed={isCollapsed(DIRECT_SECTION_ID)}
               onToggle={() => toggleSection(DIRECT_SECTION_ID)}
             >
-              {viewMode === "compact" && (
-                <IconButton
-                  label={showArchived ? t("sidebar.hideArchived") : t("sidebar.showArchived")}
-                  pressed={showArchived}
-                  onClick={onToggleArchived}
-                  className="size-6 touch:size-9"
-                >
-                  <Archive size={13} />
-                </IconButton>
-              )}
+              <IconButton
+                label={showArchived ? t("sidebar.hideArchived") : t("sidebar.showArchived")}
+                pressed={showArchived}
+                onClick={onToggleArchived}
+                className="size-6 touch:size-9"
+              >
+                <Archive size={13} />
+              </IconButton>
             </SectionHeader>
             {!isCollapsed(DIRECT_SECTION_ID) && (
               <ul className="space-y-0.5 pt-0.5">
@@ -1066,102 +1005,104 @@ export function Sidebar({
 
       {error && <p role="alert" className="px-4 pb-2 text-xs text-danger">{error}</p>}
 
-      {/* Navigation Tools & Footer */}
-      <div className="mt-auto shrink-0 border-t border-line/60 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {(onOpenPlanner || onOpenRoutines || onOpenWorkflows || showApps) && (
-          <div>
-            <button
-              type="button"
-              aria-expanded={!isCollapsed(TOOLS_SECTION_ID)}
-              onClick={() => toggleSection(TOOLS_SECTION_ID)}
-              className="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-left text-[11px] font-semibold tracking-wider text-muted hover:text-ink"
-            >
-              <span>Tools</span>
-              {isCollapsed(TOOLS_SECTION_ID) ? (
-                <ChevronRight size={12} aria-hidden="true" />
-              ) : (
-                <ChevronDown size={12} aria-hidden="true" />
-              )}
-            </button>
-            {!isCollapsed(TOOLS_SECTION_ID) && (
-              <div className="mt-0.5 space-y-0.5">
-                {onOpenPlanner && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenPlanner();
-                      onNavigate?.();
-                    }}
-                    className={cn(ROW, "hover:bg-hover/60")}
-                  >
-                    <Columns3 size={15} aria-hidden="true" className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">{t("sidebar.planner")}</span>
-                  </button>
-                )}
-                {onOpenRoutines && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenRoutines();
-                      onNavigate?.();
-                    }}
-                    className={cn(ROW, "hover:bg-hover/60")}
-                  >
-                    <CalendarClock size={15} aria-hidden="true" className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">Automations</span>
-                    {automationsAttentionCount > 0 && (
-                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger/15 px-1 text-[10px] font-semibold text-danger tabular-nums">
-                        {automationsAttentionCount > 99 ? "99+" : automationsAttentionCount}
-                      </span>
-                    )}
-                  </button>
-                )}
-                {onOpenWorkflows && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenWorkflows();
-                      onNavigate?.();
-                    }}
-                    className={cn(ROW, "hover:bg-hover/60")}
-                  >
-                    <GitBranch size={15} aria-hidden="true" className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">Workflows</span>
-                  </button>
-                )}
-                {showApps && (
-                  <Link href="/apps/" className={cn(ROW, "hover:bg-hover/60")}>
-                    <LayoutGrid size={15} aria-hidden="true" className="shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">{t("sidebar.apps")}</span>
-                  </Link>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Bottom bar with Settings and Theme Toggle */}
-        <div className="mt-1.5 flex min-w-0 items-center justify-between gap-2 border-t border-line/50 pt-1.5">
-          <Link
-            href="/settings/"
-            onClick={onNavigate}
-            title={`${t("sidebar.settings")} (⌘+, / Ctrl+,)`}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition-colors duration-(--dur-fast) hover:bg-hover/60 hover:text-ink"
-          >
-            <Settings size={15} aria-hidden="true" className="shrink-0 text-muted" />
-            <span className="truncate">{t("sidebar.settings")}</span>
-            {updateAvailable && (
-              <span
-                className="ml-auto shrink-0 inline-flex items-center rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent"
-                title={`Suparagent ${latestVersion ?? ""} is available`}
+      {/* Navigation Tools & Footer (retained for narrow drawer layouts where NavRail is hidden) */}
+      {showToolsFooter && (
+        <div className="mt-auto shrink-0 border-t border-line/60 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          {(onOpenPlanner || onOpenRoutines || onOpenWorkflows || showApps) && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={!isCollapsed(TOOLS_SECTION_ID)}
+                onClick={() => toggleSection(TOOLS_SECTION_ID)}
+                className="flex w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-left text-[11px] font-semibold tracking-wider text-muted hover:text-ink"
               >
-                Update
-              </span>
-            )}
-          </Link>
-          <ThemeToggle iconOnly className="shrink-0" />
+                <span>Tools</span>
+                {isCollapsed(TOOLS_SECTION_ID) ? (
+                  <ChevronRight size={12} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={12} aria-hidden="true" />
+                )}
+              </button>
+              {!isCollapsed(TOOLS_SECTION_ID) && (
+                <div className="mt-0.5 space-y-0.5">
+                  {onOpenPlanner && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenPlanner();
+                        onNavigate?.();
+                      }}
+                      className={cn(ROW, "hover:bg-hover/60")}
+                    >
+                      <Columns3 size={15} aria-hidden="true" className="shrink-0 text-muted" />
+                      <span className="min-w-0 flex-1 truncate">{t("sidebar.planner")}</span>
+                    </button>
+                  )}
+                  {onOpenRoutines && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenRoutines();
+                        onNavigate?.();
+                      }}
+                      className={cn(ROW, "hover:bg-hover/60")}
+                    >
+                      <CalendarClock size={15} aria-hidden="true" className="shrink-0 text-muted" />
+                      <span className="min-w-0 flex-1 truncate">Automations</span>
+                      {automationsAttentionCount > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger/15 px-1 text-[10px] font-semibold text-danger tabular-nums">
+                          {automationsAttentionCount > 99 ? "99+" : automationsAttentionCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {onOpenWorkflows && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenWorkflows();
+                        onNavigate?.();
+                      }}
+                      className={cn(ROW, "hover:bg-hover/60")}
+                    >
+                      <GitBranch size={15} aria-hidden="true" className="shrink-0 text-muted" />
+                      <span className="min-w-0 flex-1 truncate">Workflows</span>
+                    </button>
+                  )}
+                  {showApps && (
+                    <Link href="/apps/" className={cn(ROW, "hover:bg-hover/60")}>
+                      <LayoutGrid size={15} aria-hidden="true" className="shrink-0 text-muted" />
+                      <span className="min-w-0 flex-1 truncate">{t("sidebar.apps")}</span>
+                    </Link>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Bottom bar with Settings and Theme Toggle */}
+          <div className="mt-1.5 flex min-w-0 items-center justify-between gap-2 border-t border-line/50 pt-1.5">
+            <Link
+              href="/settings/"
+              onClick={onNavigate}
+              title={`${t("sidebar.settings")} (⌘+, / Ctrl+,)`}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition-colors duration-(--dur-fast) hover:bg-hover/60 hover:text-ink"
+            >
+              <Settings size={15} aria-hidden="true" className="shrink-0 text-muted" />
+              <span className="truncate">{t("sidebar.settings")}</span>
+              {updateAvailable && (
+                <span
+                  className="ml-auto shrink-0 inline-flex items-center rounded-full bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent"
+                  title={`Suparagent ${latestVersion ?? ""} is available`}
+                >
+                  Update
+                </span>
+              )}
+            </Link>
+            <ThemeToggle iconOnly className="shrink-0" />
+          </div>
         </div>
-      </div>
+      )}
 
       {archivedDialogOpen && (
         <ArchivedAgentsDialog

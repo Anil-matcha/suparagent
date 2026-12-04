@@ -23,6 +23,7 @@ export function SidebarResizeHandle({
   sidebarRef,
   width,
   rightPanelOpen,
+  navRailWidth = 0,
   iconRail = false,
   onIconRailChange,
   onWidthChange,
@@ -30,6 +31,7 @@ export function SidebarResizeHandle({
   sidebarRef: RefObject<HTMLElement | null>;
   width: number;
   rightPanelOpen: boolean;
+  navRailWidth?: number;
   iconRail?: boolean;
   onIconRailChange?: (icons: boolean) => void;
   onWidthChange: (next: number) => void;
@@ -50,7 +52,7 @@ export function SidebarResizeHandle({
   useEffect(() => () => holdPageCursor(false), []);
 
   const currentMax = typeof window !== "undefined"
-    ? maxSidebarWidth(window.innerWidth, rightPanelOpen)
+    ? maxSidebarWidth(window.innerWidth, rightPanelOpen, navRailWidth)
     : 480;
 
   const commit = () => {
@@ -109,6 +111,7 @@ export function SidebarResizeHandle({
           wanted,
           typeof window !== "undefined" ? window.innerWidth : undefined,
           rightPanelOpen,
+          navRailWidth,
         );
         latestWidthRef.current = next;
         onWidthChange(next);
@@ -124,6 +127,7 @@ export function SidebarResizeHandle({
           SIDEBAR_DEFAULT_WIDTH,
           typeof window !== "undefined" ? window.innerWidth : undefined,
           rightPanelOpen,
+          navRailWidth,
         );
         latestWidthRef.current = next;
         onWidthChange(next);
@@ -147,6 +151,7 @@ export function SidebarResizeHandle({
           latestWidthRef.current + delta,
           typeof window !== "undefined" ? window.innerWidth : undefined,
           rightPanelOpen,
+          navRailWidth,
         );
         latestWidthRef.current = next;
         onWidthChange(next);

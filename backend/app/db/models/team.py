@@ -15,7 +15,26 @@ class Team(Base):
     owner_id: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     lead_agent_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    coordination: Mapped[dict | None] = mapped_column(JSONValue, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, server_default=func.now())
+
+
+class DepartmentMeta(Base):
+    """Per-department brief, defaults, and stable memory key scoped to an owner."""
+
+    __tablename__ = "department_meta"
+    __table_args__ = (
+        Index("uq_department_meta_owner_name", "owner_id", "name", unique=True),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, Identity(always=True), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    memory_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    brief: Mapped[str | None] = mapped_column(Text, nullable=True)
+    defaults: Mapped[dict | None] = mapped_column(JSONValue, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, server_default=func.now())
 
 

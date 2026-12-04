@@ -1,14 +1,19 @@
 "use client";
 
 import * as RadixMenu from "@radix-ui/react-dropdown-menu";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import { Tooltip } from "./Tooltip";
 
 // A dropdown menu: arrow keys, type-ahead, Escape and focus return come from Radix.
 export function Menu({
   trigger,
   children,
   align = "end",
+  side,
+  tooltip,
+  tooltipDescription,
+  tooltipSide = "right",
   onCloseAutoFocus,
   open,
   onOpenChange,
@@ -16,6 +21,10 @@ export function Menu({
   trigger: ReactNode;
   children: ReactNode;
   align?: "start" | "end";
+  side?: "top" | "right" | "bottom" | "left";
+  tooltip?: ReactNode;
+  tooltipDescription?: string;
+  tooltipSide?: "top" | "bottom" | "left" | "right";
   // Called when the menu closes and focus is about to return to the trigger. preventDefault()
   // keeps focus where it is, for an item that moves focus itself (an inline rename field).
   onCloseAutoFocus?: (event: Event) => void;
@@ -23,12 +32,35 @@ export function Menu({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const resolvedOpen = open ?? internalOpen;
+
+  const menuTrigger = <RadixMenu.Trigger asChild>{trigger}</RadixMenu.Trigger>;
+
   return (
-    <RadixMenu.Root open={open} onOpenChange={onOpenChange}>
-      <RadixMenu.Trigger asChild>{trigger}</RadixMenu.Trigger>
+    <RadixMenu.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (open === undefined) setInternalOpen(next);
+        onOpenChange?.(next);
+      }}
+    >
+      {tooltip ? (
+        <Tooltip
+          content={tooltip}
+          description={tooltipDescription}
+          side={tooltipSide}
+          disabled={resolvedOpen}
+        >
+          {menuTrigger}
+        </Tooltip>
+      ) : (
+        menuTrigger
+      )}
       <RadixMenu.Portal>
         <RadixMenu.Content
           align={align}
+          side={side}
           sideOffset={6}
           collisionPadding={8}
           onCloseAutoFocus={onCloseAutoFocus}

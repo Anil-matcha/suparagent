@@ -173,7 +173,17 @@ export function JobCard({ job: initial, agents, onChanged }: { job: TeamJob; age
   );
 }
 
-export function TeamPanel({ agents, onClose, onChanged }: { agents: Agent[]; onClose: () => void; onChanged: () => void }) {
+export function TeamPanel({
+  agents,
+  onClose,
+  onChanged,
+  onOpenMap,
+}: {
+  agents: Agent[];
+  onClose: () => void;
+  onChanged: () => void;
+  onOpenMap?: () => void;
+}) {
   const t = useT();
   const [data, setData] = useState<TeamState | null>(null);
   const [jobs, setJobs] = useState<TeamJob[]>([]);
@@ -252,18 +262,25 @@ export function TeamPanel({ agents, onClose, onChanged }: { agents: Agent[]; onC
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={data?.team?.name ?? t("team.title")} description={t("team.description")} size="workspace" flush>
       <div className="flex min-h-0 flex-1 flex-col">
-        <nav aria-label={t("team.title")} className="flex shrink-0 gap-1 overflow-x-auto border-b border-line px-3 sm:px-6">
-          {(["agents", "work", "rooms"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={tab === value}
-              className={`min-h-12 whitespace-nowrap border-b-2 px-3 text-sm transition-colors ${tab === value ? "border-accent font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}
-              onClick={() => setTab(value)}
-            >
-              {value === "agents" ? t("team.agentsTab") : value === "work" ? t("team.workTab") : t("room.plural")}
+        <nav aria-label={t("team.title")} className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-line px-3 sm:px-6">
+          <div className="flex shrink-0 gap-1">
+            {(["agents", "work", "rooms"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={tab === value}
+                className={`min-h-12 whitespace-nowrap border-b-2 px-3 text-sm transition-colors ${tab === value ? "border-accent font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}
+                onClick={() => setTab(value)}
+              >
+                {value === "agents" ? t("team.agentsTab") : value === "work" ? t("team.workTab") : t("room.plural")}
+              </button>
+            ))}
+          </div>
+          {onOpenMap && (
+            <button type="button" onClick={onOpenMap} className={BUTTON}>
+              Open Team Map
             </button>
-          ))}
+          )}
         </nav>
 
         {error && <div className="px-4 pt-4 sm:px-6"><ErrorState message={error} onRetry={() => { setError(null); void refresh(); }} /></div>}

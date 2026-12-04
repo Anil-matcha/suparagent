@@ -97,13 +97,14 @@ test("partitionAgents groups pinned, sectioned and unsectioned agents and respec
   assert.deepEqual(orderSections(parts.sections, ["Work"]), ["Work", "Engineering"]);
 });
 
-test("recentConversations filters closed, snoozed, archived and job threads", () => {
+test("recentConversations filters agent, closed, snoozed, archived and job threads", () => {
   const now = Date.parse("2026-12-01T12:00:00Z");
   const list = [
-    { id: 1, agent_id: 1, title: "Open", archived_at: null, updated_at: "2026-12-01T10:00:00Z" },
-    { id: 2, agent_id: 1, title: "Closed", archived_at: null, closed_at: "2026-12-01T11:00:00Z", updated_at: "2026-12-01T11:30:00Z" },
-    { id: 3, agent_id: 1, title: "Snoozed", archived_at: null, snoozed_until: "2026-12-02T09:00:00Z", updated_at: "2026-12-01T11:45:00Z" },
-    { id: 4, agent_id: 1, title: "Job", kind: "job", archived_at: null, updated_at: "2026-12-01T11:50:00Z" },
+    { id: 1, agent_id: null, title: "Open", archived_at: null, updated_at: "2026-12-01T10:00:00Z" },
+    { id: 2, agent_id: null, title: "Closed", archived_at: null, closed_at: "2026-12-01T11:00:00Z", updated_at: "2026-12-01T11:30:00Z" },
+    { id: 3, agent_id: null, title: "Snoozed", archived_at: null, snoozed_until: "2026-12-02T09:00:00Z", updated_at: "2026-12-01T11:45:00Z" },
+    { id: 4, agent_id: null, title: "Job", kind: "job", archived_at: null, updated_at: "2026-12-01T11:50:00Z" },
+    { id: 5, agent_id: 1, title: "Agent chat", archived_at: null, updated_at: "2026-12-01T11:55:00Z" },
   ];
   assert.equal(isSnoozedThread(list[2], now), true);
   assert.deepEqual(recentConversations(list, 6, now).map((t) => t.id), [1]);

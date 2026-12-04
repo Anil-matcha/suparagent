@@ -3,9 +3,10 @@ export const SIDEBAR_MIN_WIDTH = 240;
 export const SIDEBAR_DEFAULT_WIDTH = 280;
 export const SIDEBAR_MAX_WIDTH = 480;
 export const CHAT_MIN_WITH_SIDEBAR = 320;
+export const NAV_RAIL_WIDTH = 48;
 
-export function maxSidebarWidth(viewportWidth?: number, rightPanelOpen = false): number {
-  const reserved = rightPanelOpen ? 680 : CHAT_MIN_WITH_SIDEBAR;
+export function maxSidebarWidth(viewportWidth?: number, rightPanelOpen = false, navRailWidth = 0): number {
+  const reserved = (rightPanelOpen ? 680 : CHAT_MIN_WITH_SIDEBAR) + navRailWidth;
   const available = typeof viewportWidth === "number" && Number.isFinite(viewportWidth)
     ? viewportWidth - reserved
     : SIDEBAR_MAX_WIDTH;
@@ -16,9 +17,10 @@ export function clampSidebarWidth(
   width: number,
   viewportWidth?: number,
   rightPanelOpen = false,
+  navRailWidth = 0,
 ): number {
   if (!Number.isFinite(width)) return SIDEBAR_DEFAULT_WIDTH;
-  const cap = maxSidebarWidth(viewportWidth, rightPanelOpen);
+  const cap = maxSidebarWidth(viewportWidth, rightPanelOpen, navRailWidth);
   return Math.min(cap, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)));
 }
 

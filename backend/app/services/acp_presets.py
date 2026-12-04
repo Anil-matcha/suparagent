@@ -34,6 +34,9 @@ class PresetAdapter(AcpAdapter):
         super().__init__()
         self._model_cache = (0.0, [])
 
+    async def refresh_models(self):
+        self._model_cache = (0.0, [])
+
     def program(self, config):
         return resolve_command(config.get("command") or self.default_program)
 

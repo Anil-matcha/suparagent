@@ -29,6 +29,8 @@ CREATE TABLE agent (
 	folders JSON DEFAULT '[]' NOT NULL,
 	team_id BIGINT,
 	delegation_enabled BOOLEAN DEFAULT true NOT NULL,
+	is_department_lead BOOLEAN DEFAULT false NOT NULL,
+	managed_sections JSON,
 	created_by_agent_id BIGINT,
 	instructions_reviewed_at TIMESTAMP WITH TIME ZONE,
 	archived_at TIMESTAMP WITH TIME ZONE,
