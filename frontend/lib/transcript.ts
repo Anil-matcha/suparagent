@@ -20,6 +20,12 @@ export type TeamJobItem = { kind: "team_job"; key: string; turnId: number | null
 
 export type NeedsYouItem = { kind: "needs_you"; key: string; turnId: number | null; cardId: string; revision: number; title: string; subtitle: string; emptyText: string; more: number; checkedAt?: string; providerCheckedAt?: string; timeZone?: string; sources?: Record<string, string>; rows: NeedsYouRow[] };
 
+// An agent's check-back (BL-181): a time it chose to come back, shown as one card that later events with the same id replace.
+export type CheckBackItem = { kind: "check_back"; key: string; turnId: number | null; id: string; status: string; dueAt: string; note: string; detail: string };
+
+// An automatic continue (BL-187): the app tried again by itself after a stopped turn, or says why it stopped trying.
+export type AutoContinueItem = { kind: "auto_continue"; key: string; turnId: number | null; id: string; status: string; n: number; cap: number; detail: string };
+
 export type TeamSetupOperation =
   | { op: "create"; name: string; title?: string; description?: string; instructions: string; provider?: string; model?: string | null; share_workspace?: boolean; first_task?: string }
   | { op: "update"; agent_id: number; name?: string; current?: Record<string, string | null>; fields: Record<string, string | null>; expected_revision: string };
@@ -84,6 +90,8 @@ export type TranscriptItem =
   | PageItem
   | DataResultItem
   | NeedsYouItem
+  | CheckBackItem
+  | AutoContinueItem
   | { kind: "team_notice"; key: string; turnId: number | null; tone: "incident" | "escalation" | "refused" | "retried"; text: string; threadId: number | null }
   | { kind: "team_setup"; key: string; turnId: number | null; requestId: string; state: "pending" | "rejected" | "applied"; version?: number; plan?: TeamSetupPlan; undoAvailable: boolean; rows: { action: string; agentId: number; name: string; firstTask?: string; changes?: { field: string; before: unknown; after: unknown }[] }[] }
   | { kind: "skill_change"; key: string; turnId: number | null; requestId: string; name: string; action: string; description: string; previousDescription: string | null; warnings: string[]; note: string }
@@ -572,6 +580,28 @@ export function applyEvent(state: Transcript, event: ThreadEvent): Transcript {
       };
       const versions = [...(previous?.versions ?? []), revision].slice(-PAGE_VERSIONS_KEPT);
       const item: PageItem = { ...revision, kind: "page", key: previous?.key ?? key, turnId: previous?.turnId ?? id, pageId: data.page_id, versions };
+      return { ...base, items: previous ? state.items.map((entry) => (entry === previous ? item : entry)) : [...state.items, item] };
+    }
+
+    // An agent's check-back. Events are append-only, so a newer one with the same id replaces the card where it stands.
+    case "card.check_back": {
+      if (typeof data.id !== "string" || !data.id) return base;
+      const previous = state.items.find((entry): entry is CheckBackItem => entry.kind === "check_back" && entry.id === data.id);
+      const item: CheckBackItem = {
+        kind: "check_back", key: previous?.key ?? key, turnId: previous?.turnId ?? id, id: data.id,
+        status: text(data.status) || "pending", dueAt: text(data.due_at), note: text(data.note), detail: text(data.detail),
+      };
+      return { ...base, items: previous ? state.items.map((entry) => (entry === previous ? item : entry)) : [...state.items, item] };
+    }
+
+    // An automatic continue. Same shape as the check-back card: a newer event with the same id replaces it.
+    case "card.auto_continue": {
+      if (typeof data.id !== "string" || !data.id) return base;
+      const previous = state.items.find((entry): entry is AutoContinueItem => entry.kind === "auto_continue" && entry.id === data.id);
+      const item: AutoContinueItem = {
+        kind: "auto_continue", key: previous?.key ?? key, turnId: previous?.turnId ?? id, id: data.id,
+        status: text(data.status) || "continued", n: typeof data.n === "number" ? data.n : 0, cap: typeof data.cap === "number" ? data.cap : 0, detail: text(data.detail),
+      };
       return { ...base, items: previous ? state.items.map((entry) => (entry === previous ? item : entry)) : [...state.items, item] };
     }
 

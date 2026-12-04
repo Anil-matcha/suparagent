@@ -1,7 +1,7 @@
 """add department_meta table, team coordination policy, and agent department lead fields
 
 Revision ID: c2d4e6f8a0b2
-Revises: a8c1e4f2b9d0
+Revises: f2b6d8a0c4e1
 Create Date: 2026-12-03 12:05:00.000000
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision: str = "c2d4e6f8a0b2"
-down_revision: Union[str, Sequence[str], None] = "a8c1e4f2b9d0"
+down_revision: Union[str, Sequence[str], None] = "f2b6d8a0c4e1"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

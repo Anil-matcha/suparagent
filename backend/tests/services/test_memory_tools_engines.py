@@ -76,7 +76,7 @@ async def test_codex_without_an_agent_or_with_notes_off_mounts_nothing(crt, sess
         assert "memory" not in servers  # the notes are off, or there is no agent
         # The only thing an agent may still be given is the connected-apps server that offers just the request to
         # connect an app (services/app_connection.py), with its note.
-        assert set(servers) <= {"suparagent_composio", "pages", "team", "data"}
+        assert set(servers) <= {"suparagent_composio", "pages", "checkback", "team", "data"}
         assert "memory" not in start["params"].get("developerInstructions", "").lower()
 
 
@@ -89,9 +89,9 @@ async def test_an_acp_agent_gets_the_memory_server_and_the_note(art, sessions, o
     await art.send_turn(thread.id, "hi")
     await finished(sessions, thread.id)
     servers = {s["name"]: s for s in acp.received("session/new")[0]["params"]["mcpServers"]}
-    assert {"memory", "pages"} <= set(servers)
+    assert {"memory", "pages", "checkback"} <= set(servers)
     server, pages = servers["memory"], servers["pages"]
-    assert pages["name"] == "pages"
+    assert pages["name"] == "pages" and servers["checkback"]["name"] == "checkback"
     assert server["name"] == "memory" and server["args"][-2] == "--mailbox"
     assert all(set(e) == {"name", "value"} for e in server["env"])
     assert memory_bridge.TOOL_NOTE in acp.prompts()[0]
@@ -103,8 +103,8 @@ async def test_an_acp_agent_without_notes_gets_no_server(art, sessions, owner, a
     await art.send_turn(thread.id, "hi")
     await finished(sessions, thread.id)
     names = [s["name"] for s in acp.received("session/new")[0]["params"]["mcpServers"]]
-    assert "memory" not in names and "pages" in names  # no notes server; the page and data tools remain
-    assert set(names) <= {"pages", "data", "team"}
+    assert "memory" not in names and "pages" in names  # no notes server; the page, check-back and data tools remain
+    assert set(names) <= {"pages", "checkback", "data", "team"}
     assert memory_bridge.TOOL_NOTE not in acp.prompts()[0]
 
 

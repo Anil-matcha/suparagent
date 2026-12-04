@@ -44,10 +44,13 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { RoutineChangeCard } from "./RoutineChangeCard";
 import { SkillChangeCard } from "./SkillChangeCard";
 import { AppConnectionCard } from "./AppConnectionCard";
+import { AutoContinueNote } from "./AutoContinueNote";
+import { CheckBackCard } from "./CheckBackCard";
 import { PageCard } from "./PageCard";
 import { DataResultChip } from "./DataResultChip";
 import { useToast } from "@/components/ui/Toast";
 import { listSavedApps, saveApp, saveErrorMessage, type SavedApp } from "@/lib/saved-apps";
+import { CONTINUE_TEXT, continuableTurnEndKey } from "@/lib/everyday";
 import { DelegationCard, AgentCreatedCard, TeamNoticeCard, TeamSetupCard } from "./TeamCards";
 
 const STICK_DISTANCE_PX = 80;
@@ -262,6 +265,7 @@ export function Conversation({
   const showSkeleton = loading && transcript.items.length === 0 && transcript.typing === null;
   const groupedItems = groupToolRuns(transcript.items);
   const dividerKeys = findDateDividerItemKeys(groupedItems);
+  const continueKey = continuableTurnEndKey(transcript.items, transcript.runningTurnId != null);
   const findVersion = `${threadId ?? "new"}:${transcript.items.length}:${transcript.typing?.length ?? 0}`;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -318,6 +322,12 @@ export function Conversation({
               switch (item.kind) {
                 case "needs_you":
                   node = <NeedsYouCard key={item.key} item={item} />;
+                  break;
+                case "check_back":
+                  node = <CheckBackCard key={item.key} item={item} />;
+                  break;
+                case "auto_continue":
+                  node = <AutoContinueNote key={item.key} item={item} />;
                   break;
                 case "page":
                   node = <PageCard key={item.key} item={item} onSend={sendingReactionReplyDisabled ? undefined : onReactionReply} onSave={threadId === null ? undefined : (page) => savePage(page.pageId)} saved={savedPages[item.pageId] ?? null} saving={savingPages.includes(item.pageId)} threadId={threadId} />;
@@ -420,7 +430,7 @@ export function Conversation({
                   );
                   break;
                 case "turn_end":
-                  node = <TurnEnd key={item.key} item={item} />;
+                  node = <TurnEnd key={item.key} item={item} onContinue={item.key === continueKey ? () => onReactionReply(CONTINUE_TEXT) : undefined} continueDisabled={sendingReactionReplyDisabled} />;
                   break;
                 case "session_reset":
                   node = <SessionReset key={item.key} item={item} />;

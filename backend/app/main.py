@@ -255,6 +255,8 @@ class _GuardedRoutines:
             await runtime.rooms.tick()
             await runtime.team_jobs.tick()
             await runtime.notices.tick()
+            from app.services import check_backs
+            await check_backs.tick(runtime)
 
 
 app = FastAPI(lifespan=lifespan)

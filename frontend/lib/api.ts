@@ -603,6 +603,7 @@ export type Agent = {
   delegation_enabled?: boolean;
   is_department_lead?: boolean;
   managed_sections?: string[] | null;
+  auto_continue?: boolean;
   archived_at: string | null;
   created_at?: string;
   updated_at?: string;
@@ -675,6 +676,7 @@ export type AgentInput = {
   cache_keep_warm?: boolean | null;
   is_department_lead?: boolean;
   managed_sections?: string[] | null;
+  auto_continue?: boolean;
   // Update only: connected apps this agent may read, {app: "read"}; null or {} for none.
   connector_scopes?: Record<string, string> | null;
   // Update only: exact connected account IDs this agent may use, keyed by app.

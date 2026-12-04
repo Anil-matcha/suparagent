@@ -130,6 +130,26 @@ they are now later than the catch-up window). Because a run is marked
 `running` before its turn is created, a crash in between also leaves an
 `interrupted` run, not a second start.
 
+## Check-backs
+
+A check-back is a time an agent chose to come back to a conversation, with a note to itself: "look at the build in an hour". It is not a routine. A routine runs its prompt in a new conversation each time; a check-back returns to the conversation that asked for it.
+
+- **Asking.** An agent has three tools in an ordinary conversation: `check_back` (a note, and the time as `in_minutes` or an ISO `at`), `list_check_backs` and `cancel_check_back`. They are not offered in rooms, in a routine, webhook or workflow run, or in a draft-only run. Asking needs no approval; the chat shows a card with the time and the note and a **Cancel** button.
+- **Coming back.** At the time, the conversation gets a turn whose prompt is the note. Nobody is watching it: its approvals are Ask-first, an approval nobody answers is denied after 10 minutes, connected-app tools are not offered, and spend limits and the safety floor apply as always.
+- **Limits.** At most 3 waiting per conversation, from 1 minute to 7 days ahead, a note of up to 500 characters, and at most 10 check-back turns in a row without a message from you. They are constants, not settings.
+- **When it cannot run.** A busy conversation waits and is tried again at the next tick. One that is more than an hour late (the app was closed) is marked **missed** on its card and never run quietly. An archived conversation or agent cancels it.
+- **Where it runs.** Check-backs share the routine scheduler's tick, so on PostgreSQL only the process that holds the scheduler lock starts them.
+
+## Continuing by itself
+
+Off by default, per agent (Agents, Advanced, "Continue by itself when a reply stops"). When a turn of that agent stops because the engine went quiet (`engine_stalled`), ran out of time (`timeout`) or hit its length limit (`length`), the same conversation gets one more turn, as the Continue button would send, plus a note that nobody is watching. It does not apply to anything else: a Stop, a sign-in or usage-limit problem, an interrupted turn, a routine, webhook or channel turn, a conversation that is archived, or one where the person has already written again.
+
+- **Progress.** It only continues if the stopped turn called a tool or stored a reply. A turn that stopped with nothing done is not tried again.
+- **Cap.** At most 3 automatic continues in a row; a person's message starts the count again. After the third it stops, says so in the conversation, and the Continue button on the stopped line works as before.
+- **Unattended.** The turn's origin is `auto_continue` (`app/team/policy.py`): Ask-first approvals, an approval nobody answers is denied after 10 minutes, connected-app tools are not offered, and spend limits and the safety floor apply.
+- **What you see.** A note in the conversation for each try ("Continuing by itself, try 1 of 3") and for why it stopped.
+- **Code.** `app/services/auto_continue.py`, called from `ThreadRuntime` once a turn is settled and its run is gone.
+
 ## Webhooks
 
 `POST /routines/{id}/webhook` enables the webhook, or rotates its secret, and

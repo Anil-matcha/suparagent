@@ -205,6 +205,7 @@ class AgentCreateRequest(BaseModel):
     cache_keep_warm: bool | None = None
     is_department_lead: bool = False
     managed_sections: list[str] | None = None
+    auto_continue: bool = False
 
     @field_validator("tool_scope")
     @classmethod
@@ -286,6 +287,7 @@ class AgentUpdateRequest(BaseModel):
     cache_keep_warm: bool | None = None
     is_department_lead: bool | None = None
     managed_sections: list[str] | None = None
+    auto_continue: bool | None = None
     archived: bool | None = None
 
     @field_validator("tool_scope")
@@ -365,6 +367,7 @@ class AgentResponse(BaseModel):
     reply_style: ReplyStyle = "default"
     check_work: dict | None = None
     cache_keep_warm: bool | None = None
+    auto_continue: bool = False
     connector_scopes: dict | None = None
     connector_account_scopes: dict[str, list[str]] = Field(default_factory=dict)
     # {"gmail": {account id: {"percent": 1-100, "pins": [...]}}}; never the seed. No entry means the whole mailbox.

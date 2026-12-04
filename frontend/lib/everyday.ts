@@ -172,6 +172,33 @@ export function failureNextStep(errorCode: string): string | null {
   return NEXT_STEP[errorCode] ?? null;
 }
 
+// The line sent when the person presses Continue on a turn that stopped before it finished.
+export const CONTINUE_TEXT = "Continue where you left off.";
+
+// Endings where "continue" can help: the engine went quiet, ran out of time, or hit its length limit. Sign-in, setup
+// and usage-limit problems need something fixed first. A turn the app itself interrupted is left out on purpose: its
+// text asks the person to check what it already did before sending anything again.
+const CONTINUABLE_CODES = new Set(["engine_stalled", "timeout", "length"]);
+
+export function canContinueTurn(status: string, errorCode: string): boolean {
+  return status === "failed" && CONTINUABLE_CODES.has(errorCode);
+}
+
+// The key of the turn-end line to offer Continue on: only when that line is the last thing in the conversation and
+// nothing is running, so it never shows on an older turn or beside a reply the person already sent.
+export function continuableTurnEndKey(
+  items: { kind: string; key: string; status?: string; errorCode?: string }[],
+  running: boolean,
+): string | null {
+  if (running) return null;
+  // An automatic-continue note after the stop ("press Continue to go on") must not hide the button it points to.
+  let end = items.length - 1;
+  while (end >= 0 && items[end].kind === "auto_continue") end -= 1;
+  const last = items[end];
+  if (!last || last.kind !== "turn_end" || !canContinueTurn(last.status ?? "", last.errorCode ?? "")) return null;
+  return last.key;
+}
+
 // A short chip for an engine that is limited right now: "Usage limit · resets in 2h 5m".
 export function engineLimitText(
   limit: { kind: string; resets_at: string | null } | null | undefined,
