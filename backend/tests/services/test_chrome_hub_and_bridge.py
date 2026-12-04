@@ -18,6 +18,7 @@ from app.db.session import get_db
 from app.routers.router import router as app_router
 from app.routers.threads import get_runtime
 from app.services import chrome_bridge, thread_store, tool_policy
+from app.services.thread_runtime import ThreadRuntime
 from tests.auth.test_auth_api import (  # noqa: F401
     REMOTE,
     app,
@@ -64,6 +65,8 @@ async def test_version_capabilities_advertises_chrome_v1_and_origin_allows_liste
 
 
 async def test_chrome_pairing_presence_and_scope_boundaries(app, factory):
+    # Bind thread runtime sessions to the test's own asyncpg/SQLite factory loop instead of global AsyncSessionLocal.
+    app.dependency_overrides[get_runtime] = lambda: ThreadRuntime(_session_factory=factory)
     await set_owner(factory)
     async with client(app) as owner:
         csrf = (await login(owner))["csrf_token"]
