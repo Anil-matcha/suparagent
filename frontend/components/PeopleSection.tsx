@@ -150,7 +150,7 @@ function LocalPeopleSection() {
   const canManage = (person: Person) => admin && !person.is_you && person.role !== "owner" && (person.role !== "admin" || isOwner);
 
   return (
-    <section className="space-y-4 rounded-lg border border-line p-5" aria-labelledby="people-heading">
+    <section className="space-y-4 rounded-card border border-line bg-raised p-5 shadow-card" aria-labelledby="people-heading">
       <h3 id="people-heading" className="font-semibold">People</h3>
       <p className="text-xs text-muted">
         Everyone here works in the same workspace and sees the same agents, rooms and conversations.

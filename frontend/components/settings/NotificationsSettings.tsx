@@ -107,7 +107,7 @@ export function NotificationsSettings() {
             />
 
             {!isDesktop && canRequestBrowserPermission() && browserPermission !== "granted" && (
-              <div className="flex items-center justify-between rounded-field border border-line bg-surface p-3 text-xs">
+              <div className="flex items-center justify-between rounded-field border border-line bg-inset p-3 text-xs">
                 <span className="text-muted">
                   Browser notification permission is currently <strong>{browserPermission}</strong>.
                 </span>
@@ -130,40 +130,48 @@ export function NotificationsSettings() {
           title="What notifies you"
           description="Choose which categories of agent events should trigger desktop alerts."
         >
-          <div className="space-y-4">
-            <Switch
-              label="Agent input & approvals"
-              description="Notify when an agent asks a question, requests tool approval, or needs human guidance."
-              disabled={!prefs.desktop_enabled}
-              checked={prefs.notify_needs_you}
-              onChange={(e) => saveOption("notify_needs_you", e.target.checked)}
-            />
+          <div className="divide-y divide-line">
+            <div className="pb-3">
+              <Switch
+                label="Agent input & approvals"
+                description="Notify when an agent asks a question, requests tool approval, or needs human guidance."
+                disabled={!prefs.desktop_enabled}
+                checked={prefs.notify_needs_you}
+                onChange={(e) => saveOption("notify_needs_you", e.target.checked)}
+              />
+            </div>
 
-            <Switch
-              label="Failures & errors"
-              description="Notify when a background routine or delegated task fails or encounters an unhandled error."
-              disabled={!prefs.desktop_enabled}
-              checked={prefs.notify_failures}
-              onChange={(e) => saveOption("notify_failures", e.target.checked)}
-            />
+            <div className="py-3">
+              <Switch
+                label="Failures & errors"
+                description="Notify when a background routine or delegated task fails or encounters an unhandled error."
+                disabled={!prefs.desktop_enabled}
+                checked={prefs.notify_failures}
+                onChange={(e) => saveOption("notify_failures", e.target.checked)}
+              />
+            </div>
 
-            <Switch
-              label="Task deadlines & reminders"
-              description="Notify when a scheduled task reaches its reminder deadline."
-              disabled={!prefs.desktop_enabled}
-              checked={prefs.notify_task_due}
-              onChange={(e) => saveOption("notify_task_due", e.target.checked)}
-            />
+            <div className="py-3">
+              <Switch
+                label="Task deadlines & reminders"
+                description="Notify when a scheduled task reaches its reminder deadline."
+                disabled={!prefs.desktop_enabled}
+                checked={prefs.notify_task_due}
+                onChange={(e) => saveOption("notify_task_due", e.target.checked)}
+              />
+            </div>
 
-            <Switch
-              label="Agent responses & completions"
-              description="Notify when an agent completes a reply while Suparagent is in the background or minimized."
-              disabled={!prefs.desktop_enabled}
-              checked={prefs.notify_turn_completed ?? true}
-              onChange={(e) => saveOption("notify_turn_completed", e.target.checked)}
-            />
+            <div className="py-3">
+              <Switch
+                label="Agent responses & completions"
+                description="Notify when an agent completes a reply while Suparagent is in the background or minimized."
+                disabled={!prefs.desktop_enabled}
+                checked={prefs.notify_turn_completed ?? true}
+                onChange={(e) => saveOption("notify_turn_completed", e.target.checked)}
+              />
+            </div>
 
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex items-center gap-3 pt-3">
               <Applies when="now" />
               <SavedConfirmation
                 visible={
@@ -223,7 +231,7 @@ export function NotificationsSettings() {
                     disabled={!prefs.desktop_enabled}
                     value={prefs.quiet_hours_start ?? "22:00"}
                     onChange={(e) => saveOption("quiet_hours_start", e.target.value)}
-                    className="rounded-field border border-line bg-surface px-2.5 py-1 text-ink focus:outline-none focus:ring-1 focus:ring-accent"
+                    className="rounded-field border border-line bg-inset px-2.5 py-1 text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 </label>
                 <label className="flex items-center gap-2">
@@ -233,7 +241,7 @@ export function NotificationsSettings() {
                     disabled={!prefs.desktop_enabled}
                     value={prefs.quiet_hours_end ?? "08:00"}
                     onChange={(e) => saveOption("quiet_hours_end", e.target.value)}
-                    className="rounded-field border border-line bg-surface px-2.5 py-1 text-ink focus:outline-none focus:ring-1 focus:ring-accent"
+                    className="rounded-field border border-line bg-inset px-2.5 py-1 text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 </label>
               </div>

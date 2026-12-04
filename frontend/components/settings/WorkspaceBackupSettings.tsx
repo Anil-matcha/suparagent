@@ -195,7 +195,7 @@ export function WorkspaceBackupSettings() {
   };
 
   return (
-    <section className="mt-6 space-y-4 rounded-lg border border-line p-5">
+    <section className="space-y-4 rounded-card border border-line bg-raised p-5 shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-1.5 font-semibold">
