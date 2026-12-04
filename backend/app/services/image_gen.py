@@ -34,6 +34,8 @@ IMAGE_MAX_BYTES = 10 * 1024 * 1024
 SIZES = ("1024x1024", "1536x1024", "1024x1536")
 DEFAULT_SIZE = SIZES[0]
 KEEP_GENERATED = 50
+H3_MODELS = {"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}
+H3_MIN_TIMEOUT = 600
 # Providers that answer with a link instead of base64 (MuAPI) are followed only to these hosts.
 IMAGE_URL_HOSTS = frozenset({"cdn.muapi.ai"})
 _ID = re.compile(r"^[0-9a-f]{32}$")
@@ -60,7 +62,12 @@ async def _request_image(base: str, key: str, model: str, prompt: str, size: str
     base = base.strip().rstrip("/")
     headers = {"Authorization": f"Bearer {key.strip()}"}
     body = {"model": model, "prompt": prompt, "size": size, "n": 1}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(tool_timeout.seconds()), follow_redirects=False) as client:
+    timeout = tool_timeout.seconds()
+    if model in H3_MODELS:
+        if timeout < H3_MIN_TIMEOUT:
+            raise ImageError(409, "timeout_too_short", "Set TOOL_CALL_TIMEOUT_SECONDS to at least 600 for MiniMax H3 images.")
+        body["response_format"] = "b64_json"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout), follow_redirects=False) as client:
         response = await client.post(f"{base}/images/generations", json=body, headers=headers)
     if response.status_code != 200:
         # The reason goes to the server log (with the key taken out), never to the screen.
@@ -78,9 +85,13 @@ async def _request_image(base: str, key: str, model: str, prompt: str, size: str
     not_an_image = ImageError(502, "provider_failed", "The image service returned something that is not an image.")
     try:
         item = response.json()["data"][0]
+        if model in H3_MODELS and item.get("error") is not None:
+            raise ImageError(502, "provider_failed", "The image service could not make that image.")
         if item.get("b64_json"):
             return base64.b64decode(item["b64_json"], validate=True)
         url = item.get("url")
+    except ImageError:
+        raise
     except Exception:
         raise not_an_image from None
     if isinstance(url, str) and _allowed_image_url(url):
