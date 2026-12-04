@@ -4,11 +4,19 @@ import asyncio
 from types import SimpleNamespace as NS
 
 import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.pool import NullPool
 from starlette.testclient import TestClient
 
+from app.auth.middleware import AuthMiddleware
 from app.chrome.contract import ChromeCommand, CommandResultPayload
 from app.chrome.hub import chrome_hub, person_key_for
 from app.core.config import settings
+from app.db.engine import create_app_async_engine
+from app.db.session import get_db
+from app.routers.router import router as app_router
+from app.routers.threads import get_runtime
 from app.services import chrome_bridge, thread_store, tool_policy
 from tests.auth.test_auth_api import (  # noqa: F401
     REMOTE,
@@ -20,6 +28,7 @@ from tests.auth.test_auth_api import (  # noqa: F401
     login,
     pairing_code,
     set_owner,
+    wipe,
 )
 
 
@@ -30,6 +39,7 @@ EXT_ID = "abcdefghijklmnopabcdefghijklmnop"
 def clean_hub_and_ext(monkeypatch):
     chrome_hub.reset()
     monkeypatch.setattr(settings, "CHROME_EXTENSION_IDS", EXT_ID)
+    monkeypatch.setattr(settings, "LOCAL_EXECUTION_ENABLED", True)
     yield
     chrome_hub.reset()
 
@@ -76,38 +86,63 @@ async def test_chrome_pairing_presence_and_scope_boundaries(app, factory):
         assert (await ext_http.post("/api/v1/mcp", headers=hdr, json={"jsonrpc": "2.0", "id": 1, "method": "ping"})).status_code == 403
 
 
-def test_websocket_commands_dispatch_wrong_person_isolation_and_revoke(app, factory):
-    # Synchronous Starlette TestClient exercises full ASGI WebSocket handshake + first-message auth.
-    with TestClient(app) as tc:
-        # Pair a chrome token
-        import asyncio as _asyncio
+def test_websocket_commands_dispatch_wrong_person_isolation_and_revoke():
+    # NullPool avoids asyncpg connections staying bound across TestClient's AnyIO portal loop and setup/cleanup loops.
+    ws_engine = create_app_async_engine(poolclass=NullPool)
+    ws_sessions = async_sessionmaker(ws_engine, expire_on_commit=False)
 
-        async def setup():
-            await set_owner(factory)
+    ws_app = FastAPI()
+    ws_app.include_router(app_router)
+    ws_app.add_middleware(AuthMiddleware, session_factory=ws_sessions)
 
-        _asyncio.run(setup())
-        tc.post("/api/v1/auth/login", json={"passphrase": "a long owner passphrase"}, headers={"Host": "dots.example.com"})
-        pair_res = tc.post(
-            "/api/v1/auth/pairing-codes",
-            json={"scope": "chrome", "label": "WS Chrome"},
-            headers={"Host": "dots.example.com", "X-CSRF-Token": tc.post("/api/v1/auth/login", json={"passphrase": "a long owner passphrase"}, headers={"Host": "dots.example.com"}).json()["csrf_token"]},
-        )
-        code = pair_res.json()["code"]
-        token = tc.post("/api/v1/auth/pair", json={"code": code}, headers={"Host": "dots.example.com"}).json()["token"]
+    async def database():
+        async with ws_sessions() as db:
+            yield db
 
-        # Connect WebSocket via first-message auth
-        with tc.websocket_connect(
-            "/api/v1/chrome/commands",
-            headers={"Host": "dots.example.com", "Origin": f"chrome-extension://{EXT_ID}"},
-        ) as ws:
-            ws.send_json({"type": "auth", "token": token})
-            ready = ws.receive_json()
-            assert ready["type"] == "ready" and ready["contract"] == "chrome-v1"
+    ws_app.dependency_overrides[get_db] = database
+    ws_app.dependency_overrides[get_runtime] = lambda: NS(owner_id="local-owner", session=ws_sessions)
 
-            ws.send_json({"type": "presence", "payload": {"sharing": True, "tabs": [{"id": 7, "url": "https://x.test/p?q=1", "title": "X", "active": True}]}})
-            # Wrong person/session answer is ignored (A13)
-            accepted = chrome_hub.resolve("other_owner:owner", 999, CommandResultPayload(id="fake", ok=True, result={"text": "x"}))
-            assert accepted is False
+    async def _seed():
+        await wipe(ws_sessions)
+        await set_owner(ws_sessions)
+
+    async def _cleanup():
+        await wipe(ws_sessions)
+        await ws_engine.dispose()
+
+    asyncio.run(_seed())
+    try:
+        # Synchronous Starlette TestClient exercises full ASGI WebSocket handshake + first-message auth.
+        with TestClient(ws_app) as tc:
+            csrf = tc.post(
+                "/api/v1/auth/login",
+                json={"passphrase": "a long owner passphrase"},
+                headers={"Host": "dots.example.com"},
+            ).json()["csrf_token"]
+            pair_res = tc.post(
+                "/api/v1/auth/pairing-codes",
+                json={"scope": "chrome", "label": "WS Chrome"},
+                headers={"Host": "dots.example.com", "X-CSRF-Token": csrf},
+            )
+            assert pair_res.status_code == 201, pair_res.text
+            code = pair_res.json()["code"]
+            token = tc.post("/api/v1/auth/pair", json={"code": code}, headers={"Host": "dots.example.com"}).json()["token"]
+
+            # Connect WebSocket via first-message auth
+            with tc.websocket_connect(
+                "/api/v1/chrome/commands",
+                headers={"Host": "dots.example.com", "Origin": f"chrome-extension://{EXT_ID}"},
+            ) as ws:
+                ws.send_json({"type": "auth", "token": token})
+                ready = ws.receive_json()
+                assert ready["type"] == "ready" and ready["contract"] == "chrome-v1"
+
+                ws.send_json({"type": "presence", "payload": {"sharing": True, "tabs": [{"id": 7, "url": "https://x.test/p?q=1", "title": "X", "active": True}]}})
+                # Wrong person/session answer is ignored (A13)
+                accepted = chrome_hub.resolve("other_owner:owner", 999, CommandResultPayload(id="fake", ok=True, result={"text": "x"}))
+                assert accepted is False
+    finally:
+        asyncio.run(_cleanup())
 
 
 async def test_chrome_bridge_not_offered_outside_ordinary_person_chats(factory, monkeypatch):
