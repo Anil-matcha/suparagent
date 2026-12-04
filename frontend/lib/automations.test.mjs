@@ -21,6 +21,11 @@ import {
   sourcePhrase,
   statusLine,
   webhookCalls,
+  defaultRoutineComputer,
+  routineComputerMeta,
+  routineSkippedSummary,
+  routineLatestPreview,
+  workspaceRoutineQuickSummary,
 } from "./automations.ts";
 
 function makeRoutine(over = {}) {
@@ -112,4 +117,40 @@ test("plain-English automation sentences, human statuses, webhook calls, and quo
   const engine = { engine: "claude", name: "Claude", tone: "near", primary_left_percent: 8, resets_at: "2026-10-18T15:40:00Z", due_before_reset: 2, windows: [] };
   assert.equal(isNearQuotaLimit(engine), true);
   assert.match(limitResetLabel(engine, Date.parse("2026-10-18T12:00:00Z")), /Claude: 92% used · resets/);
+});
+
+test("workspace routine quick summary and card diagnostic helpers format expected copy", () => {
+  const now = Date.parse("2026-10-18T12:00:00Z");
+  const idle = makeRoutine({ id: 1, name: "Morning", paused: false, next_run_at: "2026-10-18T14:00:00Z" });
+  const running = makeRoutine({
+    id: 2,
+    name: "Inbox sweep",
+    latest_run: { id: 9, routine_id: 2, trigger: "manual", state: "running", scheduled_for: null, thread_id: 1, turn_id: 1, result: null, error: null, waiting_since: null, waited_seconds: 0, attempt: 1, retry_of: null, started_at: "2026-10-18T11:58:00Z", finished_at: null, created_at: "2026-10-18T11:58:00Z" },
+  });
+  const waiting = makeRoutine({
+    id: 3,
+    name: "Deploy check",
+    latest_run: { id: 10, routine_id: 3, trigger: "manual", state: "needs_input", scheduled_for: null, thread_id: 2, turn_id: 1, result: null, error: null, waiting_since: "2026-10-18T11:59:00Z", waited_seconds: 60, attempt: 1, retry_of: null, started_at: "2026-10-18T11:59:00Z", finished_at: null, created_at: "2026-10-18T11:59:00Z" },
+  });
+
+  assert.deepEqual(workspaceRoutineQuickSummary([], now), { text: "Opens schedules", tone: "muted" });
+  assert.equal(workspaceRoutineQuickSummary([idle], now).tone, "muted");
+  assert.match(workspaceRoutineQuickSummary([idle], now).text, /^Morning · Next/);
+  assert.deepEqual(workspaceRoutineQuickSummary([idle, running], now), { text: "Inbox sweep · Running now", tone: "accent" });
+  assert.deepEqual(workspaceRoutineQuickSummary([idle, waiting], now), { text: "Deploy check · Waiting for your approval", tone: "warning" });
+
+  assert.equal(routineSkippedSummary({ skipped_runs: 0, last_skipped_at: null }, now), null);
+  assert.match(routineSkippedSummary({ skipped_runs: 2, last_skipped_at: "2026-10-18T11:00:00Z" }, now), /^2 skipped runs · last skipped/);
+
+  assert.deepEqual(routineLatestPreview(running.latest_run), null);
+  assert.deepEqual(routineLatestPreview({ ...running.latest_run, error: "Quota reached\nTry later", result: "partial" }), { text: "Quota reached\nTry later", isError: true });
+  assert.deepEqual(routineLatestPreview({ ...running.latest_run, result: "Summary ready", error: null }), { text: "Summary ready", isError: false });
+
+  assert.equal(defaultRoutineComputer({ works_on: "cloud", computer: null }), "cloud");
+  assert.equal(defaultRoutineComputer({ works_on: "private", computer: null }), "vm");
+  assert.equal(defaultRoutineComputer({ works_on: "auto", computer: { id: 1, kind: "desktop", provider: "boat", name: "x", image: "img", network: "none", state: "running" } }), "cloud");
+  assert.equal(defaultRoutineComputer({ works_on: "auto", computer: { id: 2, kind: "desktop", provider: "docker", name: "y", image: "img", network: "none", state: "running" } }), "vm");
+  assert.equal(defaultRoutineComputer({ works_on: "off", computer: null }), null);
+  assert.equal(routineComputerMeta("cloud"), "Runs on cloud sandbox");
+  assert.equal(routineComputerMeta(null), null);
 });

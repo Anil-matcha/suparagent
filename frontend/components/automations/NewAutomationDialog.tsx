@@ -64,6 +64,7 @@ export type AutomationPreset = {
   initialName?: string;
   initialPrompt?: string;
   resultsThreadId?: number | null;
+  computer?: "local" | "vm" | "cloud" | "browser" | null;
 };
 
 type TriggerCategory = "schedule" | "webhook" | "app_event" | "limit_reset";
@@ -117,7 +118,7 @@ export function NewAutomationDialog({
   onOpenCallModal?: () => void;
   onOpenChatWithAgent?: (agentId: number, draftPrompt: string) => void;
 }) {
-  const formKey = `${open ? "open" : "closed"}:${editing?.id ?? "new"}:${preset?.initialStep ?? ""}:${preset?.triggerCategory ?? ""}:${preset?.agentId ?? ""}:${preset?.atIso ?? ""}:${preset?.initialChatGoal ?? ""}`;
+  const formKey = `${open ? "open" : "closed"}:${editing?.id ?? "new"}:${preset?.initialStep ?? ""}:${preset?.triggerCategory ?? ""}:${preset?.agentId ?? ""}:${preset?.atIso ?? ""}:${preset?.initialChatGoal ?? ""}:${preset?.computer ?? ""}`;
   return (
     <Dialog
       open={open}
@@ -234,7 +235,7 @@ function NewAutomationForm({
   const [rooms, setRooms] = useState<Room[]>([]);
 
   // Advanced execution options
-  const [computer, setComputer] = useState<string>(editing?.computer ?? "");
+  const [computer, setComputer] = useState<string>(editing?.computer ?? preset?.computer ?? "");
   const [modelOverride, setModelOverride] = useState<string>(editing?.model_override ?? "");
   const [effortOverride, setEffortOverride] = useState<string>(editing?.effort_override ?? "");
   const [overlapPolicy, setOverlapPolicy] = useState<"skip" | "queue">(

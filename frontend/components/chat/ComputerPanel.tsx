@@ -26,6 +26,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import {
   api,
   ApiError,
+  subscribeRoutineEvents,
   type Agent,
   type Computer,
   type ComputerHealth,
@@ -33,9 +34,9 @@ import {
   type ComputerNetwork,
   type Routine,
 } from "@/lib/api";
+import { workspaceRoutineQuickSummary } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { isDesktopApp } from "@/lib/desktop-notifications";
-import { nextRunText } from "@/lib/routines";
 import {
   ACTION_LABEL,
   NETWORK_MODES,
@@ -174,27 +175,29 @@ function RoutinesQuickCard({ agentId, onOpen }: { agentId: number; onOpen: () =>
     let active = true;
     const load = () => {
       void api
-        .listRoutines()
+        .listRoutines({ agent_id: agentId })
         .then((all) => {
           if (active) setRoutines(all.filter((item) => item.agent_id === agentId));
         })
         .catch(() => {});
     };
     load();
+    const unsubscribe = subscribeRoutineEvents((ev) => {
+      if (ev.event === "hello") return;
+      if (active) load();
+    });
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") load();
     }, 15_000);
     return () => {
       active = false;
+      unsubscribe();
       clearInterval(timer);
     };
   }, [agentId]);
 
   const total = routines?.length ?? 0;
-  const nextRoutine = routines?.find((item) => !item.paused && item.next_run_at) ?? null;
-  const summary = nextRoutine
-    ? `${nextRoutine.name} · ${nextRunText(nextRoutine)}`
-    : "Opens schedules";
+  const quick = workspaceRoutineQuickSummary(routines ?? []);
 
   return (
     <button
@@ -207,7 +210,18 @@ function RoutinesQuickCard({ agentId, onOpen }: { agentId: number; onOpen: () =>
         <span className="block text-[13px] font-medium text-ink">
           Routines <span className="ml-1 text-[11px] text-muted">{total}</span>
         </span>
-        <span className="mt-0.5 block truncate text-[12px] text-muted">{summary}</span>
+        <span
+          className={cn(
+            "mt-0.5 block truncate text-[12px]",
+            quick.tone === "warning"
+              ? "text-warning"
+              : quick.tone === "accent"
+                ? "text-accent"
+                : "text-muted",
+          )}
+        >
+          {quick.text}
+        </span>
       </span>
       <ChevronRight size={14} className="shrink-0 text-muted" aria-hidden="true" />
     </button>
