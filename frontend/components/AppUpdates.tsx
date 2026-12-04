@@ -184,7 +184,7 @@ function WebAppUpdates() {
 
   if (!info && !error && loading) {
     return (
-      <section aria-labelledby="app-updates" className="space-y-3 rounded-card border border-line bg-raised p-5">
+      <section aria-labelledby="app-updates" className="space-y-3 rounded-card border border-line bg-raised p-5 shadow-card">
         <div>
           <h3 id="app-updates" className="font-semibold">App updates</h3>
           <p className="mt-1 text-xs text-muted">Checking version…</p>
@@ -195,7 +195,7 @@ function WebAppUpdates() {
 
   if (!info && error) {
     return (
-      <section aria-labelledby="app-updates" className="space-y-3 rounded-card border border-line bg-raised p-5">
+      <section aria-labelledby="app-updates" className="space-y-3 rounded-card border border-line bg-raised p-5 shadow-card">
         <div>
           <h3 id="app-updates" className="font-semibold">App updates</h3>
           <p className="mt-1 text-xs text-danger">Could not check for updates: {error}</p>
@@ -218,7 +218,7 @@ function WebAppUpdates() {
   };
 
   return (
-    <section aria-labelledby="app-updates" className="space-y-3 rounded-card border border-line bg-raised p-5">
+    <section aria-labelledby="app-updates" className="space-y-3 rounded-card border border-line bg-raised p-5 shadow-card">
       <div>
         <h3 id="app-updates" className="font-semibold">App updates</h3>
         <p className="mt-1 text-xs text-muted">
@@ -234,7 +234,7 @@ function WebAppUpdates() {
           </p>
           <div className="space-y-1.5">
             <p className="text-xs text-muted">Run this command to update:</p>
-            <div className="flex items-center justify-between gap-3 rounded-field border border-line bg-surface p-2.5 font-mono text-xs">
+            <div className="flex items-center justify-between gap-3 rounded-field border border-line bg-inset p-2.5 font-mono text-xs">
               <span className="overflow-x-auto whitespace-pre">{info.update_command}</span>
               <Button size="sm" variant="secondary" onClick={copyCommand}>
                 {copied ? "Copied!" : "Copy"}

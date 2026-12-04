@@ -197,10 +197,18 @@ body {
     scroll-behavior: auto !important;
   }
 }
-/* Leave a little breathing room when settings search or deep links jump to a row. */
+@keyframes settings-highlight {
+  0% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+/* Leave breathing room below sticky headers when settings search or deep links jump to a row. */
 [data-setting-id],
 [data-setting-container] {
-  scroll-margin-top: 1.5rem;
+  scroll-margin-top: 4.5rem;
+}
+[data-settings-highlight="true"] {
+  border-radius: var(--radius-card);
+  animation: settings-highlight 1.2s var(--ease-ui);
 }
 
 /* Slim floating pill scrollbars across sidebar, panels and scrollable lists. */
