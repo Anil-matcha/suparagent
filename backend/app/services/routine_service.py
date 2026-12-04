@@ -2642,6 +2642,11 @@ class RoutineScheduler:
             await db.commit()
         routine_events.publish(self.owner_id, "routine.run", {"routine_id": routine.id, "run_id": run.id, "state": "failed"})
         await self._deliver(staged)
+        await self._tell_lead(routine, run)
+
+    async def _tell_lead(self, routine: Routine, run: RoutineRun) -> None:
+        """A run that ended without a failed turn to report: tell the agent's team lead."""
+        await self.runtime.notices.routine_run_ended(routine.agent_id, run.thread_id, routine.name, run.error)
 
     async def _queue_retry(self, db: AsyncSession, routine: Routine, run: RoutineRun, now: datetime) -> str:
         """Queue the next attempt of a run that just failed, if its routine
@@ -2902,6 +2907,7 @@ class RoutineScheduler:
         now = self.clock()
         staged = []
         stop_thread: int | None = None
+        lead_report = None
         async with self.session() as db:
             await begin_write(db)
             # Locked on PostgreSQL (SQLite already serializes through
@@ -2919,6 +2925,7 @@ class RoutineScheduler:
                 run.state, run.error, run.finished_at = "interrupted", INTERRUPTED_MESSAGE, now
                 staged.append(self._notify(db, routine, run, "routine_interrupted",
                                            f"Routine “{routine.name}” was interrupted", INTERRUPTED_MESSAGE))
+                lead_report = (routine.agent_id, run.thread_id, routine.name, run.error, "interrupted")
             else:
                 turn = await db.get(Turn, run.turn_id)
                 if turn is None or turn.status != "running":
@@ -2950,6 +2957,7 @@ class RoutineScheduler:
                         staged.append(self._notify(db, routine, run, "routine_failed",
                                                    f"Routine “{routine.name}” failed", run.error))
                         stop_thread = run.thread_id
+                        lead_report = (routine.agent_id, run.thread_id, routine.name, run.error, "routine_failed")
             if run.state != previous_state:
                 await work_events.execution(db, run, run.state)
             await db.commit()
@@ -2964,6 +2972,9 @@ class RoutineScheduler:
             except (runtime_module.NoRunningTurn, runtime_module.TurnNotHere):
                 pass  # already over, or another process's: its lease ends it
         await self._deliver(staged)
+        if lead_report is not None:
+            agent_id, thread_id, name, error, kind = lead_report
+            await self.runtime.notices.routine_run_ended(agent_id, thread_id, name, error, kind=kind)
 
     async def _settle(self, db, routine: Routine, run: RoutineRun, turn: Turn | None, now: datetime) -> list:
         self._close_wait(run, now)
