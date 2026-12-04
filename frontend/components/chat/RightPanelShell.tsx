@@ -236,8 +236,10 @@ export function RightPanelShell({
 
   // Non-phone narrow viewports float over the right edge without a modal scrim, so interacting with
   // tasks in the chat never accidentally closes the open right sidebar.
+  // The header's RadixDialog.Title/Close need a Dialog context, so a non-modal root wraps it.
   if (desktopFloating) {
     return (
+      <RadixDialog.Root open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
       <aside
         aria-label={ariaLabel}
         suppressHydrationWarning
@@ -251,6 +253,7 @@ export function RightPanelShell({
         {header}
         {children}
       </aside>
+      </RadixDialog.Root>
     );
   }
 
