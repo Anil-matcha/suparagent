@@ -108,6 +108,16 @@ def test_the_final_result_is_read():
     assert not parser.final.is_error and not parser.final.permission_denied
 
 
+def test_a_task_notification_result_is_not_the_end_of_the_turn():
+    notice = json.dumps({"type": "result", "is_error": False, "result": "", "num_turns": 0,
+                         "origin": {"kind": "task-notification"}})
+    answer = json.dumps({"type": "result", "is_error": False, "result": "done", "origin": {"kind": "human"}})
+    parser, _ = feed_all([notice])
+    assert parser.final is None and parser.usage is None
+    parser, _ = feed_all([notice, answer])
+    assert parser.final.text == "done"
+
+
 def test_an_error_result_and_denials_are_flagged():
     parser, _ = feed_all([json.dumps({"type": "result", "is_error": True, "result": "bad"})])
     assert parser.final.is_error

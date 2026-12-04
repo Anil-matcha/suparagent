@@ -426,6 +426,11 @@ class StreamNormalizer:
             self.last_context_tokens = total
 
     def _result(self, event: dict) -> None:
+        origin = event.get("origin")
+        if isinstance(origin, dict) and origin.get("kind") == "task-notification":
+            # A resumed session whose background task finished prints an empty result for that notice before it
+            # starts our prompt. It is not the answer to this turn, so it must not end it.
+            return
         self.usage = _usage_of(event)
         if self.last_context_tokens and self.usage is not None:
             self.usage["context_tokens"] = self.last_context_tokens
