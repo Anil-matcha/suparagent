@@ -1,5 +1,6 @@
 // Automation hub filtering, sorting, classification, plain-language sentences, status models, and helpers.
-import type { LimitResetEngine, Routine, RoutineRun, WebhookAttempt } from "./api.ts";
+import type { Agent, LimitResetEngine, Routine, RoutineRun, WebhookAttempt } from "./api.ts";
+import { isCloudProvider } from "./computers.ts";
 import { isActiveRun, routineStatus } from "./routines.ts";
 
 export type AutomationTriggerKind = "schedule" | "webhook" | "app_event" | "limit_reset" | "manual";
@@ -656,4 +657,74 @@ export function isNearQuotaLimit(limit: LimitResetEngine): boolean {
   if (limit.tone === "near" || limit.tone === "out") return true;
   if (limit.primary_left_percent !== null && limit.primary_left_percent <= 20) return true;
   return limit.windows.some((w) => w.used_percent >= 80 || w.left_percent <= 20);
+}
+
+export type RoutineExecutionComputer = "local" | "vm" | "cloud" | "browser";
+
+const COMPUTER_RUN_LABELS: Record<string, string> = {
+  local: "Runs on local computer",
+  vm: "Runs on isolated VM",
+  cloud: "Runs on cloud sandbox",
+  browser: "Runs in built-in browser",
+};
+
+/** Derives the default execution environment preset from an agent's active configuration. */
+export function defaultRoutineComputer(agent: Pick<Agent, "works_on" | "computer">): RoutineExecutionComputer | null {
+  if (agent.works_on === "local") return "local";
+  if (agent.works_on === "cloud") return "cloud";
+  if (agent.works_on === "private") return "vm";
+  if (agent.works_on === "browser") return "browser";
+  if (agent.works_on === "off") return null;
+  if (agent.computer) return isCloudProvider(agent.computer.provider) ? "cloud" : "vm";
+  return null;
+}
+
+/** Human-readable badge copy when a routine pins a specific execution computer. */
+export function routineComputerMeta(computer: string | null | undefined): string | null {
+  if (!computer) return null;
+  return COMPUTER_RUN_LABELS[computer] ?? `Runs on ${computer}`;
+}
+
+/** Formats skipped run count and optional last-skipped timestamp for routine cards. */
+export function routineSkippedSummary(routine: Pick<Routine, "skipped_runs" | "last_skipped_at">, now = Date.now()): string | null {
+  const count = routine.skipped_runs ?? 0;
+  if (count <= 0) return null;
+  const base = `${count} skipped ${count === 1 ? "run" : "runs"}`;
+  if (!routine.last_skipped_at) return base;
+  return `${base} · last skipped ${lastWhen(routine.last_skipped_at, now)}`;
+}
+
+/** Returns a concise error or output excerpt when a run contains multi-line or truncated body detail. */
+export function routineLatestPreview(run: RoutineRun | null | undefined): { text: string; isError: boolean } | null {
+  if (!run) return null;
+  const rawError = run.error?.trim();
+  if (rawError) return { text: rawError, isError: true };
+  const rawResult = run.result?.trim();
+  if (rawResult) return { text: rawResult, isError: false };
+  return null;
+}
+
+/** Picks the highest-signal status line for the Screen tab's Routines shortcut card. */
+export function workspaceRoutineQuickSummary(
+  routines: readonly Routine[],
+  now = Date.now(),
+): { text: string; tone: "accent" | "warning" | "muted" } {
+  const live = routines.find((r) => {
+    const state = r.latest_run?.state;
+    return state === "running" || state === "queued" || state === "needs_input";
+  });
+  if (live?.latest_run) {
+    const line = runLine(live.latest_run, now);
+    return {
+      text: `${live.name} · ${line.text}`,
+      tone: line.mark === "!" ? "warning" : "accent",
+    };
+  }
+  const upcoming = [...routines]
+    .filter((r) => !r.paused && Boolean(r.next_run_at))
+    .sort((a, b) => Date.parse(a.next_run_at!) - Date.parse(b.next_run_at!))[0];
+  if (upcoming?.next_run_at) {
+    return { text: `${upcoming.name} · Next ${nextWhen(upcoming.next_run_at, now)}`, tone: "muted" };
+  }
+  return { text: "Opens schedules", tone: "muted" };
 }
