@@ -28,7 +28,7 @@ export function DesktopPermissions() {
     finally { setBusy(false); }
   }
   if (!permissions?.supported && !error) return null;
-  return <section className="space-y-3 rounded-lg border border-line p-4 text-sm">
+  return <section className="space-y-3 rounded-card border border-line bg-raised p-5 text-sm shadow-card">
     <h3 className="font-semibold">{t("appSettings.permissions.title")}</h3><p className="text-xs text-muted">{t("appSettings.permissions.description")}</p>
     {permissions && <ul className="space-y-2"><li>{t("appSettings.permissions.accessibility")}: {permissions.accessibility ? t("appSettings.permissions.granted") : t("appSettings.permissions.notGranted")} <Button variant="ghost" size="sm" className="ml-2" disabled={busy} onClick={() => void check("accessibility")}>{t("appSettings.permissions.openSettings")}</Button></li><li>{t("appSettings.permissions.screenRecording")}: {permissions.screen_recording ? t("appSettings.permissions.granted") : t("appSettings.permissions.notGranted")} <Button variant="ghost" size="sm" className="ml-2" disabled={busy} onClick={() => void check("screen_recording")}>{t("appSettings.permissions.openSettings")}</Button></li></ul>}
     {error && <Banner tone="danger">{error}</Banner>}<Button size="sm" disabled={busy} onClick={() => void check("status")}>{t("appSettings.permissions.checkAgain")}</Button>

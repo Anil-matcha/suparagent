@@ -18,7 +18,7 @@ export function AccountSettings() {
   const fullAccess = session === null || session.scopes.includes("admin");
   return <div className="space-y-6">
     <p className="text-xs text-muted"><Applies when="now" /> Account, device and permission changes take effect as you make them.</p>
-    <div id="setting-account-app" data-setting-id="setting-account-app" data-setting-root data-setting-container tabIndex={-1}>
+    <div id="setting-account-app" data-setting-id="setting-account-app" data-setting-root data-setting-container tabIndex={-1} className="space-y-6">
       {fullAccess && <DesktopAccountSection />}
       {fullAccess && <HostedWorkspaceCard />}
       {fullAccess && <ConnectedWorkspacesSettings />}
@@ -36,7 +36,7 @@ export function AccountSettings() {
     <div id="setting-account-people">
       <PeopleSection />
     </div>
-    <div id="setting-account-history" data-setting-id="setting-account-history" data-setting-container tabIndex={-1}>
+    <div id="setting-account-history" data-setting-id="setting-account-history" data-setting-container tabIndex={-1} className="space-y-6">
       <HistoryExport />
       {fullAccess && <WorkspaceBackupSettings />}
     </div>
