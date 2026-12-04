@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.11 - 2026-12-04
+
+Desktop 0.8.11 adds Team Map and department planning, a unified Approval Inbox and Automations workspace, the DuckDB Data workspace, cloud-home and native desktop control, plus check-backs, continuation and experimental engines. It also refreshes model availability live and improves navigation and workflow layouts. Installed apps pick it up from Settings → App updates.
+
 ### Added
 
 - Four more engines, marked experimental: GitHub Copilot, Mistral Vibe, Devin and Kimi Code, each driven through the Agent Client Protocol with its own approval handling. They are off until you turn on **Settings → Engines → Experimental engines → Show experimental engines** (servers list them in `SUPARAGENT_PRESET_ENGINES` instead). They have only been tried against a test agent, not the real programs, and presets are not supported on Windows yet.
