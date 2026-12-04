@@ -62,6 +62,10 @@
         "to": "tray.ico"
       },
       {
+        "from": "build/app-update.yml",
+        "to": "app-update.yml"
+      },
+      {
         "from": "native-control",
         "to": "native-control"
       }
