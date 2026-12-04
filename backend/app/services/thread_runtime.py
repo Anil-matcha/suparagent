@@ -34,6 +34,7 @@ from app.services import side_jobs, speaker
 from app.services.memory_bridge import MemoryBridge
 from app.services import auto_continue
 from app.services.checkback_bridge import CheckbackBridge, offered as checkback_offered
+from app.services.chrome_bridge import ChromeBridge, offered as chrome_offered
 from app.services.pages_bridge import PagesBridge
 from app.services.data_bridge import DataBridge
 from app.services.data_prompt import data_prompt_note
@@ -1367,6 +1368,7 @@ class ThreadRuntime:
         memory_bridge = None
         pages_bridge = None
         checkback_bridge = None
+        chrome_bridge = None
         data_bridge = None
         composio_bridge = None
         community_bridge = None
@@ -1458,6 +1460,11 @@ class ThreadRuntime:
                     checkback_bridge = CheckbackBridge(self, run)
                     run.ctx.checkback_launch = checkback_bridge.launch
                     checkback_bridge.start()
+                if (not getattr(run.ctx, "draft_only", False) and getattr(capabilities_of(adapter), "mcp", False)
+                        and await chrome_offered(self, run)):
+                    chrome_bridge = ChromeBridge(self, run)
+                    run.ctx.chrome_launch = chrome_bridge.launch
+                    chrome_bridge.start()
                 if (run.agent_id is not None and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
                         and "data_tools" not in run.tools_off):
                     data_bridge = DataBridge(self, run)
@@ -1526,6 +1533,8 @@ class ThreadRuntime:
                 await pages_bridge.close()
             if checkback_bridge is not None:
                 await checkback_bridge.close()
+            if chrome_bridge is not None:
+                await chrome_bridge.close()
             if data_bridge is not None:
                 await data_bridge.close()
             if composio_bridge is not None:
@@ -1730,7 +1739,7 @@ class ThreadRuntime:
             instructions=old.instructions,
             computer=old.computer,
             browser=old.browser, host_motion=old.host_motion,
-            team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch, checkback_launch=old.checkback_launch,
+            team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch, checkback_launch=old.checkback_launch, chrome_launch=old.chrome_launch,
             routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed,
             community_launch=old.community_launch, community_tools=list(old.community_tools),
             community_prompt_note=old.community_prompt_note,
