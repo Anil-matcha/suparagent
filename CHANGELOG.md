@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.11 - 2026-12-04
+
+Desktop 0.8.11 adds Team Map and department planning, a unified Approval Inbox and Automations workspace, the DuckDB Data workspace, cloud-home and native desktop control, plus check-backs, continuation and experimental engines. It also refreshes model availability live and improves navigation and workflow layouts. Installed apps pick it up from Settings → App updates.
+
 ### Added
 
 - Chrome extension side panel and shared tabs (`BL-184`): an MV3 Chrome extension under `extension/` paired via the new `chrome` scope (`Settings -> Devices -> Chrome extension`), reporting shared `http(s)` tabs (query strings and fragments stripped; off by default) over `POST /api/v1/chrome/presence`, `POST /api/v1/chrome/result`, and WebSocket `/api/v1/chrome/commands`, with allowlisted `chrome-extension://<id>` origins (`CHROME_EXTENSION_IDS`). Agents in person-started ordinary chats receive `chrome_*` tools (`chrome_tabs`, `chrome_open`, `chrome_snapshot`, `chrome_screenshot`, `chrome_navigate`, `chrome_click`, `chrome_type`, `chrome_press`, `chrome_scroll`, `chrome_wait_for`, `chrome_close_tab`) backed by per-action approval prompts for new sites, password fields, payment fields, downloads, and OAuth consent pages.
