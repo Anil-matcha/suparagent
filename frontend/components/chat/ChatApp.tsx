@@ -1738,7 +1738,7 @@ export function ChatApp() {
 
   if (gate.phase === "loading") {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <p className="p-6 text-center text-sm text-muted">Loading…</p>
       </div>
@@ -1747,7 +1747,7 @@ export function ChatApp() {
 
   if (gate.phase === "locked") {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <Notice title="Open this from the Suparagent app">
           This address only works inside the Suparagent window, which keeps your conversations
@@ -1759,7 +1759,7 @@ export function ChatApp() {
 
   if (gate.phase === "unreachable") {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <Notice title="Backend not reachable">
           Check that it is running, and that this page&apos;s address (
@@ -1772,7 +1772,7 @@ export function ChatApp() {
 
   if (!ready) {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <Notice
           title={gate.status.enabled ? "Engines are not available" : "Local execution is turned off"}
@@ -1788,7 +1788,7 @@ export function ChatApp() {
   }
 
   return (
-    <div className="relative flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0 overflow-hidden">
       <a
         href="#conversation"
         className="sr-only z-50 rounded-field bg-raised px-3 py-2 text-sm font-medium text-ink shadow-lg focus:not-sr-only focus:absolute focus:left-3 focus:top-3"
@@ -1817,7 +1817,7 @@ export function ChatApp() {
       ) : (
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} label={t("shell.conversations")}>{sidebar}</Drawer>
       )}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {buildHeader(true)}
       {updateAvailable && !updateDismissed && (
         <aside aria-label="Update available" className="flex justify-center px-4 py-2.5">
