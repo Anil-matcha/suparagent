@@ -183,7 +183,6 @@ export function ChatApp() {
     setRoomTitle(current => current?.id === roomId && current.name === name ? current : { id: roomId, name });
   }, [roomId]);
   const [teamState, setTeamState] = useState<TeamState | null>(null);
-  const [editAgent, setEditAgent] = useState<Agent | null>(null);
   const [inspectedAgentId, setInspectedAgentId] = useState<number | null>(null);
   const { session } = useSession();
   // Notifications, "needs you", setup progress and audio settings belong to the workspace's admins: a member's
@@ -1705,7 +1704,6 @@ export function ChatApp() {
       actions={listActions}
       error={manageError}
       onNewChat={startChat}
-      onManageAgents={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(false); setAgentsOpen(true); } : undefined}
       leadAgentId={teamState?.team?.lead_agent_id ?? null}
       onChangeLead={session?.scopes.includes("admin") ? async (agent, remove) => {
         try { setTeamState(await (remove ? collaboration.clearLead(agent.id) : collaboration.lead(agent.id))); setAgentTick(value => value + 1); }
@@ -1722,7 +1720,7 @@ export function ChatApp() {
       onRefreshData={() => { setAgentTick((v) => v + 1); setListTick((v) => v + 1); }}
       onEditAgent={session?.scopes.includes("admin") ? agent => { setInspectedAgentId(agent.id); setPanel("agent"); } : undefined}
       onDeleteAgent={agents !== null && fullAccess ? (agent) => { setAgentsCreate(false); setDeleteAgentTarget(agent); setAgentsOpen(true); } : undefined}
-      onNewAgent={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(true); setAgentsOpen(true); } : undefined}
+      onNewAgent={agents !== null && mayManageAgents ? () => { setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
       collaboration={ready ? <RoomList selected={roomId} onTeam={() => setTeamOpen(true)} onNavigate={() => setDrawerOpen(false)} /> : undefined}
       onOpenInbox={ready ? () => setPanel(panel === "inbox" ? null : "inbox") : undefined}
@@ -1942,16 +1940,15 @@ export function ChatApp() {
         <AgentsPanel
           agents={agents}
           startCreating={agentsCreate}
-          initialEditAgent={editAgent}
           onSetupChat={id => {
             setAgentTick(value => value + 1);
-            setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null);
+            setAgentsOpen(false); setDeleteAgentTarget(null);
             const target = threads?.find(item => item.agent_id === id && !item.archived_at && item.session_state !== "broken");
             setNewAgentId(id); setNewModel(null); setNewEffort(null); setDraft(t("agentTeam.setupStarter")); setFocusComposer(true);
             router.push(chatRouteHref(target ? `thread=${target.id}` : `agent=${id}`, persistentPanel));
           }}
           initialDeleteAgent={deleteAgentTarget}
-          onClose={() => { setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null); }}
+          onClose={() => { setAgentsOpen(false); setDeleteAgentTarget(null); }}
           onChanged={() => { setAgentTick((n) => n + 1); setDeleteAgentTarget(null); }}
           onCreated={(agent) => { setNewAgentId(agent.id); setNewEffort(null); }}
         />
@@ -2260,11 +2257,6 @@ export function ChatApp() {
               requestedSection={urlSec}
               onSelectAgent={(id) => setInspectedAgentId(id)}
               onOpenWorkspace={() => setPanel("computer")}
-              onOpenModalEditor={(agent) => {
-                setEditAgent(agent);
-                setAgentsCreate(false);
-                setAgentsOpen(true);
-              }}
               onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
               onEnginesRefreshed={setEngines}
               onChanged={() => setAgentTick((n) => n + 1)}

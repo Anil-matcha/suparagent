@@ -242,7 +242,6 @@ export function Sidebar({
   actions,
   error,
   onNewChat,
-  onManageAgents,
   onDeleteAgent,
   onEditAgent,
   onChangeLead,
@@ -280,7 +279,6 @@ export function Sidebar({
   actions: RowActions;
   error: string | null;
   onNewChat: (agentId?: number, folderId?: string | null) => void;
-  onManageAgents?: () => void;
   onDeleteAgent?: (agent: Agent) => void;
   onEditAgent?: (agent: Agent) => void;
   onChangeLead?: (agent: Agent, remove: boolean) => Promise<void>;
@@ -891,18 +889,6 @@ export function Sidebar({
                   <Plus size={13} />
                 </IconButton>
               )}
-              {onManageAgents && listed.length > 0 && (
-                <IconButton
-                  label={t("sidebar.manageAgents")}
-                  onClick={() => {
-                    onManageAgents();
-                    onNavigate?.();
-                  }}
-                  className="size-6 touch:size-9"
-                >
-                  <SlidersHorizontal size={13} />
-                </IconButton>
-              )}
             </SectionHeader>
 
             {!isCollapsed(AGENTS_SECTION_ID) && (
@@ -920,19 +906,6 @@ export function Sidebar({
                       >
                         <Plus size={13} className="shrink-0 text-muted" />
                         <span>{t("sidebar.createAgent")}</span>
-                      </button>
-                    )}
-                    {onManageAgents && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onManageAgents();
-                          onNavigate?.();
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-field px-2.5 py-1.5 text-left text-xs text-muted transition-colors hover:bg-hover/60 hover:text-ink"
-                      >
-                        <SlidersHorizontal size={13} className="shrink-0 text-muted" />
-                        <span>{t("sidebar.manageAgents")}</span>
                       </button>
                     )}
                   </>
