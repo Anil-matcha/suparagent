@@ -246,6 +246,8 @@ function DockerComputerView({
     boxd: null,
   });
   const [cloudKey, setCloudKey] = useState("");
+  const cloudStartRef = useRef<HTMLButtonElement>(null);
+  const [keySavedNote, setKeySavedNote] = useState<string | null>(null);
   const [muapiSize, setMuapiSize] = useState<number>(8192);
   const [busy, setBusy] = useState(false);
   const [savingPlace, setSavingPlace] = useState(false);
@@ -592,6 +594,15 @@ function DockerComputerView({
       await cloud.save(cloudKey.trim());
       setConfigured((current) => ({ ...current, [cloudProvider]: true }));
       setCloudKey("");
+      setKeySavedNote(cloudProvider);
+      // Re-read the computer and the server's state now, so the panel moves on without a page reload.
+      await load();
+      onChanged?.();
+      // Take the user to the next step: the Start button at the top of the panel.
+      setTimeout(() => {
+        cloudStartRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        cloudStartRef.current?.focus();
+      }, 50);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -741,6 +752,7 @@ function DockerComputerView({
             </span>
             {cloudConfigured ? (
               <button
+                ref={cloudStartRef}
                 type="button"
                 disabled={busy || !createGate.enabled || hasDockerComputer}
                 onClick={startCloudDesktopNow}
@@ -754,6 +766,10 @@ function DockerComputerView({
                 <KeyRound size={13} aria-hidden="true" />
                 Connect {cloud.label} key
               </button>
+            )}
+            {cloudConfigured && !createGate.enabled && <span className="text-[11px] text-warning">{createGate.reason}</span>}
+            {cloudConfigured && hasDockerComputer && (
+              <span className="text-[11px] text-warning">Remove the private desktop first, then start the cloud one.</span>
             )}
           </div>
         ) : (
@@ -1034,6 +1050,11 @@ function DockerComputerView({
                       Save key
                     </button>
                   </form>
+                  {keySavedNote === cloudProvider && cloudConfigured && (
+                    <p role="status" className="text-[11px] text-success">
+                      Key saved. Next: {cloudProvider === "muapi" ? "pick a size, then " : ""}press Start {cloud.label} computer below.
+                    </p>
+                  )}
                   {cloudConfigured && (
                     <button
                       type="button"

@@ -102,9 +102,11 @@ export function OnboardingApp() {
   const enginesChanged = useCallback((items: Engine[]) => {
     setEngines(items);
     setDraft(previous => {
-      if (!previous || previous.provider) return previous;
-      const provider = firstReadyEngine(items);
-      return provider ? { ...previous, provider, make_lead: previous.create_agent && leadDefault(items, provider) } : previous;
+      if (!previous) return previous;
+      // Keep a chosen engine that is ready. Otherwise move to the first ready one (for example MuAPI right after its key is saved), so Continue is not stuck on an engine that cannot run.
+      const provider = firstReadyEngine(items, previous.provider || undefined);
+      if (!provider || provider === previous.provider) return previous;
+      return { ...previous, provider, model: previous.provider ? "" : previous.model, make_lead: previous.create_agent && leadDefault(items, provider) };
     });
   }, []);
 
@@ -309,6 +311,8 @@ export function OnboardingApp() {
             </>
           }>{saveError}</Banner>
         )}
+        {screen === 1 && !engine?.available && <p role="status" className="text-xs text-muted">Save a working connection above, then Continue turns on.</p>}
+        {screen === 1 && engine?.available && <p role="status" className="text-xs text-success">{engine.label} is ready. Press Continue.</p>}
         {pendingTicks > 0 && <p role="status" className="text-xs text-danger">You ticked {pendingTicks} {pendingTicks === 1 ? "worker" : "workers"} but have not added {pendingTicks === 1 ? "it" : "them"}. Press the Add button above, or untick to continue.</p>}
         <div className="flex flex-wrap gap-2">
           {screen > 0 && <Button disabled={locked} onClick={() => change({ step: screen === 4 ? 2 : screen - 1 })}>{t("onboarding.back")}</Button>}
