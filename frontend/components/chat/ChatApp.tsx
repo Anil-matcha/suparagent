@@ -407,6 +407,9 @@ export function ChatApp() {
   const [newProviderOverride, setNewProviderOverride] = useState<string | null>(() =>
     params.get("engine") || (!useUrlAgent ? cachedPref?.provider ?? null : null),
   );
+  // True while the new-chat engine, model and effort are only the saved last-used preference. A starting
+  // agent's own engine wins over it; only a pick made in this chat (or the URL) overrides the agent.
+  const [newIsSavedPref, setNewIsSavedPref] = useState(() => !useUrlAgent && params.get("engine") === null && cachedPref !== null);
   const [newModel, setNewModel] = useState<string | null>(() =>
     params.get("model") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.model ?? null : null),
   );
@@ -480,6 +483,7 @@ export function ChatApp() {
       if (!live || !saved?.provider) return;
       writeCachedPreference({ provider: saved.provider, model: saved.model, effort: saved.effort });
       if (!params.get("engine") && !params.get("agent") && threadId === null) {
+        setNewIsSavedPref(true);
         setNewProvider(saved.provider);
         setNewProviderOverride(saved.provider);
         if (!params.get("model")) setNewModel(saved.model);
@@ -857,14 +861,18 @@ export function ChatApp() {
     ? newAgentId
     : (newAgentId === null && params.get("agent") === null && choosable.length > 0 ? choosable[0].id : null);
   const startingAgent = choosable.find((agent) => agent.id === startingAgentId);
-  const selectedProvider = thread?.provider ?? (startingAgent ? newProviderOverride ?? startingAgent.provider : newProviderOverride ?? newProvider);
+  const savedPrefMasked = threadId === null && startingAgent !== undefined && newIsSavedPref;
+  const chosenProviderOverride = savedPrefMasked ? null : newProviderOverride;
+  const chosenModel = savedPrefMasked ? null : newModel;
+  const chosenEffort = savedPrefMasked ? null : newEffort;
+  const selectedProvider = thread?.provider ?? (startingAgent ? chosenProviderOverride ?? startingAgent.provider : chosenProviderOverride ?? newProvider);
   const selectedEngine = engines?.find((engine) => engine.id === selectedProvider);
   const selectedAgent = threadId === null
     ? (startingAgent?.provider === selectedProvider ? startingAgent : null)
     : (threadAgent?.provider === thread?.provider ? threadAgent : null);
-  const selectedModel = (threadId === null ? newModel : thread?.model) ?? selectedAgent?.model ?? null;
+  const selectedModel = (threadId === null ? chosenModel : thread?.model) ?? selectedAgent?.model ?? null;
   const selectedEffort = threadId === null
-    ? newEffort ?? (selectedAgent && (newModel === null || newModel === selectedAgent.model) ? selectedAgent.effort ?? null : null)
+    ? chosenEffort ?? (selectedAgent && (chosenModel === null || chosenModel === selectedAgent.model) ? selectedAgent.effort ?? null : null)
     : thread?.effort ?? null;
   const skillAgent = threadId === null ? startingAgent : threadAgent;
   const skillAgentId = skillAgent?.id ?? null;
@@ -1079,8 +1087,8 @@ export function ChatApp() {
         id = (
           await api.createThread(startingAgentId, {
             provider: selectedProvider,
-            model: newModel,
-            effort: newEffort,
+            model: chosenModel,
+            effort: chosenEffort,
             ...(newFolderId ? { folder_id: newFolderId } : {}),
           })
         ).id;
@@ -1162,8 +1170,8 @@ export function ChatApp() {
         id = (
           await api.createThread(startingAgentId, {
             provider: selectedProvider,
-            model: newModel,
-            effort: newEffort,
+            model: chosenModel,
+            effort: chosenEffort,
             ...(newFolderId ? { folder_id: newFolderId } : {}),
           })
         ).id;
@@ -1274,6 +1282,7 @@ export function ChatApp() {
         setThreads((previous) => previous?.map((item) => item.id === target.threadId ? updated : item) ?? null);
         setOpenedThread((previous) => previous?.id === target.threadId ? updated : previous);
       } else {
+        setNewIsSavedPref(false);
         setNewModel(model);
         setNewEffort(effort);
         if (target.agentId !== null) {
@@ -1316,6 +1325,7 @@ export function ChatApp() {
         toast(err instanceof ApiError ? err.message : "Could not change the model.", "danger");
       }
     } else {
+      setNewIsSavedPref(false);
       setNewModel(nextModel);
       setNewEffort(nextEffort);
       if (startingAgentId !== null) {
@@ -1445,7 +1455,7 @@ export function ChatApp() {
 
   const openModelDialog = () => {
     setModelError(null);
-    const activeModelId = (threadId === null ? newModel : thread?.model) ?? null;
+    const activeModelId = (threadId === null ? chosenModel : thread?.model) ?? null;
     const activeEffort = (threadId === null ? selectedEffort : thread?.effort) ?? null;
     const draft = {
       threadId,
@@ -1530,7 +1540,7 @@ export function ChatApp() {
       onOpenSidebar={withSidebar && !sidebarInline ? () => setDrawerOpen(true) : undefined}
       agentChoice={
         roomId === null && agents !== null && threadId === null
-          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
+          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); setNewIsSavedPref(false); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
           : undefined
       }
       computer={
