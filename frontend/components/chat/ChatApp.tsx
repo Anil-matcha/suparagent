@@ -409,6 +409,7 @@ export function ChatApp() {
   );
   // True while the new-chat engine, model and effort are only the saved last-used preference. A starting
   // agent's own engine wins over it; only a pick made in this chat (or the URL) overrides the agent.
+  const pickedInThisChatRef = useRef(false);
   const [newIsSavedPref, setNewIsSavedPref] = useState(() => !useUrlAgent && params.get("engine") === null && cachedPref !== null);
   const [newModel, setNewModel] = useState<string | null>(() =>
     params.get("model") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.model ?? null : null),
@@ -483,7 +484,7 @@ export function ChatApp() {
       if (!live || !saved?.provider) return;
       writeCachedPreference({ provider: saved.provider, model: saved.model, effort: saved.effort });
       if (!params.get("engine") && !params.get("agent") && threadId === null) {
-        setNewIsSavedPref(true);
+        if (!pickedInThisChatRef.current) setNewIsSavedPref(true);
         setNewProvider(saved.provider);
         setNewProviderOverride(saved.provider);
         if (!params.get("model")) setNewModel(saved.model);
@@ -1282,6 +1283,7 @@ export function ChatApp() {
         setThreads((previous) => previous?.map((item) => item.id === target.threadId ? updated : item) ?? null);
         setOpenedThread((previous) => previous?.id === target.threadId ? updated : previous);
       } else {
+        pickedInThisChatRef.current = true;
         setNewIsSavedPref(false);
         setNewModel(model);
         setNewEffort(effort);
@@ -1325,6 +1327,7 @@ export function ChatApp() {
         toast(err instanceof ApiError ? err.message : "Could not change the model.", "danger");
       }
     } else {
+      pickedInThisChatRef.current = true;
       setNewIsSavedPref(false);
       setNewModel(nextModel);
       setNewEffort(nextEffort);
@@ -1540,7 +1543,7 @@ export function ChatApp() {
       onOpenSidebar={withSidebar && !sidebarInline ? () => setDrawerOpen(true) : undefined}
       agentChoice={
         roomId === null && agents !== null && threadId === null
-          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); setNewIsSavedPref(false); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
+          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); pickedInThisChatRef.current = true; setNewIsSavedPref(false); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
           : undefined
       }
       computer={
