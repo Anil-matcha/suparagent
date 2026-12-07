@@ -103,7 +103,7 @@ export function MarketplaceApp() {
     const agentId = connection ? selectedAgent[connection.id] : "";
     const grantKey = connection && agentId !== "" ? `${connection.id}:${agentId}` : "";
     const grants = grantKey ? selectedTools[grantKey] ?? [] : [];
-    return <article key={`${section}:${listing.slug}`} className="space-y-4 rounded-lg border border-line p-4">
+    return <article key={`${section}:${listing.slug}`} className="space-y-4 rounded-card border border-line bg-raised p-4 shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0"><h3 className="font-semibold">{listing.name}</h3><p className="mt-1 text-sm text-muted">{listing.summary}</p></div>
         <span className="rounded-full border border-line px-2 py-1 text-xs">{section === "tested" ? "Tested by Suparagent" : "Community"}</span>
@@ -179,7 +179,7 @@ export function MarketplaceApp() {
   };
 
   return <div className="min-h-dvh">
-    <header className="flex h-12 items-center gap-4 border-b border-line px-4"><Link href="/apps/" className="text-sm text-muted hover:underline">← Apps</Link><h1 className="text-sm font-semibold">MCP Marketplace</h1></header>
+    <header className="sticky top-0 z-20 flex h-12 items-center gap-4 border-b border-line bg-app/95 px-5 backdrop-blur-md"><Link href="/apps/" className="text-sm text-muted transition-colors hover:text-ink hover:underline">← Apps</Link><h1 className="text-sm font-semibold">MCP Marketplace</h1></header>
     <main className="mx-auto max-w-3xl space-y-8 px-5 py-8">
       <div><h2 className="text-xl font-semibold">MCP Marketplace</h2><p className="mt-2 text-sm text-muted">Install remote MCP services, then grant specific tools to each agent. Every call asks for your approval before it runs.</p></div>
       <AgentServicesSection agents={agents} version={connectionsVersion} onChanged={connectionsChanged} />

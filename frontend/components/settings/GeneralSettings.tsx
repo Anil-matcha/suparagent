@@ -20,35 +20,37 @@ export function GeneralSettings() {
     </div>
     <div id="setting-general-language" data-setting-id="setting-general-language" data-setting-container tabIndex={-1}>
       <div onChange={() => confirmation.showSaved("language")}>
-        <LanguageSettings />
+        <LanguageSettings>
+          <div className="flex items-center gap-3"><Applies when="now" /><SavedConfirmation visible={confirmation.saved.has("language")} /></div>
+        </LanguageSettings>
       </div>
-      <div className="mt-3 flex items-center gap-3"><Applies when="now" /><SavedConfirmation visible={confirmation.saved.has("language")} /></div>
     </div>
     <div id="setting-general-updates" data-setting-id="setting-general-updates" data-setting-container tabIndex={-1}>
       <AppUpdates />
     </div>
     <div id="setting-general-setup" data-setting-id="setting-general-setup" data-setting-container tabIndex={-1}>
-      <SettingsCard title={t("appSettings.general.gettingStarted")} description={t("appSettings.general.gettingStartedHelp")} action={<Link className="text-sm text-accent hover:underline" href="/onboarding/">{t("appSettings.general.openSetup")}</Link>} />
+      <SettingsCard title={t("appSettings.general.gettingStarted")} description={t("appSettings.general.gettingStartedHelp")} action={<Link className="shrink-0 text-sm font-medium text-accent hover:underline" href="/onboarding/">{t("appSettings.general.openSetup")}</Link>} />
     </div>
     <SettingsCard title={t("appSettings.general.agentSettings")} description={t("appSettings.general.agentSettingsHelp")}>
       <ul className="divide-y divide-line">
-        <li className="py-2 first:pt-0">
-          <Link className="text-sm text-accent hover:underline" href="/chat/?panel=agent&section=permissions">{t("appSettings.general.agentsApprovals")}</Link>
+        <li className="py-2.5 first:pt-0">
+          <Link className="text-sm font-medium text-accent hover:underline" href="/chat/?panel=agent&section=permissions">{t("appSettings.general.agentsApprovals")}</Link>
           <p className="mt-1 text-xs text-muted">{t("appSettings.general.agentsApprovalsHelp")}</p>
         </li>
-        <li className="py-2">
-          <Link className="text-sm text-accent hover:underline" href="/chat/?panel=agent&section=skills">{t("appSettings.general.skills")}</Link>
+        <li className="py-2.5">
+          <Link className="text-sm font-medium text-accent hover:underline" href="/chat/?panel=agent&section=skills">{t("appSettings.general.skills")}</Link>
           <p className="mt-1 text-xs text-muted">{t("appSettings.general.skillsHelp")}</p>
         </li>
-        <li className="py-2">
-          <Link className="text-sm text-accent hover:underline" href="/chat/?panel=agent&section=memory">{t("appSettings.general.memory")}</Link>
+        <li className="py-2.5">
+          <Link className="text-sm font-medium text-accent hover:underline" href="/chat/?panel=agent&section=memory">{t("appSettings.general.memory")}</Link>
           <p className="mt-1 text-xs text-muted">{t("appSettings.general.memoryHelp")}</p>
         </li>
-        <li className="py-2">
-          <Link className="text-sm text-accent hover:underline" href="/chat/?view=routines">{t("appSettings.general.routines")}</Link>
+        <li className="py-2.5">
+          <Link className="text-sm font-medium text-accent hover:underline" href="/chat/?view=routines">{t("appSettings.general.routines")}</Link>
         </li>
-        <li id="setting-general-apps" data-setting-id="setting-general-apps" className="py-2 last:pb-0">
-          <span className="text-sm">{t("appSettings.general.connectedApps")}</span>{" "}<Link className="text-sm text-accent hover:underline" href="/apps/">{t("appSettings.general.openApps")}</Link>
+        <li id="setting-general-apps" data-setting-id="setting-general-apps" className="flex flex-wrap items-center justify-between gap-2 py-2.5 last:pb-0">
+          <span className="text-sm font-medium text-ink">{t("appSettings.general.connectedApps")}</span>
+          <Link className="text-sm font-medium text-accent hover:underline" href="/apps/">{t("appSettings.general.openApps")}</Link>
         </li>
       </ul>
     </SettingsCard>

@@ -142,7 +142,7 @@ export function DevicesSection() {
   };
 
   return (
-    <section className="space-y-4 rounded-lg border border-line p-5" aria-labelledby="devices-heading">
+    <section className="space-y-4 rounded-card border border-line bg-raised p-5 shadow-card" aria-labelledby="devices-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="devices-heading" className="font-semibold">Devices</h3>
         {session.kind === "browser" && <Button type="button" onClick={signOut}>Sign out</Button>}
