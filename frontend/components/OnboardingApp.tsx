@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Engine } from "@/lib/api";
 import { addedTemplateIds } from "@/lib/templates";
-import { firstReadyEngine } from "@/lib/engines";
+import { byFirstRunOrder, firstReadyEngine } from "@/lib/engines";
 import { useT } from "@/lib/use-i18n";
 import { onboarding, onboardingChatHref, STARTER_ROLES, type OnboardingDraft, type OnboardingState } from "@/lib/onboarding";
 import { EngineSettings } from "./EngineSettings";
@@ -104,7 +104,7 @@ export function OnboardingApp() {
     setDraft(previous => {
       if (!previous) return previous;
       // Keep a chosen engine that is ready. Otherwise move to the first ready one (for example MuAPI right after its key is saved), so Continue is not stuck on an engine that cannot run.
-      const provider = firstReadyEngine(items, previous.provider || undefined);
+      const provider = firstReadyEngine(items, previous.provider || undefined) ?? (previous.provider ? null : byFirstRunOrder(items)[0]?.id ?? null);
       if (!provider || provider === previous.provider) return previous;
       return { ...previous, provider, model: previous.provider ? "" : previous.model, make_lead: previous.create_agent && leadDefault(items, provider) };
     });
