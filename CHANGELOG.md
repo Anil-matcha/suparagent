@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.8.13 - 2026-12-07
+
+Desktop 0.8.13 smooths first-run setup and makes new agents follow the engine you have connected. Installed apps pick it up from Settings → App updates.
+
+### Fixed
+
+- Onboarding: Continue now adds the workers you ticked, and the business questions are their own prefilled step.
+- New agents and hired helpers start on the first ready engine (Claude, Codex, Cursor order) instead of always Claude, including the New agent form. Existing agents keep the engine they have.
+- A Connect Gmail row on the Customer support worker's Overview tab.
+- A new chat starts with an empty composer; each conversation keeps its own draft.
+- The team lead is told when a routine run fails before a turn starts.
+- Polish: chat bubbles, Inter font, viewport overflow, agent panel links, workspace routines and the Settings two-pane layout.
+
 ## 0.8.12 - 2026-12-07
 
 Desktop 0.8.12 fixes a start-up loop and smooths first-run setup. Installed apps pick it up from Settings → App updates.
