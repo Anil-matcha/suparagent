@@ -10,6 +10,7 @@ import { Menu, MenuItem, MenuSeparator } from "@/components/ui/Menu";
 import { Select } from "@/components/ui/Select";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/ui/Tabs";
 import { useEffect, useRef, useState } from "react";
+import { readCachedPreference, resolveEngineModel } from "@/lib/engine-selection";
 import { useToast } from "@/components/ui/Toast";
 import { api, ApiError, isLocalApiEndpoint, type Agent, type AgentInput, type AgentMemory, type ApprovalMode, type CheckWorkConfig, type ClaudeAccount, type Engine, type OpenBotDatabasePreview, type OpenBotDatabaseProfilePreview, type OutboundPolicy, type ReplyStyle, type ToolScope } from "@/lib/api";
 import { type AgentMigrationFilePreview, type AgentMigrationFileProfilePreview } from "@/lib/api";
@@ -315,6 +316,20 @@ export function AgentsPanel({
   const [roleChoice, setRoleChoice] = useState<{ id: number | null; value: boolean } | null>(null);
   const [memberChoices, setMemberChoices] = useState<Record<number, boolean>>({});
   const isLead = draft !== null && (roleChoice?.id === draft.id ? roleChoice.value : draft.id !== null && team?.team?.lead_agent_id === draft.id);
+  // A new agent starts on the engine that is connected, not on Claude when only another one is ready. Runs when the engine
+  // list arrives, and only moves a new agent whose engine cannot run.
+  useEffect(() => {
+    if (engines.length === 0) return;
+    const readyIds = new Set(engines.filter((engine) => engine.available).map((engine) => engine.id));
+    if (readyIds.size === 0) return;
+    const fix = (value: Draft | null) => {
+      if (!value || value.id !== null || readyIds.has(value.provider)) return value;
+      const choice = resolveEngineModel(readCachedPreference(), engines);
+      return { ...value, provider: choice.provider, model: choice.model, effort: choice.effort ?? null };
+    };
+    setDraft(fix);
+    setOriginalDraft(fix);
+  }, [engines]);
   const roleSupported = engines.some(engine => engine.id === draft?.provider && engine.capabilities.mcp);
   useEffect(() => {
     let live = true;
