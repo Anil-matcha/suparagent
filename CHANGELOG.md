@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.8.12 - 2026-12-07
+
+Desktop 0.8.12 fixes a start-up loop and smooths first-run setup. Installed apps pick it up from Settings → App updates.
+
+### Fixed
+
+- A desktop app that had been signed out of its account could flicker between its loading screen and `/login/` and never finish opening. It now shows the account sign-in screen. Checked by watching the request loop in the installed app; the fixed page was started in the app, not run through a full sign-in.
+- After saving a Muapi, Boat or boxd key in the Computer panel, the panel now refreshes, takes you to the Start button and says what to do next, and a disabled Start shows why, so you no longer have to reopen the app.
+- First-run setup and the engine picker now list and default to Claude and Codex before Cursor. Onboarding moves to the first ready engine once a key is saved, and says when Continue is off.
+
 ## 0.8.11 - 2026-12-04
 
 Desktop 0.8.11 adds Team Map and department planning, a unified Approval Inbox and Automations workspace, the DuckDB Data workspace, cloud-home and native desktop control, plus check-backs, continuation and experimental engines. It also refreshes model availability live and improves navigation and workflow layouts. Installed apps pick it up from Settings → App updates.
