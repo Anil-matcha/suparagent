@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.8.14 - 2026-12-07
+
+Desktop 0.8.14 fixes new chats starting on the wrong engine. Installed apps pick it up from Settings → App updates.
+
+### Fixed
+
+- A new chat with an agent now starts on that agent's own engine, model and effort. It used to start on the engine you last picked, so an agent set to Codex could open a chat on Claude. An engine you choose in the chat itself still wins. Chats already started keep the engine they began with.
+
 ## 0.8.13 - 2026-12-07
 
 Desktop 0.8.13 smooths first-run setup and makes new agents follow the engine you have connected. Installed apps pick it up from Settings → App updates.
