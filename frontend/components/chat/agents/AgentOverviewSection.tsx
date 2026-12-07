@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type AgentOverview } from "@/lib/api";
 import type { EditorSection } from "./AgentSettingsSections";
+import { ConnectGmailRow } from "./ConnectGmailRow";
 import { PromptPreview } from "./PromptPreview";
 
 export function AgentOverviewSection({
@@ -103,6 +104,8 @@ export function AgentOverviewSection({
           ))}
         </ul>
       </div>
+
+      <ConnectGmailRow agentId={agentId} />
 
       <PromptPreview agentId={agentId} />
     </div>
