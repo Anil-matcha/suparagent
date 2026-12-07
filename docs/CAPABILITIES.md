@@ -56,6 +56,9 @@ Historical evidence belongs to the source and environment recorded in its
 linked guide. It is not automatically refreshed by running a newer unit suite.
 Unlisted live-provider or packaged combinations are unqualified.
 
+Release-specific evidence for desktop v0.8.11 is recorded in the
+[release qualification record](verification/release-0.8.11.md).
+
 ## Platforms and release procedure
 
 macOS ARM64 and Windows x64 are desktop package targets. Native macOS control

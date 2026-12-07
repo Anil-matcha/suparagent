@@ -4,13 +4,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type Engine } from "@/lib/api";
+import type { HireReceipt, TemplateCatalog } from "@/lib/templates";
 import { addedTemplateIds } from "@/lib/templates";
-import { firstReadyEngine } from "@/lib/engines";
+import { byFirstRunOrder, firstReadyEngine } from "@/lib/engines";
 import { useT } from "@/lib/use-i18n";
 import { onboarding, onboardingChatHref, STARTER_ROLES, type OnboardingDraft, type OnboardingState } from "@/lib/onboarding";
 import { EngineSettings } from "./EngineSettings";
 import { EngineModelFields } from "./chat/EngineModelFields";
 import { ChooseTeam } from "./chat/ChooseTeam";
+import { BusinessProfileForm } from "./chat/BusinessProfileForm";
+import { WorkerGrants } from "./chat/WorkerGrants";
 import { leadHelpAvailable, showWorkerCards } from "@/lib/templates";
 import { DesktopPermissions } from "./DesktopPermissions";
 import { Banner } from "./ui/Banner";
@@ -26,6 +29,12 @@ import { LanguageSelect } from "./settings/LanguageSelect";
 function leadDefault(items: Engine[], provider: string): boolean {
   return !!items.find((item) => item.id === provider)?.capabilities.mcp;
 }
+
+// Safe starting lines for the business step. Only fields still empty are filled, and the person edits them there.
+const BUSINESS_PREFILL: Record<string, string> = {
+  tone: "Warm, plain and helpful. No hype.",
+  never_say: "Promises of results, prices or delivery dates I have not confirmed.",
+};
 
 export function OnboardingApp() {
   const t = useT();
@@ -55,6 +64,16 @@ export function OnboardingApp() {
   const [unaddedTicks, setUnaddedTicks] = useState(0);
   // Workers made from the ready-made list, counted from the agents that exist so the number survives a reload.
   const [existingCount, setExistingCount] = useState<number | null>(null);
+  // The business step sits between the agent screen and the last one. It is a screen of its own but not a stored
+  // step (the server accepts steps 0 to 4), so a reload during it reopens the agent screen.
+  const [showBusiness, setShowBusiness] = useState(false);
+  const [receipt, setReceipt] = useState<HireReceipt | null>(null);
+  const [catalog, setCatalog] = useState<TemplateCatalog | null>(null);
+  const [adding, setAdding] = useState(false);
+  const hireTeam = useRef<(() => Promise<HireReceipt | null>) | null>(null);
+  const saveBusiness = useRef<(() => Promise<boolean>) | null>(null);
+  const registerHire = useCallback((fn: (() => Promise<HireReceipt | null>) | null) => { hireTeam.current = fn; }, []);
+  const registerSaveBusiness = useCallback((fn: (() => Promise<boolean>) | null) => { saveBusiness.current = fn; }, []);
   const [lastSaved, setLastSaved] = useState("");
 
   useEffect(() => {
@@ -102,9 +121,11 @@ export function OnboardingApp() {
   const enginesChanged = useCallback((items: Engine[]) => {
     setEngines(items);
     setDraft(previous => {
-      if (!previous || previous.provider) return previous;
-      const provider = firstReadyEngine(items);
-      return provider ? { ...previous, provider, make_lead: previous.create_agent && leadDefault(items, provider) } : previous;
+      if (!previous) return previous;
+      // Keep a chosen engine that is ready. Otherwise move to the first ready one (for example MuAPI right after its key is saved), so Continue is not stuck on an engine that cannot run.
+      const provider = firstReadyEngine(items, previous.provider || undefined) ?? (previous.provider ? null : byFirstRunOrder(items)[0]?.id ?? null);
+      if (!provider || provider === previous.provider) return previous;
+      return { ...previous, provider, model: previous.provider ? "" : previous.model, make_lead: previous.create_agent && leadDefault(items, provider) };
     });
   }, []);
 
@@ -113,6 +134,32 @@ export function OnboardingApp() {
     api.getEngines().then(items => { if (live) enginesChanged(items); }).catch(() => {});
     return () => { live = false; };
   }, [enginesChanged]);
+
+  // Continue on the agent screen adds whatever is ticked, then moves on. A failed add stays here with its message.
+  async function continueFromAgent() {
+    if (screen === 2 && showTeam && unaddedTicks > 0 && hireTeam.current) {
+      setAdding(true);
+      try {
+        const result = await hireTeam.current();
+        if (!result) return;
+        setReceipt(result);
+        if (!catalog) api.listTemplates().then(setCatalog).catch(() => {});
+        setShowBusiness(true);
+        return;
+      } finally { setAdding(false); }
+    }
+    if (screen === 2 && showTeam && hasWorkers) { if (!catalog) api.listTemplates().then(setCatalog).catch(() => {}); setShowBusiness(true); return; }
+    change({ step: screen === 2 ? 4 : screen + 1 });
+  }
+
+  async function continueFromBusiness() {
+    setAdding(true);
+    try {
+      if (saveBusiness.current && !(await saveBusiness.current())) return;
+      setShowBusiness(false);
+      change({ step: 4 });
+    } finally { setAdding(false); }
+  }
 
   const change = (values: Partial<OnboardingDraft>) => { setDraft(previous => previous && ({ ...previous, ...values })); setSaveError(null); setError(null); };
   const engine = engines.find(item => item.id === draft?.provider);
@@ -191,9 +238,10 @@ export function OnboardingApp() {
   const screen = draft.step === 3 ? 2 : draft.step;
   const showTeam = showWorkerCards(draft.create_agent);
   const leadHelp = leadHelpAvailable(!!engine?.capabilities.mcp, draft.make_lead);
-  const pendingTicks = screen === 2 && showTeam ? unaddedTicks : 0;
-  const locked = saving || working;
-  const canContinue = !locked && !saveError && pendingTicks === 0
+  const hasWorkers = hiredCount > 0;
+  const onBusiness = screen === 2 && showBusiness;
+  const locked = saving || working || adding;
+  const canContinue = !locked && !saveError
     && !(screen === 1 && !engine?.available)
     && !(screen === 2 && draft.create_agent && (!draft.name.trim() || !draft.purpose.trim()));
   const hostNote = state.execution_host === "desktop"
@@ -226,7 +274,17 @@ export function OnboardingApp() {
             <EngineSettings onEnginesChanged={enginesChanged} />
           </>
         )}
-        {screen === 2 && (
+        {onBusiness && (
+          <>
+            <h1 className="text-title font-semibold">Tell your workers about your business</h1>
+            <p className="text-sm text-muted">We filled in a few safe starting lines. Change anything, then press Continue. You can edit this later in Settings.</p>
+            <BusinessProfileForm hideActions registerSave={registerSaveBusiness} prefill={BUSINESS_PREFILL} />
+            {receipt && catalog && (
+              <WorkerGrants workers={receipt.workers} suggestedTools={Object.fromEntries(catalog.templates.map((item) => [item.id, item.suggested_tools]))} />
+            )}
+          </>
+        )}
+        {screen === 2 && !onBusiness && (
           <>
             <h1 className="text-title font-semibold">{t("onboarding.agent.title")}</h1>
             <Checkbox label={t("onboarding.agent.createStarter")} checked={draft.create_agent} disabled={working} onChange={(event) => change({ create_agent: event.target.checked, make_lead: event.target.checked && leadDefault(engines, draft.provider) })} />
@@ -270,6 +328,8 @@ export function OnboardingApp() {
                       onHired={(receipt) => setHiredCount(receipt.workers.length)}
                       onUndone={() => setHiredCount(0)}
                       onTickedChange={setUnaddedTicks}
+                      hideAdd
+                      registerHire={registerHire}
                     />
                   </div>
                 )}
@@ -309,11 +369,12 @@ export function OnboardingApp() {
             </>
           }>{saveError}</Banner>
         )}
-        {pendingTicks > 0 && <p role="status" className="text-xs text-danger">You ticked {pendingTicks} {pendingTicks === 1 ? "worker" : "workers"} but have not added {pendingTicks === 1 ? "it" : "them"}. Press the Add button above, or untick to continue.</p>}
+        {screen === 1 && !engine?.available && <p role="status" className="text-xs text-muted">Save a working connection above, then Continue turns on.</p>}
+        {screen === 1 && engine?.available && <p role="status" className="text-xs text-success">{engine.label} is ready. Press Continue.</p>}
         <div className="flex flex-wrap gap-2">
-          {screen > 0 && <Button disabled={locked} onClick={() => change({ step: screen === 4 ? 2 : screen - 1 })}>{t("onboarding.back")}</Button>}
+          {screen > 0 && <Button disabled={locked} onClick={() => { if (onBusiness) setShowBusiness(false); else if (screen === 4 && hasWorkers && showTeam) { setShowBusiness(true); change({ step: 2 }); } else change({ step: screen === 4 ? 2 : screen - 1 }); }}>{t("onboarding.back")}</Button>}
           {screen < 4
-            ? <Button variant="primary" disabled={!canContinue} onClick={() => change({ step: screen === 2 ? 4 : screen + 1 })}>{t("onboarding.continue")}</Button>
+            ? <Button variant="primary" disabled={!canContinue} loading={adding} onClick={() => void (onBusiness ? continueFromBusiness() : continueFromAgent())}>{adding ? (onBusiness ? t("onboarding.saving") : "Adding workers…") : t("onboarding.continue")}</Button>
             : <Button variant="primary" disabled={locked || !!saveError} loading={working} onClick={() => void finish()}>{working ? t("onboarding.saving") : t("onboarding.openChat")}</Button>}
           <Button className="ml-auto" variant="ghost" disabled={locked} onClick={() => void finish(true)}>{t("onboarding.setUpLater")}</Button>
         </div>
