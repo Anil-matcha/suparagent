@@ -147,7 +147,7 @@ export function UserMessage({
           onChange={(event) => setDraft(event.target.value)}
           rows={Math.min(8, Math.max(2, draft.split("\n").length))}
           aria-label={t("branch.edit")}
-          className="w-full max-w-[88%] rounded-2xl border border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed text-ink sm:max-w-[80%]"
+          className="w-full max-w-[88%] rounded-2xl border border-line bg-surface px-4 py-2.5 text-sm leading-relaxed text-ink sm:max-w-[80%]"
         />
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => { setEditing(false); setDraft(parsed.display || item.text); }} disabled={busy}>
@@ -243,7 +243,7 @@ export function UserMessage({
           <p
             data-citation-source={item.key}
             data-citation-thread={String(threadId ?? 0)}
-            className="min-w-0 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-relaxed text-ink"
+            className="min-w-0 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-relaxed text-ink"
           >
             {parsed.display}
           </p>
@@ -334,14 +334,15 @@ export function AssistantMessage({
     if (sel) onCite(citationAttachment({ threadId: String(threadId ?? 0), itemKey }, sel));
   };
   return (
-    <div data-message-key={itemKey} className="group/msg max-w-full text-[15px] leading-relaxed">
+    <div data-message-key={itemKey} className="group/msg max-w-full text-sm leading-relaxed">
       <div
         data-citation-source={!live ? itemKey : undefined}
         data-citation-thread={!live ? String(threadId ?? 0) : undefined}
+        className="w-fit max-w-full rounded-2xl rounded-bl-md border border-line/70 bg-raised px-4 py-2.5 text-ink shadow-card"
       >
         <Markdown text={text} threadId={live ? null : threadId} workspacePath={live ? null : workspacePath} />
+        {live && <span aria-hidden="true" className="ml-0.5 inline-block animate-pulse text-muted motion-reduce:animate-none">▍</span>}
       </div>
-      {live && <span aria-hidden="true" className="animate-pulse text-muted motion-reduce:animate-none">▍</span>}
       {!live && text && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {pinned && (

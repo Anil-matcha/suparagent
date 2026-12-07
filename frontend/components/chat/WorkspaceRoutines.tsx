@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarClock, ChevronRight, FileText, Loader2, Play, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronRight, Cloud, FileText, Globe, Laptop, Loader2, Play, Plus, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { NewAutomationDialog } from "@/components/automations/NewAutomationDialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -18,10 +18,14 @@ import {
 } from "@/lib/api";
 import {
   automationHumanStatus,
+  defaultRoutineComputer,
   isProblemRunState,
   lastWhen,
   nextWhen,
   plainWhen,
+  routineComputerMeta,
+  routineLatestPreview,
+  routineSkippedSummary,
   runLine,
 } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -186,8 +190,15 @@ export function WorkspaceRoutines({
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">
-          {error}
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">
+          <span className="min-w-0 flex-1">{error}</span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="shrink-0 cursor-pointer font-medium underline underline-offset-2 hover:opacity-80"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -204,6 +215,10 @@ export function WorkspaceRoutines({
             const human = automationHumanStatus(routine);
             const latest = routine.latest_run;
             const latestLine = latest ? runLine(latest) : null;
+            const latestPreview = latest ? routineLatestPreview(latest) : null;
+            const skippedSummary = routineSkippedSummary(routine);
+            const computerMeta = routineComputerMeta(routine.computer);
+            const failureCount = routine.failure_streak ?? 0;
             const isRunning = runningId === routine.id;
 
             return (
@@ -310,6 +325,44 @@ export function WorkspaceRoutines({
                 {human.state === "needs-you" && human.reason && (
                   <p className="mt-2 text-xs text-warning">{human.reason}</p>
                 )}
+
+                {latestPreview && latestPreview.text !== latestLine?.text && latestPreview.text !== human.reason && (
+                  <p
+                    className={cn(
+                      "mt-2 line-clamp-2 whitespace-pre-wrap text-xs leading-relaxed",
+                      latestPreview.isError ? "text-danger" : "text-muted",
+                    )}
+                  >
+                    {latestPreview.text}
+                  </p>
+                )}
+
+                {routine.paused && routine.paused_reason && (
+                  <p className="mt-2 text-xs leading-relaxed text-muted">{routine.paused_reason}</p>
+                )}
+
+                {failureCount > 0 && !human.reason?.includes(`${failureCount} times`) && (
+                  <p className="mt-2 text-xs text-danger">
+                    Failed {failureCount} {failureCount === 1 ? "time" : "times"} in a row
+                  </p>
+                )}
+
+                {skippedSummary && (
+                  <p className="mt-2 text-xs text-muted">{skippedSummary}</p>
+                )}
+
+                {computerMeta && (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
+                    {routine.computer === "cloud" ? (
+                      <Cloud size={12} aria-hidden="true" />
+                    ) : routine.computer === "browser" ? (
+                      <Globe size={12} aria-hidden="true" />
+                    ) : (
+                      <Laptop size={12} aria-hidden="true" />
+                    )}
+                    <span>{computerMeta}</span>
+                  </p>
+                )}
               </article>
             );
           })}
@@ -340,7 +393,15 @@ export function WorkspaceRoutines({
         threads={threads}
         accounts={accounts}
         editing={editingRoutine}
-        preset={editingRoutine ? null : { agentId: agent.id, initialStep: "manual" }}
+        preset={
+          editingRoutine
+            ? null
+            : {
+                agentId: agent.id,
+                initialStep: "choose",
+                computer: defaultRoutineComputer(agent),
+              }
+        }
         onSaved={() => {
           void load();
         }}

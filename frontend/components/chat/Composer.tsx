@@ -576,7 +576,7 @@ export function Composer({
               rows={1}
               placeholder={blockedReason ?? (replyTo ? "Reply..." : workingMode === "steer" ? t("composer.steerPlaceholder") : workingMode === "queue" ? t("composer.queuePlaceholder") : t("composer.placeholder"))}
               aria-label={t("composer.label")}
-              className="block w-full max-h-52 min-h-11 resize-none bg-transparent px-2.5 pt-1.5 pb-1 text-[15px] leading-relaxed text-ink outline-none placeholder:text-faint focus-visible:outline-none"
+              className="block w-full max-h-52 min-h-11 resize-none bg-transparent px-2.5 pt-1.5 pb-1 text-sm leading-relaxed text-ink outline-none placeholder:text-faint focus-visible:outline-none"
             />
           </div>
 

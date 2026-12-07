@@ -16,7 +16,6 @@ import {
   Network,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   User,
   Volume2,
@@ -1052,7 +1051,6 @@ export function AgentSettingsSidePanel({
   requestedSection = null,
   onSelectAgent,
   onOpenWorkspace,
-  onOpenModalEditor,
   onOpenFiles,
   onEnginesRefreshed,
   onChanged,
@@ -1065,7 +1063,6 @@ export function AgentSettingsSidePanel({
   requestedSection?: { id: AgentInspectorSectionId; nonce: number } | null;
   onSelectAgent?: (agentId: number) => void;
   onOpenWorkspace?: () => void;
-  onOpenModalEditor?: (agent: Agent) => void;
   onOpenFiles?: () => void;
   onEnginesRefreshed?: (engines: Engine[]) => void;
   onChanged: () => void;
@@ -1109,17 +1106,6 @@ export function AgentSettingsSidePanel({
             className={ICON_BTN}
           >
             <Monitor size={15} aria-hidden="true" />
-          </button>
-        )}
-        {onOpenModalEditor && (
-          <button
-            type="button"
-            onClick={() => onOpenModalEditor(agent)}
-            title="Open full settings dialog"
-            aria-label="Open full settings dialog"
-            className={ICON_BTN}
-          >
-            <SlidersHorizontal size={15} aria-hidden="true" />
           </button>
         )}
         {inline ? (
