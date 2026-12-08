@@ -2126,6 +2126,7 @@ export const api = {
   updateThread: (
     threadId: number,
     change: {
+      provider?: string;
       title?: string;
       archived?: boolean;
       pinned?: boolean;
