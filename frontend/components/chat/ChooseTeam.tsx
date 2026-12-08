@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { collaboration } from "@/lib/collaboration";
 import { loadDraft, saveDraft } from "@/lib/drafts";
@@ -48,6 +48,8 @@ export function ChooseTeam({
   onHired,
   onUndone,
   onTickedChange,
+  hideAdd = false,
+  registerHire,
 }: {
   provider?: string;
   model?: string | null;
@@ -61,6 +63,10 @@ export function ChooseTeam({
   onUndone?: () => void;
   /** How many workers are ticked but not yet added; lets a parent warn before leaving the screen. */
   onTickedChange?: (count: number) => void;
+  /** First-run: no separate Add button. The parent adds what is ticked when the person presses its own Continue. */
+  hideAdd?: boolean;
+  /** Hands the parent a function that adds the ticked workers (null on failure, with the error shown here). */
+  registerHire?: (hire: (() => Promise<HireReceipt | null>) | null) => void;
 }) {
   const [catalog, setCatalog] = useState<TemplateCatalog | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -112,6 +118,7 @@ export function ChooseTeam({
   );
 
   useEffect(() => { onTickedChange?.(ticked.length); }, [ticked.length, onTickedChange]);
+
 
   // "Help me choose": three short questions, answered by the bundled catalog. It only ticks cards for
   // the person to review; nothing is created or granted until Add is pressed.
@@ -190,7 +197,7 @@ export function ChooseTeam({
     setChatBaseline(null);
   };
 
-  const hire = async () => {
+  const hire = async (): Promise<HireReceipt | null> => {
     setBusy(true);
     setError(null);
     try {
@@ -201,13 +208,23 @@ export function ChooseTeam({
       setUndone(false);
       setProfileDone(false);
       onHired?.(result);
+      return result;
     } catch (err) {
       // One message for the whole hire: nothing was added.
       setError(err instanceof ApiError ? err.message : "The workers could not be added. Nothing was changed.");
+      return null;
     } finally {
       setBusy(false);
     }
   };
+
+  // The parent calls the newest hire, so it always adds what is ticked now.
+  const hireRef = useRef<() => Promise<HireReceipt | null>>(async () => null);
+  useEffect(() => { hireRef.current = hire; });
+  useEffect(() => {
+    registerHire?.(() => hireRef.current());
+    return () => registerHire?.(null);
+  }, [registerHire]);
 
   const undo = async () => {
     if (!receipt) return;
@@ -402,14 +419,14 @@ Chat with your team lead instead
       ))}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button
+        {!hideAdd && <button
           type="button"
           disabled={busy || ticked.length === 0}
           onClick={() => void hire()}
           className="cursor-pointer rounded-md border border-line px-3 py-1 text-xs font-medium hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? "Adding…" : ticked.length === 0 ? "Add workers" : `Add ${ticked.length} worker${ticked.length === 1 ? "" : "s"}`}
-        </button>
+        </button>}
         {onSkip && (
           <button type="button" disabled={busy} onClick={onSkip} className="cursor-pointer rounded-md px-3 py-1 text-xs text-muted hover:bg-hover disabled:opacity-50">
             {skipLabel}

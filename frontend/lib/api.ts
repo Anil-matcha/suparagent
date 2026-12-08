@@ -1,3 +1,4 @@
+import { readCachedPreference, resolveEngineModel } from "./engine-selection.ts";
 import type { SlackLinkCode, SlackStatus } from "./slack";
 import type { DiscordLinkCode, DiscordStatus } from "./discord";
 import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview, SkillLearnSource } from "./skills";
@@ -1852,8 +1853,18 @@ export const api = {
   saveSpendLimits: (limits: SpendLimitsChange) => request<SpendLimits>("/spend-limits", { method: "PUT", body: JSON.stringify(limits) }),
   setWorkerPaidUse: (agentId: number, scheduledPaidUse: boolean) =>
     request<WorkerSpend>(`/spend-limits/workers/${agentId}`, { method: "PUT", body: JSON.stringify({ scheduled_paid_use: scheduledPaidUse }) }),
-  hireTemplates: (templateIds: string[], provider?: string, model?: string | null) =>
-    request<HireReceipt>("/templates/hire", { method: "POST", body: JSON.stringify({ template_ids: templateIds, ...(provider ? { provider } : {}), ...(model ? { model } : {}) }) }),
+  // With no engine named, hire onto the engine this person has connected (their saved choice if it is ready, else
+  // the first ready one). The server's own fallback is Claude, which may not be signed in.
+  hireTemplates: async (templateIds: string[], provider?: string, model?: string | null) => {
+    if (!provider) {
+      try {
+        const choice = resolveEngineModel(readCachedPreference(), await api.getEngines());
+        provider = choice.provider;
+        model = model ?? choice.model;
+      } catch { /* the server's default applies */ }
+    }
+    return request<HireReceipt>("/templates/hire", { method: "POST", body: JSON.stringify({ template_ids: templateIds, ...(provider ? { provider } : {}), ...(model ? { model } : {}) }) });
+  },
   suggestGoals: () => request<SuggestGoal[]>("/templates/suggest/goals"),
   latestWorkerSuggestion: () => request<LatestSuggestion | null>("/templates/suggest/latest"),
   suggestTemplates: (goals: string[], about: string, maxSetup: "express" | "guided") =>

@@ -153,11 +153,20 @@ export function Composer({
   const setPastes = (update: (all: string[]) => string[]) => setPasted({ key: draftKey, list: update(pasted.key === draftKey ? pasted.list : []) });
   // Drafts: put the saved text back when the conversation changes, then keep saving edits.
   // `restored` stops the old text being written under the new key before it is swapped.
+  // The box's text is owned by the parent, so a conversation with no saved draft must be set to empty here;
+  // otherwise the previous conversation's text stays in the box and is then saved under the new key.
   const restored = useRef<string | null>(null);
+  const previousKey = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    restored.current = draftKey;
+    const changed = previousKey.current !== undefined && previousKey.current !== draftKey;
+    previousKey.current = draftKey;
+    restored.current = changed ? null : draftKey;
     const saved = loadDraft(draftKey);
     if (draftKey && saved) onChange(saved);
+    else if (changed && latestValue.current !== "") onChange("");
+    // Text that arrives later (a first task, a prefilled draft) lands in this conversation, so saving resumes
+    // after the swap has rendered.
+    if (changed) queueMicrotask(() => { restored.current = draftKey; });
     // Only a change of conversation restores; later edits flow through `value`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);

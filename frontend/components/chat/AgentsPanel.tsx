@@ -10,6 +10,7 @@ import { Menu, MenuItem, MenuSeparator } from "@/components/ui/Menu";
 import { Select } from "@/components/ui/Select";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/ui/Tabs";
 import { useEffect, useRef, useState } from "react";
+import { readCachedPreference, resolveEngineModel } from "@/lib/engine-selection";
 import { useToast } from "@/components/ui/Toast";
 import { api, ApiError, isLocalApiEndpoint, type Agent, type AgentInput, type AgentMemory, type ApprovalMode, type CheckWorkConfig, type ClaudeAccount, type Engine, type OpenBotDatabasePreview, type OpenBotDatabaseProfilePreview, type OutboundPolicy, type ReplyStyle, type ToolScope } from "@/lib/api";
 import { type AgentMigrationFilePreview, type AgentMigrationFileProfilePreview } from "@/lib/api";
@@ -94,6 +95,16 @@ type Draft = {
   // Create only: the first contents of the agent's notes.
   starter_notes: string;
 };
+
+// A new agent starts on the engine that is connected, not on Claude when only another one is ready. Only moves a new
+// agent (no id) whose engine cannot run; an engine the person picked that is ready is kept.
+function onConnectedEngine(value: Draft, engines: Engine[]): Draft {
+  if (value.id !== null || engines.length === 0) return value;
+  if (engines.some((engine) => engine.id === value.provider && engine.available)) return value;
+  if (!engines.some((engine) => engine.available)) return value;
+  const choice = resolveEngineModel(readCachedPreference(), engines);
+  return { ...value, provider: choice.provider, model: choice.model, effort: choice.effort ?? null };
+}
 
 const EMPTY: Draft = {
   id: null,
@@ -334,7 +345,12 @@ export function AgentsPanel({
 
   useEffect(() => {
     let cancelled = false;
-    api.getEngines().then((items) => { if (!cancelled) setEngines(items); }).catch(() => {});
+    api.getEngines().then((items) => {
+      if (cancelled) return;
+      setEngines(items);
+      setDraft((current) => (current ? onConnectedEngine(current, items) : current));
+      setOriginalDraft((current) => (current ? onConnectedEngine(current, items) : current));
+    }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
 
@@ -460,8 +476,8 @@ export function AgentsPanel({
       instructions: template.instructions,
       starter_notes: template.starter_notes ?? "",
     };
-    setDraft(templateDraft);
-    setOriginalDraft(EMPTY);
+    setDraft(onConnectedEngine(templateDraft, engines));
+    setOriginalDraft(onConnectedEngine(EMPTY, engines));
     setEditorSection("basics");
   };
 
@@ -733,7 +749,8 @@ export function AgentsPanel({
                 : pictureOf
                   ? `Picture · ${pictureOf.name}`
                   : t("sidebar.agents");
-  const openDraft = (nextDraft: Draft) => {
+  const openDraft = (opened: Draft) => {
+    const nextDraft = onConnectedEngine(opened, engines);
     setDraft(nextDraft);
     setOriginalDraft(nextDraft);
     setEditorSection(nextDraft.id !== null ? "overview" : "basics");
