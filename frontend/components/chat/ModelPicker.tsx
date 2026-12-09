@@ -164,23 +164,23 @@ export function ModelPicker({
   const account = targetUsageEngineId === "claude" ? claudeAccount : null;
   const usageKey = JSON.stringify([targetUsageEngineId, account ?? null]);
   const reportsUsage = ["antigravity", "claude", "codex"].includes(targetUsageEngineId);
-  const usageReport = reading?.key === usageKey ? reading.report : null;
+  const usageReport = open && reading?.key === usageKey ? reading.report : null;
 
   // Real usage limits: query for the currently viewed provider
   useEffect(() => {
     if (!open || !targetUsageEngineId) return;
+    let cancelled = false;
     const sequence = ++usageRequest.current;
-    setReading(null);
     api
       .getEngineUsageLimits(targetUsageEngineId, false, account)
       .then((rep) => {
-        if (sequence === usageRequest.current) setReading({ key: usageKey, report: rep });
+        if (!cancelled && sequence === usageRequest.current) setReading({ key: usageKey, report: rep });
       })
       .catch(() => {
-        if (sequence === usageRequest.current) setReading({ key: usageKey, report: null });
+        if (!cancelled && sequence === usageRequest.current) setReading({ key: usageKey, report: null });
       });
     return () => {
-      usageRequest.current++;
+      cancelled = true;
     };
   }, [targetUsageEngineId, open, account, usageKey]);
 

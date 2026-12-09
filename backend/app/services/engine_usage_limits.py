@@ -245,7 +245,7 @@ def _clean_label(value: Any, fallback: str) -> str:
 def _reset_time(value: Any) -> str | None:
     if isinstance(value, (float, int)) and not isinstance(value, bool):
         try:
-            value = datetime.fromtimestamp(value, timezone.utc)
+            return datetime.fromtimestamp(value, timezone.utc).isoformat()
         except (ValueError, OverflowError, OSError):
             return None
     if not isinstance(value, str) or len(value) > 80:
