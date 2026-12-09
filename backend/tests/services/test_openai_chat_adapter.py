@@ -29,6 +29,27 @@ KEY = "sk-SECRET-1234567890abcdef"
 BASE = "http://llm.test/v1"
 
 
+@pytest.mark.parametrize("host", ["api.minimax.io", "api.minimaxi.com"])
+async def test_minimax_m4_is_selectable_and_reaches_chat_completions(host):
+    def handle(request):
+        assert request.url.host == host
+        if request.method == "GET":
+            assert request.url.path == "/v1/models"
+            return httpx.Response(404)
+        assert request.url.path == "/v1/chat/completions"
+        assert json.loads(request.content)["model"] == "MiniMax-M4"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
+
+    adapter = MiniMaxAdapter(transport=httpx.MockTransport(handle))
+    adapter.config = adapter.validate_config({"base_url": f"https://{host}/v1", "api_key": "key", "model": "MiniMax-M4"}, None)
+    result = await adapter.probe()
+    assert result.ready
+    assert [(m.id, m.default) for m in result.models] == [
+        ("MiniMax-M3.1-Flash", False), ("MiniMax-M3", False), ("MiniMax-M4", True),
+    ]
+    assert await adapter.generate_text("hi") == "hello"
+
+
 def test_minimax_preset_validates_regional_endpoints_and_models():
     adapter = MiniMaxAdapter()
     config = adapter.validate_config({"base_url": "https://api.minimax.io/v1", "api_key": "key"}, None)

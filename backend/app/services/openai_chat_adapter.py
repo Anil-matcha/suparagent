@@ -58,6 +58,7 @@ MINIMAX_ENDPOINTS = {
 MINIMAX_MODELS = [
     ModelOption("MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash", True),
     ModelOption("MiniMax-M3", "MiniMax-M3"),
+    ModelOption("MiniMax-M4", "MiniMax-M4"),
 ]
 
 
@@ -536,10 +537,19 @@ class MiniMaxAdapter(OpenAIChatAdapter):
         "docs_url": "https://platform.minimax.io/docs/api-reference/api-overview",
         "notes": [
             "Chat only. Use the global endpoint https://api.minimax.io/v1 or the China endpoint https://api.minimaxi.com/v1.",
-            "Available model presets: MiniMax-M3.1-Flash and MiniMax-M3.",
+            "Available model presets: MiniMax-M3.1-Flash, MiniMax-M3, and MiniMax-M4.",
         ],
     }
     not_configured = "Add a MiniMax API key and endpoint in Settings → Engines."
+
+    async def probe(self) -> EngineProbe:
+        result = await super().probe()
+        if result.ready:
+            # The native endpoints may not supply a model list. Offer exactly
+            # the models users can save, including when one is already selected.
+            selected = (self.config or {}).get("model")
+            result.models = [ModelOption(m.id, m.label, m.id == selected) for m in self.models]
+        return result
 
     def validate_config(self, payload: dict, current: dict | None) -> dict:
         current = current or {}
@@ -548,7 +558,7 @@ class MiniMaxAdapter(OpenAIChatAdapter):
             raise InvalidConfig("Use the MiniMax global or China OpenAI endpoint.")
         model = payload.get("model") or current.get("model") or MINIMAX_MODELS[0].id
         if model not in {item.id for item in MINIMAX_MODELS}:
-            raise InvalidConfig("Choose MiniMax-M3.1-Flash or MiniMax-M3.")
+            raise InvalidConfig("Choose one of the listed MiniMax model presets.")
         payload = {**payload, "base_url": base, "model": model, "context_tokens": 1_000_000}
         config = super().validate_config(payload, current)
         if not config.get("api_key"):

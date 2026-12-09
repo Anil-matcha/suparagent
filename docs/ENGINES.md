@@ -44,7 +44,7 @@ endpoint, save its base URL (including `/v1` when required), optional default
 model and optional API key. Configuration is encrypted at rest. A blank key
 keeps the saved key for the same URL; changing the URL drops it unless you
 enter a key again. **Forget settings** deletes the configuration and credential.
-For OpenRouter, save an API key. The address is fixed to OpenRouter over HTTPS; configure a proxy with the generic OpenAI-compatible engine. MiniMax is a first-class preset with the global (`https://api.minimax.io/v1`) and China (`https://api.minimaxi.com/v1`) endpoints and the `MiniMax-M3.1-Flash` and `MiniMax-M3` model choices.
+For OpenRouter, save an API key. The address is fixed to OpenRouter over HTTPS; configure a proxy with the generic OpenAI-compatible engine. MiniMax is a first-class preset with the global (`https://api.minimax.io/v1`) and China (`https://api.minimaxi.com/v1`) endpoints and the `MiniMax-M3.1-Flash`, `MiniMax-M3`, and `MiniMax-M4` model choices.
 
 
 Settings forms come from each adapter's `config_fields` and `setup` descriptors.
