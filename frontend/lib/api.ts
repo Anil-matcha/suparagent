@@ -1492,10 +1492,15 @@ export const api = {
     request<Engine>(`/engines/${encodeURIComponent(engineId)}/refresh-models`, {
       method: "POST",
     }),
-  getEngineUsageLimits: (engineId: string, refresh = false) =>
-    request<EngineUsageReport | null>(
-      `/engines/${encodeURIComponent(engineId)}/usage-limits${refresh ? "?refresh=true" : ""}`,
-    ),
+  getEngineUsageLimits: (engineId: string, refresh = false, account?: string | null) => {
+    const params = new URLSearchParams();
+    if (refresh) params.set("refresh", "true");
+    if (engineId === "claude" && account) params.set("account", account);
+    const query = params.toString();
+    return request<EngineUsageReport | null>(
+      `/engines/${encodeURIComponent(engineId)}/usage-limits${query ? `?${query}` : ""}`,
+    );
+  },
   getEnginePreference: () => request<EnginePreference>("/engines/preference"),
   setEnginePreference: (preference: EnginePreference) => request<EnginePreference>("/engines/preference", { method: "PUT", body: JSON.stringify(preference) }),
   logoutClaudeEngine: () => request<void>("/engines/claude/logout", { method: "POST" }),

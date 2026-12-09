@@ -2154,6 +2154,7 @@ export function ChatApp() {
             onSaveAsSkill={canSaveSkill ? () => { setSkillSeed({ source: { thread_id: threadId!, turn_id: skillTurnId! }, nonce: Date.now() }); setPanel("skills"); } : undefined}
             engines={engines}
             selectedProvider={selectedProvider}
+            claudeAccount={skillAgent?.claude_account}
             selectedModel={selectedModel}
             selectedEffort={selectedEffort}
             isNewThread={threadId === null}
