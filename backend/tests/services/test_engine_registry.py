@@ -75,7 +75,10 @@ async def test_a_small_adapter_gets_safe_defaults():
     [entry] = await registry.describe()
     assert entry["available"] and entry["installed"] and entry["version"] == "1.0"
     assert entry["label"] == "minimal" and entry["kind"] == "cli"
-    assert entry["capabilities"] == {k: False for k in ("tools", "approvals", "mcp", "images", "resume", "computers")}
+    assert entry["capabilities"] == {
+        k: False
+        for k in ("tools", "approvals", "mcp", "images", "resume", "computers", "steering")
+    }
     assert entry["custom_models"] is True and entry["models"] == []
     assert entry["reason"] is None
     assert entry["preset"] is False and entry["setup"] is None and entry["config_fields"] == []
@@ -111,6 +114,33 @@ async def test_probes_are_cached_until_refresh():
     assert adapter.calls == 1
     await registry.describe(refresh=True)
     assert adapter.calls == 2
+
+
+async def test_an_old_probe_is_served_at_once_and_refreshed_in_the_background():
+    adapter = Minimal()
+    registry = EngineRegistry(Runtime({"minimal": adapter}), cache_seconds=0.0)
+    await registry.describe()
+    assert adapter.calls == 1
+    first = await registry.describe()           # stale: answers from the last probe, looks again behind it
+    assert first[0]["available"] is True
+    await registry._refreshing["minimal"]
+    assert adapter.calls == 2
+    adapter.ready = False
+    await registry.describe()                   # still the old answer for this call...
+    await registry._refreshing["minimal"]
+    assert (await registry.describe())[0]["available"] is False   # ...and the new one right after
+    assert (await registry.describe(refresh=True))[0]["available"] is False
+
+
+async def test_a_probe_past_the_stale_limit_is_awaited(monkeypatch):
+    from app.services import engine_registry as module
+
+    adapter = Minimal()
+    monkeypatch.setattr(module, "STALE_PROBE_SECONDS", 0.0)
+    registry = EngineRegistry(Runtime({"minimal": adapter}), cache_seconds=0.0)
+    await registry.describe()
+    await registry.describe()
+    assert adapter.calls == 2 and "minimal" not in registry._refreshing
 
 
 async def test_live_models_replace_the_static_catalog_and_count_for_validation():
@@ -188,10 +218,77 @@ async def test_cli_probe_reads_output():
 
 def test_the_contract_flags_of_the_built_in_engines():
     adapters = default_adapters()
-    assert set(adapters) == {"claude", "codex", "cursor", "gemini", "antigravity", "acp", "openai_compat", "openrouter", "minimax"}
+    assert set(adapters) == {"claude", "codex", "cursor", "gemini", "antigravity", "acp", "openai_compat", "openrouter", "muapi", "minimax"}
     caps = {k: engine_registry.capabilities_of(a) for k, a in adapters.items()}
     assert caps["claude"].computers and caps["codex"].computers and caps["codex"].mcp
     assert not caps["openai_compat"].tools and not caps["openai_compat"].computers
     assert caps["openrouter"] == caps["openai_compat"] and adapters["openrouter"].replays_history
+    assert caps["muapi"] == caps["openai_compat"] and adapters["muapi"].replays_history
     assert caps["minimax"] == caps["openai_compat"] and adapters["minimax"].replays_history
     assert caps["acp"].approvals and caps["codex"].approvals
+
+
+NEW_ENGINES = {"copilot", "vibe", "devin", "kimi"}
+
+
+def test_experimental_engines_follow_the_desktop_setting(monkeypatch):
+    from app.core import app_settings
+    from app.desktop import profile
+
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    monkeypatch.setattr(profile, "active", lambda: True)
+    state = {"on": True}
+    monkeypatch.setattr(app_settings, "get", lambda key, live=False: state["on"])
+    adapters = {}
+    engine_registry.sync_experimental_engines(adapters)
+    assert set(adapters) == NEW_ENGINES
+    state["on"] = False
+    engine_registry.sync_experimental_engines(adapters, busy={"devin"})
+    assert set(adapters) == {"devin"}  # an engine with a turn running stays until it is over
+    engine_registry.sync_experimental_engines(adapters)
+    assert adapters == {}
+
+
+def test_experimental_engines_are_left_alone_off_the_desktop_and_when_the_environment_decides(monkeypatch):
+    from app.core import app_settings
+    from app.desktop import profile
+
+    monkeypatch.setattr(app_settings, "get", lambda key, live=False: True)
+    monkeypatch.delenv("SUPARAGENT_PRESET_ENGINES", raising=False)
+    monkeypatch.setattr(profile, "active", lambda: False)
+    adapters = {}
+    engine_registry.sync_experimental_engines(adapters)
+    assert adapters == {}
+    monkeypatch.setattr(profile, "active", lambda: True)
+    monkeypatch.setenv("SUPARAGENT_PRESET_ENGINES", "gemini")
+    engine_registry.sync_experimental_engines(adapters)
+    assert adapters == {}
+
+
+async def test_refresh_models_clears_cache_and_calls_adapter_hook():
+    class Refreshable(Minimal):
+        models = [ModelOption("old-model", "Old Model")]
+
+        def __init__(self):
+            super().__init__()
+            self.refreshed = 0
+
+        async def refresh_models(self):
+            self.refreshed += 1
+            self.models = [ModelOption("new-model", "New Model", default=True)]
+
+        async def probe(self):
+            return EngineProbe(installed=True, ready=True, models=self.models)
+
+    adapter = Refreshable()
+    rt = Runtime({"refreshable": adapter})
+    registry = EngineRegistry(rt)
+
+    first = (await registry.describe(only="refreshable"))[0]
+    assert [m["id"] for m in first["models"]] == ["old-model"]
+
+    refreshed = await registry.refresh_models("refreshable")
+    assert adapter.refreshed == 1
+    assert rt.prepared.count("refreshable") >= 2
+    assert [m["id"] for m in refreshed["models"]] == ["new-model"]
+    assert refreshed["default_model"] == "new-model"

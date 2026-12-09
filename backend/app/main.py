@@ -2,6 +2,8 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -14,7 +16,10 @@ from app.desktop import profile
 from app.core.logging import configure_logging, get_logger
 from app.auth.middleware import AuthMiddleware
 from app.desktop.launch_auth import LaunchAuthMiddleware
+from app.desktop.account_guard import DesktopAccountMiddleware, signed_in as desktop_signed_in
 from app.routers.router import router as app_router
+from app.routers.environment import well_known_router as environment_well_known_router
+from app.routers.composio_hooks import router as composio_hooks_router
 from app.routers.hooks import router as hooks_router
 from app.services import routine_service, schedule_service, task_execution_service
 from app.services.thread_runtime import runtime as thread_runtime
@@ -28,6 +33,26 @@ THREAD_SWEEP_INTERVAL_SECONDS = 15
 
 configure_logging()
 logger = get_logger(__name__)
+
+
+_keep_warm = None
+
+
+async def _keep_warm_tick() -> None:
+    """Off unless the person turned it on (app/services/cache_keep_warm.py)."""
+    global _keep_warm
+    if _keep_warm is None:
+        from app.services import cache_keep_warm
+
+        _keep_warm = cache_keep_warm.build(thread_runtime)
+    await _keep_warm.tick()
+
+
+def _desktop_account_job(job):
+    async def run():
+        if await desktop_signed_in():
+            await job()
+    return run
 
 
 @asynccontextmanager
@@ -47,6 +72,23 @@ async def lifespan(app: FastAPI):
             lease.release()
 
 
+def _configure_auth_limits() -> None:
+    """Keep sign-in lockouts across restarts, next to the data they protect."""
+    from pathlib import Path
+
+    from app.auth import limiter
+
+    if settings.AUTH_LIMITS_DIR.strip():
+        folder = Path(settings.AUTH_LIMITS_DIR).expanduser()
+    elif profile.active():
+        folder = profile.current().data_dir
+    elif settings.DATABASE_KIND == "sqlite":
+        folder = settings.SQLITE_FILE.parent
+    else:
+        return
+    limiter.configure_persistence(folder)
+
+
 @asynccontextmanager
 async def _serving(app: FastAPI):
     # Event streams end as soon as a stop signal arrives, so the server's wait
@@ -54,6 +96,7 @@ async def _serving(app: FastAPI):
     shutdown.reset()
     shutdown.install_signal_hooks()
     thread_runtime.reopen()
+    _configure_auth_limits()
     if profile.active():
         from app.db.session import AsyncSessionLocal
         try:
@@ -63,6 +106,8 @@ async def _serving(app: FastAPI):
             # A damaged settings row must never stop startup (D-013 4.4a);
             # the resolver then serves the profile defaults.
             logger.exception("could not load saved settings; using defaults")
+        from app.services.engine_registry import sync_experimental_engines
+        sync_experimental_engines(thread_runtime.adapters)
     logger.info(f"Database in use: {settings.DATABASE_DESCRIPTION}")
     # Engine processes a hard kill of an earlier backend left running (they
     # run in sessions of their own) are ended now; only ones verifiably ours
@@ -79,7 +124,7 @@ async def _serving(app: FastAPI):
     # otherwise per_tenant returns the job unchanged (app/core/tenant_jobs.py).
     jobs = [
         asyncio.create_task(
-            run_every(BACKGROUND_INTERVAL_SECONDS, per_tenant(schedule_service.poll_due_schedules))
+            run_every(BACKGROUND_INTERVAL_SECONDS, per_tenant(_desktop_account_job(schedule_service.poll_due_schedules)))
         ),
         asyncio.create_task(
             run_every(BACKGROUND_INTERVAL_SECONDS, per_tenant(task_execution_service.sync_active_tasks))
@@ -93,23 +138,60 @@ async def _serving(app: FastAPI):
         # Docker answers, stop idle ones. Does nothing while Docker is down.
         asyncio.create_task(run_every(BACKGROUND_INTERVAL_SECONDS, per_tenant(thread_runtime.computers.upkeep))),
         # The nightly memory tidy-up for agents that are due and idle (memory_capture.py).
-        asyncio.create_task(run_every(600, per_tenant(thread_runtime.capture.tick))),
+        asyncio.create_task(run_every(600, per_tenant(_desktop_account_job(thread_runtime.capture.tick)))),
         # The Needs you card: refreshed once a minute, started only for something
         # that needs the person (app/team/needs_you.py).
-        asyncio.create_task(run_every(60, per_tenant(_needs_you_tick))),
+        asyncio.create_task(run_every(60, per_tenant(_desktop_account_job(_needs_you_tick)))),
+        # Optional: keep the prompt cache of recently used chats warm (off by default).
+        asyncio.create_task(run_every(60, per_tenant(_desktop_account_job(_keep_warm_tick)))),
         # Local routines: due occurrences, starts, approvals, run limits, endings.
         asyncio.create_task(run_every(settings.ROUTINE_POLL_SECONDS, per_tenant(routines.tick))),
+        # Task board auto-dispatch, snoozed follow-up wakes, and lease recovery.
+        asyncio.create_task(run_every(settings.ROUTINE_POLL_SECONDS, per_tenant(_desktop_account_job(_work_dispatcher_tick)))),
     ]
+    # The Slack channel, when one is connected (app/channels/slack/service.py).
+    # Starting it only schedules its own check; it never stops the app starting.
+    from app.channels.slack.service import get_service as get_slack_service
+
+    slack_service = get_slack_service()
+    try:
+        await slack_service.start()
+    except Exception:  # noqa: BLE001
+        logger.exception("the slack channel could not be started")
+
+    from app.channels.discord.service import get_service as get_discord_service
+
+    discord_service = get_discord_service()
+    try:
+        await discord_service.start()
+    except Exception:  # noqa: BLE001
+        logger.exception("the discord channel could not be started")
+
+    event_stream_task = None
+    if profile.active():
+        from app.services import event_stream
+        event_stream_task = event_stream.start()
     yield
     # Stopping (SIGTERM, Ctrl+C, the desktop launcher going away). First the
     # background jobs, so no routine starts a new turn while we stop.
+    if event_stream_task is not None:
+        from app.services import event_stream
+        await event_stream.stop()
     for job in jobs:
         job.cancel()
     await asyncio.gather(*jobs, return_exceptions=True)
+    # The chat channel, before the runtime: no new turn may start from Slack while we stop.
+    await slack_service.stop()
+    await discord_service.stop()
     # Kill this process's provider processes (and their MCP servers, which
     # share their process group) and interrupt its own turns now, rather than
     # leaving them for the lease to expire.
     await thread_runtime.shutdown()
+    try:
+        from app.services.data_engine import data_engine
+        await data_engine.close_all()
+    except Exception:  # noqa: BLE001
+        pass
     # Routine runs whose turns were just interrupted end interrupted now, with
     # their notification, instead of at the next start. Only the scheduler's
     # holder settles runs; then it lets another backend take over.
@@ -125,6 +207,13 @@ async def _needs_you_tick() -> None:
     await service_for(runtime).tick()
 
 
+async def _work_dispatcher_tick() -> None:
+    from app.services import work_dispatcher
+    from app.services.thread_runtime import runtime
+
+    await work_dispatcher.tick(runtime)
+
+
 class _GuardedRoutines:
     """Runs the routine scheduler only while this process holds the scheduler
     lock. The first time it gets the lock (at startup, or on taking over from a
@@ -138,12 +227,17 @@ class _GuardedRoutines:
         self.recovered: set[str | None] = set()
 
     async def ensure(self) -> bool:
+        if not await desktop_signed_in():
+            routine_service.scheduler.enabled = False
+            self.app.state.routines_run_here = False
+            return False
         held = await self.guard.ensure()
         here = tenant_schema.current_schema()
         if held and here not in self.recovered:
             self.recovered.add(here)
             try:
                 await routine_service.scheduler.recover()
+                await routine_service.scheduler.trigger_startup_runs()
             except Exception:  # noqa: BLE001
                 logger.exception("could not settle routine runs left by the previous process")
         elif not held:
@@ -161,6 +255,8 @@ class _GuardedRoutines:
             await runtime.rooms.tick()
             await runtime.team_jobs.tick()
             await runtime.notices.tick()
+            from app.services import check_backs
+            await check_backs.tick(runtime)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -169,6 +265,7 @@ app = FastAPI(lifespan=lifespan)
 # Innermost: under the desktop profile LaunchAuthMiddleware has already demanded
 # the launch token, and this one then steps aside.
 app.add_middleware(AuthMiddleware)
+app.add_middleware(DesktopAccountMiddleware)
 
 # Desktop launches only (a no-op otherwise). Added before CORS, which makes it the
 # inner of the two: a preflight is answered by CORS without a token, and a refusal
@@ -189,7 +286,21 @@ async def boat_not_configured_handler(request: Request, exc: BoatNotConfigured):
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError):
+    # FastAPI's default validation body includes the rejected input. Never let
+    # an invalid bearer-token payload echo a credential back to the caller.
+    if (request.method == "PUT" and "/integrations/marketplace/connections/" in request.url.path
+            and request.url.path.endswith("/credential")):
+        return JSONResponse(status_code=422, content={"detail": {"error_code": "invalid_marketplace_request"}},
+                            headers={"Cache-Control": "no-store"})
+    return await request_validation_exception_handler(request, exc)
+
+
 app.include_router(app_router)
+app.include_router(environment_well_known_router)
 # Webhook deliveries for routines, outside /api/v1: authenticated by each
 # routine's own secret (also served alone by app/ingress.py).
 app.include_router(hooks_router)
+# Composio's signed trigger events (BL-177): authenticated by the signature, not by the local access check.
+app.include_router(composio_hooks_router)

@@ -24,6 +24,8 @@ logger = get_logger(__name__)
 
 PROBE_TIMEOUT_SECONDS = 12.0
 PROBE_CACHE_SECONDS = 15.0
+# A probe older than this is awaited again; younger than this, a stale one is served while a new one runs.
+STALE_PROBE_SECONDS = 600.0
 
 # A model id is an argument value for a CLI or a field in a request, never a
 # flag or shell text: one line, no spaces, not starting with "-".
@@ -80,7 +82,7 @@ def hosted_adapters() -> dict:
 
     labels = {"codex": "Codex", "cursor": "Cursor", "gemini": "Gemini CLI",
               "antigravity": "Google Gemini (Antigravity)", "opencode": "OpenCode (experimental)",
-              "openrouter": "OpenRouter", "minimax": "MiniMax", "acp": "ACP agent", "openai_compat": "OpenAI-compatible"}
+              "openrouter": "OpenRouter", "minimax": "MiniMax", "muapi": "MuAPI", "acp": "ACP agent", "openai_compat": "OpenAI-compatible"}
     adapters: dict = {"claude": BoatClaudeAdapter(SdkBoatBoxes())}
     for key, label in labels.items():
         adapters[key] = UnavailableAdapter(key, label, HOSTED_REASON)
@@ -95,10 +97,10 @@ def default_adapters() -> dict:
         return hosted_adapters()
     from app.services.acp_adapter import AcpAdapter
     from app.services.antigravity_adapter import AntigravityAdapter
-    from app.services.acp_presets import GeminiAdapter, CursorAdapter, OpenCodeAdapter
+    from app.services.acp_presets import CopilotAdapter, DevinAdapter, GeminiAdapter, CursorAdapter, KimiAdapter, MistralVibeAdapter, OpenCodeAdapter
     from app.services.claude_adapter import ClaudeAdapter
     from app.services.codex_adapter import CodexAdapter
-    from app.services.openai_chat_adapter import MiniMaxAdapter, OpenAIChatAdapter, OpenRouterAdapter
+    from app.services.openai_chat_adapter import MiniMaxAdapter, MuapiChatAdapter, OpenAIChatAdapter, OpenRouterAdapter
 
     adapters: dict = {}
     for key, label, factory in (
@@ -108,14 +110,19 @@ def default_adapters() -> dict:
         ("gemini", "Gemini CLI", GeminiAdapter),
         ("antigravity", "Google Gemini (Antigravity)", AntigravityAdapter),
         ("opencode", "OpenCode (experimental)", OpenCodeAdapter),
+        ("copilot", "GitHub Copilot (experimental)", CopilotAdapter),
+        ("vibe", "Mistral Vibe (experimental)", MistralVibeAdapter),
+        ("devin", "Devin (experimental)", DevinAdapter),
+        ("kimi", "Kimi Code (experimental)", KimiAdapter),
         ("openrouter", "OpenRouter", OpenRouterAdapter),
+        ("muapi", "MuAPI", MuapiChatAdapter),
         ("minimax", "MiniMax", MiniMaxAdapter),
         ("acp", "ACP agent", AcpAdapter),
         ("openai_compat", "OpenAI-compatible", OpenAIChatAdapter),
     ):
-        selected = os.environ.get("OPEN_DOTS_PRESET_ENGINES")
-        enabled = {name.strip() for name in selected.split(",")} if selected is not None else {"gemini", "cursor", "openrouter", "antigravity"}
-        if key in {"gemini", "cursor", "opencode", "openrouter", "antigravity"} and key not in enabled:
+        selected = os.environ.get("SUPARAGENT_PRESET_ENGINES")
+        enabled = {name.strip() for name in selected.split(",")} if selected is not None else {"gemini", "cursor", "openrouter", "muapi", "minimax", "antigravity"}
+        if key in {"gemini", "cursor", "opencode", "copilot", "vibe", "devin", "kimi", "openrouter", "muapi", "minimax", "antigravity"} and key not in enabled:
             continue
         try:
             adapters[key] = factory()
@@ -123,6 +130,36 @@ def default_adapters() -> dict:
             logger.exception("could not set up an engine", engine=key)
             adapters[key] = UnavailableAdapter(key, label, f"This engine could not be set up ({exc.__class__.__name__}).")
     return adapters
+
+
+def sync_experimental_engines(adapters: dict, busy=()) -> None:
+    """Add or remove the experimental engines to match the saved desktop setting (EXPERIMENTAL_ENGINES).
+
+    Only the desktop app uses it. A server decides with SUPARAGENT_PRESET_ENGINES, which wins when it is set, and a
+    hosted deployment has none of these engines. An engine with a turn running stays until that turn is over, and
+    its saved configuration is never touched, so turning the setting back on finds it as it was.
+    """
+    from app.core import app_settings
+    from app.core.config import settings
+    from app.desktop import profile
+
+    if settings.HOST_EXECUTION_DISABLED or not profile.active() or os.environ.get("SUPARAGENT_PRESET_ENGINES") is not None:
+        return
+    from app.services import acp_presets
+
+    wanted = bool(app_settings.get("EXPERIMENTAL_ENGINES", live=True))
+    for key, factory in (
+        ("copilot", acp_presets.CopilotAdapter), ("vibe", acp_presets.MistralVibeAdapter),
+        ("devin", acp_presets.DevinAdapter), ("kimi", acp_presets.KimiAdapter),
+    ):
+        if wanted and key not in adapters:
+            try:
+                adapters[key] = factory()
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("could not set up an engine", engine=key)
+                adapters[key] = UnavailableAdapter(key, factory.label, f"This engine could not be set up ({exc.__class__.__name__}).")
+        elif not wanted and key in adapters and key not in busy:
+            del adapters[key]
 
 
 def label_of(adapter, key: str) -> str:
@@ -195,6 +232,7 @@ class EngineRegistry:
     probe_timeout: float = PROBE_TIMEOUT_SECONDS
     cache_seconds: float = PROBE_CACHE_SECONDS
     _cache: dict = field(default_factory=dict)
+    _refreshing: dict = field(default_factory=dict)
 
     @property
     def adapters(self) -> dict:
@@ -239,15 +277,49 @@ class EngineRegistry:
         else:
             self._cache.pop(engine_id, None)
 
+    async def refresh_models(self, engine_id: str) -> dict:
+        """Re-discover live models for one engine (clearing any adapter model cache) and re-probe its status."""
+        adapter = self.get(engine_id)
+        await self.runtime.prepare_adapter(engine_id, adapter)
+        hook = getattr(adapter, "refresh_models", None)
+        if callable(hook):
+            await hook()
+        self.forget(engine_id)
+        return (await self.describe(refresh=True, only=engine_id))[0]
+
     async def _probe(self, engine_id: str, adapter, refresh: bool) -> EngineProbe:
         loop = asyncio.get_running_loop()
         cached = self._cache.get(engine_id)
-        if not refresh and cached is not None and loop.time() - cached[0] < self.cache_seconds and cached[2] is adapter:
-            return cached[1]
+        if not refresh and cached is not None and cached[2] is adapter:
+            age = loop.time() - cached[0]
+            if age < self.cache_seconds:
+                return cached[1]
+            if age < STALE_PROBE_SECONDS:
+                # Answer from the last probe now and look again in the background: opening the app must not
+                # wait on every CLI being checked. A sign-in or sign-out calls forget() or refresh=true.
+                self._refresh_in_background(engine_id, adapter)
+                return cached[1]
+        return await self._probe_now(engine_id, adapter)
+
+    async def _probe_now(self, engine_id: str, adapter) -> EngineProbe:
+        loop = asyncio.get_running_loop()
         await self.runtime.prepare_adapter(engine_id, adapter)
         result = await run_probe(adapter, self.probe_timeout)
         self._cache[engine_id] = (loop.time(), result, adapter)
         return result
+
+    def _refresh_in_background(self, engine_id: str, adapter) -> None:
+        task = self._refreshing.get(engine_id)
+        if task is not None and not task.done():
+            return
+
+        async def refresh() -> None:
+            try:
+                await self._probe_now(engine_id, adapter)
+            except Exception:  # noqa: BLE001 - the stale answer stays until the next try
+                pass
+
+        self._refreshing[engine_id] = asyncio.get_running_loop().create_task(refresh())
 
     async def describe(self, *, refresh: bool = False, only: str | None = None) -> list[dict]:
         items = [(k, a) for k, a in self.adapters.items() if only is None or k == only]
@@ -276,7 +348,7 @@ class EngineRegistry:
             "signed_in": probe.signed_in,
             "available": bool(probe.ready),
             "reason": None if probe.ready else (probe.reason or "This engine is not ready."),
-            "models": [{"id": m.id, "label": m.label, "default": m.default} for m in models],
+            "models": [{"id": m.id, "label": m.label, "default": m.default, "default_reasoning_effort": getattr(m, "default_reasoning_effort", None), "supported_reasoning_efforts": list(getattr(m, "supported_reasoning_efforts", ())), "reasoning_effort_configurable": getattr(m, "reasoning_effort_configurable", True)} for m in models],
             "default_model": default,
             "custom_models": accepts_custom_models(adapter),
             "capabilities": capabilities_of(adapter).as_dict(),
