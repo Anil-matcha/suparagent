@@ -1,4 +1,5 @@
 import { readCachedPreference, resolveEngineModel } from "./engine-selection.ts";
+import { WORKSPACE_OFFLINE_CODE, WORKSPACE_OFFLINE_MESSAGE, isWorkspaceOfflineBody } from "./workspace-offline.ts";
 import type { SlackLinkCode, SlackStatus } from "./slack";
 import type { DiscordLinkCode, DiscordStatus } from "./discord";
 import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview, SkillLearnSource } from "./skills";
@@ -182,6 +183,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (body?.detail && typeof body.detail === "object" && !Array.isArray(body.detail)) extra = body.detail;
       detail = formatErrorDetail(body?.detail, detail);
       if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+      if (isWorkspaceOfflineBody(body)) {
+        code = WORKSPACE_OFFLINE_CODE;
+        detail = WORKSPACE_OFFLINE_MESSAGE;
+      }
     } catch {
       // response body wasn't JSON — fall back to statusText
     }
@@ -204,6 +209,10 @@ async function requestText(path: string): Promise<string> {
       const body = await res.json();
       detail = formatErrorDetail(body?.detail, detail);
       if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+      if (isWorkspaceOfflineBody(body)) {
+        code = WORKSPACE_OFFLINE_CODE;
+        detail = WORKSPACE_OFFLINE_MESSAGE;
+      }
     } catch {
       // not JSON
     }
@@ -2684,6 +2693,10 @@ async function errorFrom(res: Response): Promise<ApiError> {
     const body = await res.json();
     detail = formatErrorDetail(body?.detail, detail);
     if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+    if (isWorkspaceOfflineBody(body)) {
+      code = WORKSPACE_OFFLINE_CODE;
+      detail = WORKSPACE_OFFLINE_MESSAGE;
+    }
   } catch {
     // not JSON
   }
