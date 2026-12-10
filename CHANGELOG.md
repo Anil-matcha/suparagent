@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Hosted workspaces: when your workspace stops answering, an open chat's header now says "Your workspace is offline. Reconnecting…" instead of only "Reconnecting…", and every other page shows "Your workspace is offline. Try again in a moment." instead of a bare "Service Unavailable". A plain dropped connection still says "Reconnecting…".
+
 ## 0.8.14 - 2026-12-07
 
 Desktop 0.8.14 fixes new chats starting on the wrong engine. Installed apps pick it up from Settings → App updates.
