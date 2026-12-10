@@ -79,6 +79,7 @@ export const ja: Record<MessageKey, string> = {
   "header.noAgent": "エージェントなし",
   "header.engine": "エンジンとモデルを選択",
   "header.reconnecting": "再接続中…",
+  "header.offline": "ワークスペースがオフラインです。再接続中…",
   "header.unavailable": "利用できません",
   "header.chatOnly": "チャットのみ",
   "header.ready": "準備完了",
