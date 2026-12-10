@@ -1017,7 +1017,16 @@ async function readEventStream<T extends StreamEnvelope>(
     signal,
   });
   if (!res.ok || !res.body) {
-    throw new ApiError(res.status, res.statusText || "Could not open the live stream");
+    // The hosted router names its own cause at the top level of the body ({"error": "sandbox_unreachable"}).
+    let code: string | null = null;
+    try {
+      const body = await res.json();
+      if (typeof body?.error === "string") code = body.error;
+      else if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(res.status, res.statusText || "Could not open the live stream", code);
   }
   onOpen?.();
   const parser = createSseParser<T>(onEvent);

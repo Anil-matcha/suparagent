@@ -79,6 +79,7 @@ export const ru: Record<MessageKey, string> = {
   "header.noAgent": "Нет агента",
   "header.engine": "Выбрать движок и модель",
   "header.reconnecting": "Повторное подключение…",
+  "header.offline": "Ваше рабочее пространство не в сети. Повторное подключение…",
   "header.unavailable": "Недоступно",
   "header.chatOnly": "только чат",
   "header.ready": "Готово",

@@ -1621,7 +1621,7 @@ export function ChatApp() {
       }
       status={
         linkCopied ? { text: t("header.linkCopied") } : roomId !== null ? null : stream.connection === "reconnecting"
-          ? { text: t("header.reconnecting"), warn: true }
+          ? { text: t(stream.offline ? "header.offline" : "header.reconnecting"), warn: true }
           : ready && selectedEngine
             ? { text: `${selectedEngine.available ? selectedEngine.version ?? t("header.ready") : t("header.unavailable")}${selectedEngine.capabilities.tools ? "" : ` · ${t("header.chatOnly")}`}` }
             : null

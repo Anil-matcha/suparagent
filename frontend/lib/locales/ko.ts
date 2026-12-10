@@ -79,6 +79,7 @@ export const ko: Record<MessageKey, string> = {
   "header.noAgent": "에이전트 없음",
   "header.engine": "엔진 및 모델 선택",
   "header.reconnecting": "다시 연결하는 중…",
+  "header.offline": "작업 공간이 오프라인입니다. 다시 연결하는 중…",
   "header.unavailable": "사용할 수 없음",
   "header.chatOnly": "채팅만",
   "header.ready": "준비됨",
