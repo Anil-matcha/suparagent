@@ -243,6 +243,26 @@ function saveFile(fileName: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+// The Create by chatting entry inside the new-agent form: collapsed by default, so the form stays the first thing seen.
+function SetupEntryDisclosure({ agents, engines, onStart, onCreateLead }: {
+  agents: Agent[];
+  engines: Engine[];
+  onStart: (id: number) => void;
+  onCreateLead: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="w-fit cursor-pointer list-none rounded-field py-1 text-sm font-medium text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+        Create by chatting
+      </summary>
+      <div className="mt-3">
+        <AgentSetupEntry agents={agents} engines={engines} onStart={onStart} onCreateLead={() => { onCreateLead(); setOpen(false); }} />
+      </div>
+    </details>
+  );
+}
+
 // List, create, edit, duplicate, pin, archive, export and import named agents,
 // and edit each agent's notes. A new model or approval mode applies to an agent's
 // next message; new instructions and notes reach conversations started after them.
@@ -889,6 +909,17 @@ export function AgentsPanel({
                     </TabPanel>
                   )}
                   <TabPanel value="basics" className="space-y-3">
+                    {draft.id === null && onSetupChat && admin && (
+                      <SetupEntryDisclosure agents={agents} engines={engines} onStart={onSetupChat} onCreateLead={() => setRoleChoice({ id: null, value: true })} />
+                    )}
+                    {draft.id === null && isLead && (
+                      <div role="status" className="space-y-1 rounded-field border border-accent/40 bg-accent/5 p-3 text-sm">
+                        <p className="font-medium text-ink">This agent will be created as your team lead.</p>
+                        <p className="text-xs text-muted">Fill in the details below, then Save. Afterwards, Create by chatting opens a chat with it.</p>
+                        {!roleSupported && <p className="text-xs text-warning">{t("agentTeam.teamEngineChoice")}</p>}
+                        <button type="button" className="w-fit text-xs underline underline-offset-4" onClick={() => setRoleChoice({ id: null, value: false })}>Not a team lead after all</button>
+                      </div>
+                    )}
                     <label className="block text-xs text-muted">
                       Name
                       <input
