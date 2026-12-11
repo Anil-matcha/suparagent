@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 import { api, ApiError } from './api.ts';
 import { addedTemplateIds, categoryLabel, LEAD_INTERVIEW_PROMPT, leadAgentId, newSuggestionSince, filterTemplates, groupByCategory, FIRST_RUN_IDS, featuredShortlist, hireableChoices, preTick, showWorkerCards, leadHelpAvailable, suggestionReasons, hireSummary, installTemplateSkills, MAX_HIRE, toggleChoice, requirementBadges, requirementLabel, skillInstallNotice, starterRoutinesLabel, uniqueAgentName } from './templates.ts';
 
-const t = (id, name, role, category, description = '') => ({ id, name, role, category, description, instructions: '', color: '#000000', example_requests: [], requires: [], available: true, missing: [], starter_notes: null, skills: [], routines: [], suggested_tools: [], suggested_apps: [], setup_depth: 'express', setup_text: null });
+const t = (id, name, role, category, description = '') => ({ id, name, role, category, description, instructions: '', color: '#000000', example_requests: [], requires: [], available: true, missing: [], starter_notes: null, skills: [], routines: [], suggested_tools: [], suggested_apps: [], primary_app: null, setup_depth: 'express', setup_text: null });
 const list = [
   t('everyday-helper', 'Helper', 'General helper', 'everyday', 'Answers questions'),
   t('work-builder', 'Builder', 'Coding partner', 'work', 'Makes small tested changes'),

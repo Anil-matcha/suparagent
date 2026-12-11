@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import type { ComposioAccount } from "@/lib/connected-apps";
+import { activeAccounts, templateAppLabel } from "@/lib/template-app";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
 import {
   categoryLabel,
@@ -179,6 +182,47 @@ export function TemplateSkillChoices({
           </li>
         ))}
       </ul>
+    </fieldset>
+  );
+}
+
+// The one app a template suggests, shown in the new-agent form. Read only, and only for accounts already connected;
+// every other app is added later in the agent's Apps settings.
+export function TemplateAppChoice({
+  app,
+  accounts,
+  use,
+  disabled,
+  onChange,
+}: {
+  app: string;
+  accounts: ComposioAccount[] | null;
+  use: boolean;
+  disabled: boolean;
+  onChange: (use: boolean) => void;
+}) {
+  const label = templateAppLabel(app);
+  const connected = activeAccounts(accounts, app);
+  return (
+    <fieldset className="space-y-1 text-xs text-muted">
+      <legend>Suggested app</legend>
+      <Select
+        aria-label={`Suggested app: ${label}`}
+        value={use ? "use" : "skip"}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value === "use")}
+        className="w-full rounded-field border border-line bg-raised p-2 text-sm"
+      >
+        <option value="use">{label} · read only</option>
+        <option value="skip">Do not use an app</option>
+      </Select>
+      <p>
+        {accounts === null
+          ? "Checking connected apps…"
+          : connected.length > 0
+            ? `Connected: ${connected.map((account) => account.alias || account.id).join(", ")}. The agent can read it; changes always ask you first.`
+            : <>{label} is not connected yet. <Link href="/apps/" className="text-accent underline underline-offset-2">Connect it on the Apps page</Link>, then allow it for this agent in its Apps settings.</>}
+      </p>
     </fieldset>
   );
 }
