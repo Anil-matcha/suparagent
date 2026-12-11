@@ -146,6 +146,11 @@ def test_a_tool_with_the_newer_execution_and_icons_fields_is_accepted_and_they_a
     assert tool["name"] == "list_numbers" and set(tool) == {"name", "description", "inputSchema", "schema_digest"}
 
 
+def test_apps_sdk_security_schemes_are_metadata_only():
+    published = {**AGENTPHONE_TOOL, "securitySchemes": [{"type": "oauth2", "scopes": ["openid"]}]}
+    assert _normalize_tool(published) == _normalize_tool(AGENTPHONE_TOOL)
+
+
 def test_an_unknown_tool_field_is_still_refused():
     with pytest.raises(McpError):
         _normalize_tool({**AGENTPHONE_TOOL, "surprise": {"run": "this"}})

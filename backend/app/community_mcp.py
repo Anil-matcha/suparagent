@@ -777,8 +777,8 @@ class RemoteMcpSession:
 
 
 def _normalize_tool(raw: object) -> dict:
-    # The MCP tool fields (`icons` and `execution` are newer ones, ignored here). Anything else is refused.
-    if not isinstance(raw, dict) or set(raw) - {"name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta", "icons", "execution"}:
+    # Ignore display and SDK auth hints. Authentication comes from the operator-configured connection.
+    if not isinstance(raw, dict) or set(raw) - {"name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta", "icons", "execution", "securitySchemes"}:
         raise McpError("invalid_response", "The remote MCP server returned an unsupported tool definition.", 502)
     name = raw.get("name")
     if not isinstance(name, str) or not name or len(name) > 200:
