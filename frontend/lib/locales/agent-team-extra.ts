@@ -1,4 +1,10 @@
 const en = {
+  "agentTeam.setupNoLead": "A team lead is an agent that sets up other agents for you. You don't have one yet.",
+  "agentTeam.setupLeadButton": "Set up a team lead and start chatting",
+  "agentTeam.setupCreateLead": "Create a new agent as lead",
+  "agentTeam.setupUseExisting": "Make it lead and start chatting",
+  "agentTeam.setupStartChat": "Start chat with {name} →",
+  "agentTeam.setupFillForm": "Fill in the form instead",
   "agentTeam.setupGuidance": "Describe the job to your team lead. Review the starter before sending; opening chat creates no agent.",
   "agentTeam.chooseLeadGuidance": "Choose a team lead (Chief of Staff) to help create and coordinate agents. This role replaces the current lead.",
   "agentTeam.setupStarter": "I'd like to create an agent. Help me define its purpose, expected output and constraints. Ask only the questions you need before creating it.",
@@ -24,6 +30,12 @@ const en = {
 } as const;
 type Keys = keyof typeof en;
 const de: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Ein Teamleiter ist ein Agent, der andere Agents für dich einrichtet. Du hast noch keinen.",
+  "agentTeam.setupLeadButton": "Teamleiter einrichten und chatten",
+  "agentTeam.setupCreateLead": "Neuen Agent als Teamleiter erstellen",
+  "agentTeam.setupUseExisting": "Zum Teamleiter machen und chatten",
+  "agentTeam.setupStartChat": "Chat mit {name} starten →",
+  "agentTeam.setupFillForm": "Stattdessen das Formular ausfüllen",
   "agentTeam.setupGuidance": "Beschreibe deinem Teamleiter die Aufgabe. Prüfe den Entwurf, bevor du ihn sendest; beim Öffnen des Chats wird kein Agent erstellt.",
   "agentTeam.chooseLeadGuidance": "Wähle einen Teamleiter (Chief of Staff), der beim Erstellen und Koordinieren von Agents hilft. Diese Rolle ersetzt den aktuellen Teamleiter.",
   "agentTeam.setupStarter": "Ich möchte einen Agenten erstellen. Hilf mir, seinen Zweck, das erwartete Ergebnis und die Rahmenbedingungen festzulegen. Stelle vor der Erstellung nur die nötigen Fragen.",
@@ -48,6 +60,12 @@ const de: Record<Keys, string> = {
   "agentTeam.leadBadge": "Leitung"
 };
 const es: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Un líder del equipo es un agente que configura otros agentes por ti. Todavía no tienes uno.",
+  "agentTeam.setupLeadButton": "Configurar un líder del equipo y chatear",
+  "agentTeam.setupCreateLead": "Crear un agente nuevo como líder",
+  "agentTeam.setupUseExisting": "Hacerlo líder y chatear",
+  "agentTeam.setupStartChat": "Iniciar chat con {name} →",
+  "agentTeam.setupFillForm": "Rellenar el formulario en su lugar",
   "agentTeam.setupGuidance": "Describe la tarea al líder del equipo. Revisa el borrador antes de enviarlo; abrir el chat no crea ningún agente.",
   "agentTeam.chooseLeadGuidance": "Elige un líder del equipo (Chief of Staff) que ayude a crear y coordinar agentes. Este rol sustituye al líder actual.",
   "agentTeam.setupStarter": "Quiero crear un agente. Ayúdame a definir su propósito, el resultado esperado y las limitaciones. Haz solo las preguntas necesarias antes de crearlo.",
@@ -72,6 +90,12 @@ const es: Record<Keys, string> = {
   "agentTeam.leadBadge": "Líder"
 };
 const fr: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Un responsable d’équipe est un agent qui configure d’autres agents pour vous. Vous n’en avez pas encore.",
+  "agentTeam.setupLeadButton": "Configurer un responsable d’équipe et discuter",
+  "agentTeam.setupCreateLead": "Créer un nouvel agent comme responsable",
+  "agentTeam.setupUseExisting": "En faire le responsable et discuter",
+  "agentTeam.setupStartChat": "Démarrer le chat avec {name} →",
+  "agentTeam.setupFillForm": "Remplir le formulaire à la place",
   "agentTeam.setupGuidance": "Décrivez la tâche au responsable de l’équipe. Relisez le brouillon avant l’envoi ; ouvrir le chat ne crée aucun agent.",
   "agentTeam.chooseLeadGuidance": "Choisissez un responsable d’équipe (Chief of Staff) pour créer et coordonner des agents. Ce rôle remplace le responsable actuel.",
   "agentTeam.setupStarter": "Je voudrais créer un agent. Aidez-moi à définir son objectif, le résultat attendu et les contraintes. Posez uniquement les questions nécessaires avant de le créer.",
@@ -96,6 +120,12 @@ const fr: Record<Keys, string> = {
   "agentTeam.leadBadge": "Responsable"
 };
 const it: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Un responsabile del team è un agente che configura altri agenti per te. Non ne hai ancora uno.",
+  "agentTeam.setupLeadButton": "Configura un responsabile del team e chatta",
+  "agentTeam.setupCreateLead": "Crea un nuovo agente come responsabile",
+  "agentTeam.setupUseExisting": "Rendilo responsabile e chatta",
+  "agentTeam.setupStartChat": "Avvia la chat con {name} →",
+  "agentTeam.setupFillForm": "Compila invece il modulo",
   "agentTeam.setupGuidance": "Descrivi il lavoro al responsabile del team. Rivedi la bozza prima di inviarla; aprire la chat non crea un agente.",
   "agentTeam.chooseLeadGuidance": "Scegli un responsabile del team (Chief of Staff) che aiuti a creare e coordinare gli agenti. Questo ruolo sostituisce il responsabile attuale.",
   "agentTeam.setupStarter": "Vorrei creare un agente. Aiutami a definirne lo scopo, il risultato atteso e i vincoli. Fammi solo le domande necessarie prima di crearlo.",
@@ -120,6 +150,12 @@ const it: Record<Keys, string> = {
   "agentTeam.leadBadge": "Responsabile"
 };
 const ja: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "チームリードは、他のエージェントの設定を代わりに行うエージェントです。まだありません。",
+  "agentTeam.setupLeadButton": "チームリードを設定してチャットを始める",
+  "agentTeam.setupCreateLead": "新しいエージェントをリードとして作成",
+  "agentTeam.setupUseExisting": "リードにしてチャットを始める",
+  "agentTeam.setupStartChat": "{name} とチャットを始める →",
+  "agentTeam.setupFillForm": "代わりにフォームに入力する",
   "agentTeam.setupGuidance": "チームリードに作業内容を伝えてください。送信前に下書きを確認できます。チャットを開いてもエージェントは作成されません。",
   "agentTeam.chooseLeadGuidance": "エージェントの作成と調整を支援するチームリード（Chief of Staff）を選びます。この役割を設定すると、現在のリードと置き換わります。",
   "agentTeam.setupStarter": "エージェントを作成したいです。目的、期待する成果、制約を決めるのを手伝ってください。作成前に必要なことだけ質問してください。",
@@ -144,6 +180,12 @@ const ja: Record<Keys, string> = {
   "agentTeam.leadBadge": "リード"
 };
 const ko: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "팀 리드는 다른 에이전트를 대신 설정해 주는 에이전트입니다. 아직 팀 리드가 없습니다.",
+  "agentTeam.setupLeadButton": "팀 리드를 설정하고 채팅 시작",
+  "agentTeam.setupCreateLead": "새 에이전트를 리드로 만들기",
+  "agentTeam.setupUseExisting": "리드로 지정하고 채팅 시작",
+  "agentTeam.setupStartChat": "{name}와 채팅 시작 →",
+  "agentTeam.setupFillForm": "대신 양식 작성하기",
   "agentTeam.setupGuidance": "팀 리드에게 작업을 설명하세요. 보내기 전에 초안을 검토할 수 있으며, 채팅을 열어도 에이전트가 생성되지는 않습니다.",
   "agentTeam.chooseLeadGuidance": "에이전트 생성과 조율을 도울 팀 리드(Chief of Staff)를 선택하세요. 이 역할은 현재 리드를 대체합니다.",
   "agentTeam.setupStarter": "에이전트를 만들고 싶습니다. 목적, 예상 결과, 제약 조건을 정하도록 도와주세요. 만들기 전에 필요한 질문만 해 주세요.",
@@ -168,6 +210,12 @@ const ko: Record<Keys, string> = {
   "agentTeam.leadBadge": "리드"
 };
 const nl: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Een teamleider is een agent die andere agents voor je instelt. Je hebt er nog geen.",
+  "agentTeam.setupLeadButton": "Teamleider instellen en chatten",
+  "agentTeam.setupCreateLead": "Nieuwe agent als teamleider maken",
+  "agentTeam.setupUseExisting": "Teamleider maken en chatten",
+  "agentTeam.setupStartChat": "Chat met {name} starten →",
+  "agentTeam.setupFillForm": "In plaats daarvan het formulier invullen",
   "agentTeam.setupGuidance": "Beschrijf de taak aan je teamleider. Controleer het concept voordat je het verstuurt; door de chat te openen wordt geen agent aangemaakt.",
   "agentTeam.chooseLeadGuidance": "Kies een teamleider (Chief of Staff) die helpt agents aan te maken en te coördineren. Deze rol vervangt de huidige leider.",
   "agentTeam.setupStarter": "Ik wil graag een agent maken. Help me het doel, het verwachte resultaat en de beperkingen te bepalen. Stel alleen de vragen die nodig zijn voordat je hem maakt.",
@@ -192,6 +240,12 @@ const nl: Record<Keys, string> = {
   "agentTeam.leadBadge": "Leider"
 };
 const pl: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Lider zespołu to agent, który konfiguruje dla Ciebie innych agentów. Jeszcze go nie masz.",
+  "agentTeam.setupLeadButton": "Ustaw lidera zespołu i zacznij czat",
+  "agentTeam.setupCreateLead": "Utwórz nowego agenta jako lidera",
+  "agentTeam.setupUseExisting": "Ustaw jako lidera i zacznij czat",
+  "agentTeam.setupStartChat": "Rozpocznij czat z {name} →",
+  "agentTeam.setupFillForm": "Wypełnij formularz zamiast tego",
   "agentTeam.setupGuidance": "Opisz zadanie liderowi zespołu. Przejrzyj wersję roboczą przed wysłaniem; otwarcie czatu nie tworzy agenta.",
   "agentTeam.chooseLeadGuidance": "Wybierz lidera zespołu (Chief of Staff), który pomoże tworzyć agentów i koordynować ich pracę. Ta rola zastąpi obecnego lidera.",
   "agentTeam.setupStarter": "Chcę utworzyć agenta. Pomóż mi określić jego cel, oczekiwany wynik i ograniczenia. Przed utworzeniem zadaj tylko niezbędne pytania.",
@@ -216,6 +270,12 @@ const pl: Record<Keys, string> = {
   "agentTeam.leadBadge": "Lider"
 };
 const pt: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Um líder da equipe é um agente que configura outros agentes para você. Você ainda não tem um.",
+  "agentTeam.setupLeadButton": "Configurar um líder da equipe e conversar",
+  "agentTeam.setupCreateLead": "Criar um novo agente como líder",
+  "agentTeam.setupUseExisting": "Torná-lo líder e conversar",
+  "agentTeam.setupStartChat": "Iniciar chat com {name} →",
+  "agentTeam.setupFillForm": "Preencher o formulário em vez disso",
   "agentTeam.setupGuidance": "Descreva o trabalho ao líder da equipe. Revise o rascunho antes de enviar; abrir o chat não cria um agente.",
   "agentTeam.chooseLeadGuidance": "Escolha um líder de equipe (Chief of Staff) para ajudar a criar e coordenar agentes. Essa função substitui o líder atual.",
   "agentTeam.setupStarter": "Quero criar um agente. Ajude-me a definir o objetivo, o resultado esperado e as restrições. Faça apenas as perguntas necessárias antes de criá-lo.",
@@ -240,6 +300,12 @@ const pt: Record<Keys, string> = {
   "agentTeam.leadBadge": "Líder"
 };
 const ru: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Руководитель команды — это агент, который настраивает для вас других агентов. У вас его пока нет.",
+  "agentTeam.setupLeadButton": "Настроить руководителя команды и начать чат",
+  "agentTeam.setupCreateLead": "Создать нового агента руководителем",
+  "agentTeam.setupUseExisting": "Назначить руководителем и начать чат",
+  "agentTeam.setupStartChat": "Начать чат с {name} →",
+  "agentTeam.setupFillForm": "Заполнить форму вместо этого",
   "agentTeam.setupGuidance": "Опишите задачу руководителю команды. Проверьте черновик перед отправкой: открытие чата не создает агента.",
   "agentTeam.chooseLeadGuidance": "Выберите руководителя команды (Chief of Staff), который будет помогать создавать агентов и координировать их. Эта роль заменит текущего руководителя.",
   "agentTeam.setupStarter": "Я хочу создать агента. Помоги определить его назначение, ожидаемый результат и ограничения. Перед созданием задавай только необходимые вопросы.",
@@ -264,6 +330,12 @@ const ru: Record<Keys, string> = {
   "agentTeam.leadBadge": "Руководитель"
 };
 const tr: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "Ekip lideri, sizin için diğer aracıları kuran bir aracıdır. Henüz bir lideriniz yok.",
+  "agentTeam.setupLeadButton": "Ekip lideri ayarla ve sohbete başla",
+  "agentTeam.setupCreateLead": "Lider olarak yeni bir aracı oluştur",
+  "agentTeam.setupUseExisting": "Lider yap ve sohbete başla",
+  "agentTeam.setupStartChat": "{name} ile sohbet başlat →",
+  "agentTeam.setupFillForm": "Bunun yerine formu doldur",
   "agentTeam.setupGuidance": "İşi ekip liderine anlatın. Göndermeden önce taslağı gözden geçirin; sohbeti açmak bir aracı oluşturmaz.",
   "agentTeam.chooseLeadGuidance": "Aracı oluşturmaya ve koordine etmeye yardımcı olacak bir ekip lideri (Chief of Staff) seçin. Bu rol mevcut liderin yerini alır.",
   "agentTeam.setupStarter": "Bir aracı oluşturmak istiyorum. Amacını, beklenen çıktıyı ve kısıtları belirlememe yardım et. Oluşturmadan önce yalnızca gerekli soruları sor.",
@@ -288,6 +360,12 @@ const tr: Record<Keys, string> = {
   "agentTeam.leadBadge": "Lider"
 };
 const zh: Record<Keys, string> = {
+  "agentTeam.setupNoLead": "团队负责人是为你设置其他代理的代理。你还没有负责人。",
+  "agentTeam.setupLeadButton": "设置团队负责人并开始聊天",
+  "agentTeam.setupCreateLead": "创建新代理作为负责人",
+  "agentTeam.setupUseExisting": "设为负责人并开始聊天",
+  "agentTeam.setupStartChat": "与 {name} 开始聊天 →",
+  "agentTeam.setupFillForm": "改用表单填写",
   "agentTeam.setupGuidance": "向团队负责人描述任务。发送前请检查草稿；打开聊天不会创建代理。",
   "agentTeam.chooseLeadGuidance": "选择一位团队负责人（Chief of Staff）来协助创建和协调代理。此角色会替换当前负责人。",
   "agentTeam.setupStarter": "我想创建一个代理。请帮我确定它的用途、预期结果和限制条件。创建前只问必要的问题。",

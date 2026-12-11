@@ -38,7 +38,8 @@ import { ComputerView } from "./ComputerPanel";
 import { EngineModelFields } from "./EngineModelFields";
 import { MemoryPanel } from "./MemoryPanel";
 import { ChooseTeam } from "./ChooseTeam";
-import { TemplateSkillChoices, TemplatesGallery } from "./TemplatesGallery";
+import { TemplateAppChoice, TemplateSkillChoices, TemplatesGallery } from "./TemplatesGallery";
+import { templateAppGrant, templateAppLabel } from "@/lib/template-app";
 import { hireSummary, installTemplateSkills, skillInstallNotice, uniqueAgentName, type AgentTemplate } from "@/lib/templates";
 import { useSession } from "@/components/AuthGate";
 import { collaboration, type TeamState } from "@/lib/collaboration";
@@ -242,19 +243,21 @@ function saveFile(fileName: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+// The Create by chatting entry inside the new-agent form: collapsed by default, so the form stays the first thing seen.
 function SetupEntryDisclosure({ agents, engines, onStart, onCreateLead }: {
   agents: Agent[];
   engines: Engine[];
   onStart: (id: number) => void;
   onCreateLead: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details>
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="w-fit cursor-pointer list-none rounded-field py-1 text-sm font-medium text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
         Create by chatting
       </summary>
       <div className="mt-3">
-        <AgentSetupEntry agents={agents} engines={engines} onStart={onStart} onCreateLead={onCreateLead} />
+        <AgentSetupEntry agents={agents} engines={engines} onStart={onStart} onCreateLead={() => { onCreateLead(); setOpen(false); }} />
       </div>
     </details>
   );
@@ -290,7 +293,7 @@ export function AgentsPanel({
   const [gallery, setGallery] = useState(false);
   // "Hire several": the multi-select version of the gallery, which adds the ticked workers in one step.
   const [hireSeveral, setHireSeveral] = useState(false);
-  const [fromTemplate, setFromTemplate] = useState<{ template: AgentTemplate; skills: string[] } | null>(null);
+  const [fromTemplate, setFromTemplate] = useState<{ template: AgentTemplate; skills: string[]; useApp: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating ? EMPTY : null);
   const [originalDraft, setOriginalDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating ? EMPTY : null);
   const [editorSection, setEditorSection] = useState<EditorSection>(() => initialEditAgent ? "overview" : "basics");
@@ -420,8 +423,21 @@ export function AgentsPanel({
     );
   };
 
-  // Creates the agent, then adds the ticked skills; a skills failure never undoes the agent.
-  const createFromTemplate = async (input: AgentInput, source: { template: AgentTemplate; skills: string[] }) => {
+  // Gives a new agent read-only use of the template's one app, for the accounts already connected. Like skills, a
+  // failure here never undoes the agent; it returns a notice instead.
+  const grantTemplateApp = async (agent: Agent, source: { template: AgentTemplate; useApp: boolean }): Promise<string | null> => {
+    const slug = source.template.primary_app;
+    if (!slug || !source.useApp || !admin || !supportsConnectedApps(agent.provider)) return null;
+    try {
+      await api.updateAgent(agent.id, templateAppGrant(slug, appAccounts));
+      return null;
+    } catch (err) {
+      return `The agent was saved, but ${templateAppLabel(slug)} could not be allowed: ${errorText(err)}`;
+    }
+  };
+
+  // Creates the agent, then adds the ticked skills and the template's app; neither failing undoes the agent.
+  const createFromTemplate = async (input: AgentInput, source: { template: AgentTemplate; skills: string[]; useApp: boolean }) => {
     setBusy(true);
     setError(null);
     try {
@@ -437,7 +453,9 @@ export function AgentsPanel({
       }
       setTeam(await collaboration.team());
       const chosen = source.template.skills.filter((skill) => source.skills.includes(skill.name));
-      const notice = skillInstallNotice(await installTemplateSkills(agent.id, source.template.id, chosen, api.installTemplateSkill));
+      const skillNotice = skillInstallNotice(await installTemplateSkills(agent.id, source.template.id, chosen, api.installTemplateSkill));
+      const appNotice = await grantTemplateApp(agent, source);
+      const notice = [skillNotice, appNotice].filter(Boolean).join(" ") || null;
       setDraft(null);
       setFromTemplate(null);
       toast("Agent saved.");
@@ -467,7 +485,7 @@ export function AgentsPanel({
   const addTemplate = (template: AgentTemplate) => {
     const taken = agents.filter((agent) => agent.archived_at === null).map((agent) => agent.name);
     setGallery(false);
-    setFromTemplate({ template, skills: template.skills.map((skill) => skill.name) });
+    setFromTemplate({ template, skills: template.skills.map((skill) => skill.name), useApp: true });
     const templateDraft = {
       ...EMPTY,
       name: uniqueAgentName(template.name, taken),
@@ -892,6 +910,14 @@ export function AgentsPanel({
                     {draft.id === null && onSetupChat && admin && (
                       <SetupEntryDisclosure agents={agents} engines={engines} onStart={onSetupChat} onCreateLead={() => setRoleChoice({ id: null, value: true })} />
                     )}
+                    {draft.id === null && isLead && (
+                      <div role="status" className="space-y-1 rounded-field border border-accent/40 bg-accent/5 p-3 text-sm">
+                        <p className="font-medium text-ink">This agent will be created as your team lead.</p>
+                        <p className="text-xs text-muted">Fill in the details below, then Save. Afterwards, Create by chatting opens a chat with it.</p>
+                        {!roleSupported && <p className="text-xs text-warning">{t("agentTeam.teamEngineChoice")}</p>}
+                        <button type="button" className="w-fit text-xs underline underline-offset-4" onClick={() => setRoleChoice({ id: null, value: false })}>Not a team lead after all</button>
+                      </div>
+                    )}
                     <label className="block text-xs text-muted">
                       Name
                       <input
@@ -973,6 +999,15 @@ export function AgentsPanel({
                       disabled={busy}
                       onChange={(reply_style) => setDraft({ ...draft, reply_style })}
                     />
+                    {draft.id === null && fromTemplate?.template.primary_app && admin && supportsConnectedApps(draft.provider) && (
+                      <TemplateAppChoice
+                        app={fromTemplate.template.primary_app}
+                        accounts={appAccounts}
+                        use={fromTemplate.useApp}
+                        disabled={busy}
+                        onChange={(useApp) => setFromTemplate({ ...fromTemplate, useApp })}
+                      />
+                    )}
                     {draft.id === null && fromTemplate && fromTemplate.template.skills.length > 0 && (
                       <TemplateSkillChoices
                         skills={fromTemplate.template.skills}
@@ -1605,6 +1640,10 @@ export function AgentsPanel({
                     onCreateLead={() => {
                       openDraft({ ...EMPTY });
                       setRoleChoice({ id: null, value: true });
+                    }}
+                    onUseForm={() => {
+                      setShowSetupChat(false);
+                      openDraft({ ...EMPTY });
                     }}
                   />
                 )}

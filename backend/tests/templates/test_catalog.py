@@ -119,7 +119,7 @@ def test_there_are_nine_worker_templates_with_plain_names():
         "Social media", "Ad manager", "Customer support", "Web developer", "Motion graphics",
     ]
     assert [t.category for t in workers()] == ["operations", "growth", "sales", "marketing", "marketing", "marketing", "support", "web", "marketing"]
-    assert catalog.CATALOG_VERSION == 25
+    assert catalog.CATALOG_VERSION == 26
     assert "marketing" in catalog.CATEGORIES
 
 
@@ -435,3 +435,30 @@ def test_the_template_response_carries_suggested_apps():
     assert response.suggested_apps == ["google_search_console", "google_analytics"]
     plain = next(t for t in catalog.TEMPLATES if t.id == "marketing-social-media")
     assert router._response(plain, frozenset({"muapi"})).suggested_apps == []
+
+
+def test_primary_app_is_one_listed_app_and_never_a_blocked_one():
+    from app import composio_catalog, composio_generic
+
+    listed = {row["app"] for row in composio_catalog.starter_cards()}
+    expected = {
+        "sales-sales": "gmail",
+        "marketing-seo": "google_search_console",
+        "marketing-social-media": "twitter",
+        "marketing-ad-manager": "googleads",
+        "support-customer-satisfaction": "gmail",
+        "web-web-developer": "github",
+    }
+    for t in catalog.TEMPLATES:
+        assert t.primary_app == expected.get(t.id), t.id
+        if t.primary_app:
+            assert composio_generic.valid_app(t.primary_app) and not composio_generic.blocked_app(t.primary_app), t.id
+            assert t.primary_app in listed, (t.id, t.primary_app)
+
+
+def test_the_template_response_carries_primary_app():
+    from app.routers import templates as router
+
+    by_id = {t.id: t for t in catalog.TEMPLATES}
+    assert router._response(by_id["web-web-developer"], frozenset({"muapi"})).primary_app == "github"
+    assert router._response(by_id["marketing-motion-graphics"], frozenset({"muapi"})).primary_app is None

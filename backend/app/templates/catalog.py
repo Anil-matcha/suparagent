@@ -21,7 +21,7 @@ Raise `CATALOG_VERSION` when a template's content changes.
 
 from dataclasses import dataclass, field
 
-CATALOG_VERSION = 25
+CATALOG_VERSION = 26
 
 CATEGORIES = ("operations", "growth", "sales", "marketing", "support", "web")
 
@@ -165,6 +165,9 @@ class Template:
     # Connected-app keys (see `composio_catalog`) whose read-only tools a skill uses when granted. Structured data
     # shown at hire as an optional "works better with" line; never part of the worker's instructions.
     suggested_apps: tuple[str, ...] = ()
+    # The one connected app that fits this role best, offered in the new-agent form (read only, never connected or
+    # granted by choosing the template). Any app key `composio_catalog` lists; other apps are added on the Apps page.
+    primary_app: str | None = None
     setup_depth: str = "express"
     setup_text: str | None = None
     uses_run_rules: bool = False
@@ -751,6 +754,7 @@ One launch note in the worker's notes: the checklist table, the next three steps
     ),
     Template(
         id="sales-sales",
+        primary_app="gmail",
         name="Sales",
         role="Prospecting and first touch",
         category="sales",
@@ -1039,6 +1043,7 @@ One pipeline note in the worker's notes: the counts, the rule comparison, the st
     ),
     Template(
         id="marketing-seo",
+        primary_app="google_search_console",
         name="SEO",
         role="Search content",
         category="marketing",
@@ -1361,6 +1366,7 @@ One customer-language note in the worker's notes. Facts carry sources and dates;
     ),
     Template(
         id="marketing-social-media",
+        primary_app="twitter",
         name="Social media",
         role="Social media",
         category="marketing",
@@ -1676,6 +1682,7 @@ One creator list in the worker's notes. You never follow, message or contact any
     ),
     Template(
         id="marketing-ad-manager",
+        primary_app="googleads",
         name="Ad manager",
         role="Paid ads",
         category="marketing",
@@ -1970,6 +1977,7 @@ One summary in the worker's notes, dated. You change nothing in any account.
     ),
     Template(
         id="support-customer-satisfaction",
+        primary_app="gmail",
         name="Customer support",
         role="Support and reviews",
         category="support",
@@ -2348,6 +2356,7 @@ One review in the worker's notes: the class table, the clusters to accept or rej
     ),
     Template(
         id="web-web-developer",
+        primary_app="github",
         name="Web developer",
         role="Web operations and review",
         category="web",

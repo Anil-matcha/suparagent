@@ -1732,6 +1732,14 @@ export function ChatApp() {
       onRemoveSection={handleRemoveSection}
       onRefreshData={() => { setAgentTick((v) => v + 1); setListTick((v) => v + 1); }}
       onEditAgent={session?.scopes.includes("admin") ? agent => { setInspectedAgentId(agent.id); setPanel("agent"); } : undefined}
+      onOpenAgentApps={session?.scopes.includes("admin") ? agent => {
+        // Agent settings, opened on the section that holds the connected apps.
+        setInspectedAgentId(agent.id);
+        saveRememberedRightPanel("agent");
+        const query = new URLSearchParams(params.toString());
+        query.set("section", "access");
+        router.replace(chatRouteHref(query.toString(), "agent"));
+      } : undefined}
       onDeleteAgent={agents !== null && fullAccess ? (agent) => { setAgentsCreate(false); setDeleteAgentTarget(agent); setAgentsOpen(true); } : undefined}
       onNewAgent={agents !== null && mayManageAgents ? () => { setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
