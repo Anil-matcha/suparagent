@@ -1311,16 +1311,12 @@ export function ChatApp() {
     const nextModel = model?.trim() || null;
     const nextEffort = effort?.trim() || null;
     if (threadId !== null) {
-      if (scope === "default") {
-        writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
-        void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
-      }
-      if (provider !== selectedProvider) {
-        router.push(`/chat?engine=${encodeURIComponent(provider)}${nextModel ? `&model=${encodeURIComponent(nextModel)}` : ""}${nextEffort ? `&effort=${encodeURIComponent(nextEffort)}` : ""}`);
-        return;
-      }
       try {
-        const updated = await api.updateThread(threadId, { model: nextModel, effort: nextEffort });
+        const updated = await api.updateThread(threadId, { provider, model: nextModel, effort: nextEffort });
+        if (scope === "default") {
+          writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
+          void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
+        }
         setThreads((previous) => previous?.map((item) => item.id === threadId ? updated : item) ?? null);
         setOpenedThread((previous) => previous?.id === threadId ? updated : previous);
       } catch (err) {
@@ -2166,6 +2162,7 @@ export function ChatApp() {
             onSaveAsSkill={canSaveSkill ? () => { setSkillSeed({ source: { thread_id: threadId!, turn_id: skillTurnId! }, nonce: Date.now() }); setPanel("skills"); } : undefined}
             engines={engines}
             selectedProvider={selectedProvider}
+            claudeAccount={skillAgent?.claude_account}
             selectedModel={selectedModel}
             selectedEffort={selectedEffort}
             isNewThread={threadId === null}

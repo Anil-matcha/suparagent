@@ -710,6 +710,7 @@ export function AgentSettingsAccordion({
                   <ModelPicker
                     engines={engines}
                     selectedProvider={draft.provider}
+                    claudeAccount={draft.claude_account}
                     selectedModel={draft.model}
                     selectedEffort={draft.effort}
                     hideThreadScope
