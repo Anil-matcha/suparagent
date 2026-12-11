@@ -8,6 +8,8 @@ export type RememberedRightPanel = "inbox" | "agent" | "computer" | "usage";
 export const SIDEBAR_DENSITY_KEY = "od-sidebar-density";
 export const SIDEBAR_VIEW_MODE_KEY = "od-sidebar-view-mode";
 export const INTERFACE_MODE_KEY = "od-interface-mode";
+// Device-local choice to try the two-step New agent flow. Off unless set; nothing about an agent depends on it.
+export const NEW_AGENT_FLOW_KEY = "od-new-agent-flow";
 export const RIGHT_PANEL_OPEN_KEY = "od-right-panel-open";
 export const SIDEBAR_COLLAPSED_SECTIONS_KEY = "od-sidebar-collapsed-sections";
 export const SIDEBAR_SECTION_ORDER_KEY = "od-sidebar-section-order";
@@ -201,6 +203,26 @@ export function saveInterfaceMode(mode: InterfaceMode, storage?: Pick<Storage, "
   try {
     const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
     target?.setItem(INTERFACE_MODE_KEY, mode);
+  } catch {
+    // storage unavailable
+  }
+  notify();
+}
+
+export function readNewAgentFlow(storage?: Pick<Storage, "getItem"> | null): boolean {
+  try {
+    const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
+    return target?.getItem(NEW_AGENT_FLOW_KEY) === "two-step";
+  } catch {
+    return false;
+  }
+}
+
+export function saveNewAgentFlow(on: boolean, storage?: Pick<Storage, "setItem" | "removeItem"> | null): void {
+  try {
+    const target = storage === undefined ? (typeof window !== "undefined" ? window.localStorage : null) : storage;
+    if (on) target?.setItem(NEW_AGENT_FLOW_KEY, "two-step");
+    else target?.removeItem(NEW_AGENT_FLOW_KEY);
   } catch {
     // storage unavailable
   }

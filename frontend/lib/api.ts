@@ -422,6 +422,8 @@ export type PermissionAsk = {
   answered_at: string | null;
 };
 
+export type AgentDraft = { name: string; title: string; instructions: string; source: "model" | "fallback" };
+
 export type ApprovalMode = "ask" | "accept_edits" | "approve_for_me" | "plan" | "full_access";
 
 // An agent's own isolated machine (a Docker container) where its turns run
@@ -1832,6 +1834,10 @@ export const api = {
 
   createAgent: (input: AgentInput) =>
     request<Agent>("/agents", { method: "POST", body: JSON.stringify(input) }),
+
+  // A first draft (name, title, instructions) from one sentence. Nothing is created.
+  draftAgent: (description: string, provider?: string | null) =>
+    request<AgentDraft>("/agents/draft", { method: "POST", body: JSON.stringify({ description, ...(provider ? { provider } : {}) }) }),
 
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
