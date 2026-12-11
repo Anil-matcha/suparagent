@@ -7,14 +7,11 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSettings } from "./LanguageSettings";
 import { Applies } from "./Applies";
 import { SavedConfirmation, useSavedConfirmation } from "./SavedConfirmation";
-import { useSyncExternalStore } from "react";
-import { readNewAgentFlow, saveNewAgentFlow, subscribeSidebarPrefs } from "@/lib/sidebar-preferences";
 import { useT } from "@/lib/use-i18n";
 
 export function GeneralSettings() {
   const t = useT();
   const confirmation = useSavedConfirmation();
-  const newAgentFlow = useSyncExternalStore(subscribeSidebarPrefs, readNewAgentFlow, () => false);
   return <div className="space-y-6">
     <div id="setting-general-appearance" data-setting-id="setting-general-appearance" data-setting-container tabIndex={-1}>
       <SettingsCard title={t("appSettings.general.appearance")} description={t("appSettings.general.appearanceHelp")} action={<ThemeToggle onChange={() => confirmation.showSaved("theme")} />}>
@@ -33,15 +30,6 @@ export function GeneralSettings() {
     </div>
     <div id="setting-general-setup" data-setting-id="setting-general-setup" data-setting-container tabIndex={-1}>
       <SettingsCard title={t("appSettings.general.gettingStarted")} description={t("appSettings.general.gettingStartedHelp")} action={<Link className="shrink-0 text-sm font-medium text-accent hover:underline" href="/onboarding/">{t("appSettings.general.openSetup")}</Link>} />
-    </div>
-    <div id="setting-general-new-agent-flow" data-setting-id="setting-general-new-agent-flow" data-setting-container tabIndex={-1}>
-      <SettingsCard title="New agent flow (preview)" description="Try a shorter New agent: describe the job or pick a template, then review one screen. The full form stays one click away under Advanced settings.">
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={newAgentFlow} onChange={(event) => { saveNewAgentFlow(event.target.checked); confirmation.showSaved("new-agent-flow"); }} />
-          Use the two-step New agent flow on this device
-        </label>
-        <div className="flex items-center gap-3"><Applies when="now" /><SavedConfirmation visible={confirmation.saved.has("new-agent-flow")} /></div>
-      </SettingsCard>
     </div>
     <SettingsCard title={t("appSettings.general.agentSettings")} description={t("appSettings.general.agentSettingsHelp")}>
       <ul className="divide-y divide-line">

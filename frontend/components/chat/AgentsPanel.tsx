@@ -40,7 +40,6 @@ import { MemoryPanel } from "./MemoryPanel";
 import { ChooseTeam } from "./ChooseTeam";
 import { TemplateAppChoice, TemplateSkillChoices, TemplatesGallery } from "./TemplatesGallery";
 import { DescribeStep, ReviewStep, type DescribeResult } from "./agents/NewAgentWizard";
-import { readNewAgentFlow } from "@/lib/sidebar-preferences";
 import { templateAppGrant, templateAppLabel } from "@/lib/template-app";
 import { hireSummary, installTemplateSkills, skillInstallNotice, uniqueAgentName, type AgentTemplate } from "@/lib/templates";
 import { useSession } from "@/components/AuthGate";
@@ -297,8 +296,9 @@ export function AgentsPanel({
   const [hireSeveral, setHireSeveral] = useState(false);
   const [fromTemplate, setFromTemplate] = useState<{ template: AgentTemplate; skills: string[]; useApp: boolean } | null>(null);
   // The two-step New agent flow, when this device switched it on (Settings, General). Otherwise the full form opens as before.
-  // "describe" and "review" are its two steps; "advanced" shows every other setting of the same draft.
-  const [stage, setStage] = useState<"describe" | "review" | "advanced" | null>(() => startCreating && !initialEditAgent && readNewAgentFlow() ? "describe" : null);
+  // New agent is two steps: "describe" and "review"; "advanced" shows every other setting of the same draft.
+  // null is the full form (Start blank instead) or no new agent at all.
+  const [stage, setStage] = useState<"describe" | "review" | "advanced" | null>(() => startCreating && !initialEditAgent ? "describe" : null);
   const [wizardNote, setWizardNote] = useState("");
   const [draft, setDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating && stage === null ? EMPTY : null);
   const [originalDraft, setOriginalDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating && stage === null ? EMPTY : null);
@@ -1670,7 +1670,7 @@ export function AgentsPanel({
               <div className="mb-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="primary" onClick={() => (readNewAgentFlow() ? setStage("describe") : openDraft({ ...EMPTY }))}>
+                    <Button variant="primary" onClick={() => (setStage("describe"))}>
                       {t("sidebar.newAgent")}
                     </Button>
                     {onSetupChat && admin && (
