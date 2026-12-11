@@ -15,6 +15,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plug,
   Plus,
   Settings,
   SquarePen,
@@ -26,6 +27,7 @@ import { useState } from "react";
 import type { Agent, AgentFolder, Thread } from "@/lib/api";
 import { clickThreadSelection, closedThreadIds, selectAllThreadIds } from "@/lib/bulk-select";
 import { cn } from "@/lib/cn";
+import { agentAppsSummary } from "@/lib/template-app";
 import { chatRouteHref, type Panel } from "@/lib/panel";
 import { relativeTime } from "@/lib/relative-time";
 import { useT } from "@/lib/use-i18n";
@@ -52,6 +54,7 @@ export type AgentActions = {
   onDuplicate?: (agent: Agent) => void;
   onArchive?: (agent: Agent) => void;
   onEdit?: (agent: Agent) => void;
+  onOpenApps?: (agent: Agent) => void;
   onChangeLead?: (agent: Agent, remove: boolean) => void;
   onDelete?: (agent: Agent) => void;
   onNewThread?: (agent: Agent, folderId?: string | null) => void;
@@ -139,6 +142,7 @@ export function AgentRow({
 
   const folders = agent.folders ?? [];
   const hasUnread = threads.some((item) => unreadIds.has(item.id));
+  const appsSummary = agentAppsSummary(agent);
   const needle = query.trim();
 
   // Icon rail representation: compact centered avatar with status dot & tooltip.
@@ -556,6 +560,14 @@ export function AgentRow({
               {agentActions.onEdit && (
                 <MenuItem onSelect={() => agentActions.onEdit!(agent)} icon={<Settings size={14} />}>
                   {t("sidebar.agentSettings")}
+                </MenuItem>
+              )}
+              {agentActions.onOpenApps && appsSummary && (
+                <MenuItem onSelect={() => agentActions.onOpenApps!(agent)} icon={<Plug size={14} />}>
+                  <span className="min-w-0 truncate">{appsSummary.label}</span>
+                  <span className={`ml-auto shrink-0 pl-3 text-xs ${appsSummary.connected ? "text-muted" : "text-warning"}`}>
+                    {appsSummary.connected ? "Connected" : "Needs connecting"}
+                  </span>
                 </MenuItem>
               )}
               {agentActions.onRename && (

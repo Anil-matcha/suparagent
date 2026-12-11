@@ -221,7 +221,7 @@ export function TemplateAppChoice({
           ? "Checking connected apps…"
           : connected.length > 0
             ? `Connected: ${connected.map((account) => account.alias || account.id).join(", ")}. The agent can read it; changes always ask you first.`
-            : <>{label} is not connected yet. <Link href="/apps/" className="text-accent underline underline-offset-2">Connect it on the Apps page</Link>, then allow it for this agent in its Apps settings.</>}
+            : <>{label} is not connected yet. The agent lists it as needing a connection. <Link href="/apps/" className="text-accent underline underline-offset-2">Connect it on the Apps page</Link>, then allow your account in the agent&apos;s Apps settings.</>}
       </p>
     </fieldset>
   );

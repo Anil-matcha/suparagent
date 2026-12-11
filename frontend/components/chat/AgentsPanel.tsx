@@ -428,10 +428,8 @@ export function AgentsPanel({
   const grantTemplateApp = async (agent: Agent, source: { template: AgentTemplate; useApp: boolean }): Promise<string | null> => {
     const slug = source.template.primary_app;
     if (!slug || !source.useApp || !admin || !supportsConnectedApps(agent.provider)) return null;
-    const grant = templateAppGrant(slug, appAccounts);
-    if (!grant) return null;
     try {
-      await api.updateAgent(agent.id, grant);
+      await api.updateAgent(agent.id, templateAppGrant(slug, appAccounts));
       return null;
     } catch (err) {
       return `The agent was saved, but ${templateAppLabel(slug)} could not be allowed: ${errorText(err)}`;
