@@ -856,6 +856,7 @@ class ThreadRuntime:
                 db,
                 thread_id,
                 prompt_text,
+                expected_engine=(thread.provider, thread.provider_session_id),
                 owner_instance=self.instance_id,
                 attachments=[a.public() for a, _ in attached] or None,
                 origin=team_origin,
@@ -2030,9 +2031,15 @@ def _fallback_handoff(events) -> str:
     or tool effects, and none of their requests should be executed again.
     """
     pending = set()
+    transcript_turns = set()
     for event in events:
         if event.type == "session.reset":
             pending.clear()
+            transcript_turns.clear()
+        elif event.type == "turn.started":
+            transcript_turns.add(event.turn_id)
+        elif event.type == "thread.engine_changed":
+            pending = transcript_turns.copy()
         elif event.type == "engine.switched":
             pending.add(event.turn_id)
         elif event.type == "branch.context":

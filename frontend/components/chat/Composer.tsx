@@ -71,6 +71,7 @@ export function Composer({
   draftKey = null,
   engines,
   selectedProvider,
+  claudeAccount,
   selectedModel,
   selectedEffort,
   isNewThread = false,
@@ -122,6 +123,7 @@ export function Composer({
   draftKey?: string | null;
   engines?: Engine[] | null;
   selectedProvider?: string;
+  claudeAccount?: string | null;
   selectedModel?: string | null;
   selectedEffort?: string | null;
   isNewThread?: boolean;
@@ -664,6 +666,7 @@ export function Composer({
                   key={draftKey ?? "global"}
                   engines={engines}
                   selectedProvider={selectedProvider}
+                  claudeAccount={claudeAccount}
                   selectedModel={selectedModel ?? null}
                   selectedEffort={selectedEffort}
                   isNewThread={isNewThread}
