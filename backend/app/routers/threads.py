@@ -336,6 +336,7 @@ async def send_turn(
         principal = principal_of(request.scope)
         return await rt.send_turn(
             thread_id, payload.prompt_text, attachment_ids=payload.attachment_ids, skills=payload.skills,
+            screen_pick=payload.screen_pick,
             configuration_allowed=principal is None or principal.is_admin,
             setup_allowed=_setup_allowed(principal),
             person_id=principal.person_id if principal else None,

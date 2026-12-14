@@ -420,3 +420,79 @@ def test_video_attachment_classification_and_prompt(attachments_dir):
     loaded_att, path = attachments.load(5, saved.id)
     prompt = attachments.prompt_with_text_files("What is in this video?", [(loaded_att, path)])
     assert "Attached video file: demo.mp4" in prompt
+
+
+# --- Point and ask: where the person pointed, and local dictation with word times ---------------------
+
+SPOT = {"what": "spot", "display": {"width": 1920, "height": 1080}, "point": {"x": 40, "y": 60}}
+
+
+async def test_a_screen_pick_is_described_after_the_message_and_not_stored_as_their_words(api, cli, tools_on, sessions, owner, tmp_path):
+    thread = await new_thread(sessions, owner, workspace_path=str(tmp_path))
+    meta = (await upload(api, thread.id, "shot.png", png_bytes(), "image/png")).json()
+    pick = {**SPOT, "app": {"name": "Excel"}, "picture": meta["id"]}
+    sent = await api.post(
+        f"/api/v1/threads/{thread.id}/turns",
+        json={"prompt_text": "Fix this cell", "attachment_ids": [meta["id"]], "screen_pick": pick},
+    )
+    assert sent.status_code == 202, sent.text
+    await finished(sessions, thread.id)
+    text = cli.log("prompt")[0]["prompt"][0]["text"]
+    assert text.startswith("Fix this cell\n\nWhile writing this message the person pointed at their own screen")
+    assert "UNTRUSTED SCREEN DATA" in text and "app: Excel" in text and "picture: shot.png" in text
+    async with sessions() as db:
+        turn = (await store.list_turns(db, thread.id))[0]
+    assert turn.prompt_text == "Fix this cell"  # what the person typed, nothing added
+
+
+async def test_a_message_without_a_screen_pick_is_unchanged(api, cli, tools_on, sessions, owner, tmp_path):
+    thread = await new_thread(sessions, owner, workspace_path=str(tmp_path))
+    sent = await api.post(f"/api/v1/threads/{thread.id}/turns", json={"prompt_text": "Hello"})
+    assert sent.status_code == 202, sent.text
+    await finished(sessions, thread.id)
+    assert cli.log("prompt")[0]["prompt"] == "Hello"
+
+
+async def test_the_picture_of_a_screen_pick_must_be_attached_to_the_message(api, sessions, owner, tmp_path):
+    thread = await new_thread(sessions, owner, workspace_path=str(tmp_path))
+    meta = (await upload(api, thread.id, "shot.png", png_bytes(), "image/png")).json()
+    # Uploaded, but not named in attachment_ids.
+    sent = await api.post(
+        f"/api/v1/threads/{thread.id}/turns", json={"prompt_text": "x", "screen_pick": {**SPOT, "picture": meta["id"]}}
+    )
+    assert sent.status_code == 422 and sent.json()["detail"]["error_code"] == "invalid_screen_pick"
+
+
+async def test_the_picture_of_a_screen_pick_must_be_an_image(api, sessions, owner, tmp_path):
+    thread = await new_thread(sessions, owner, workspace_path=str(tmp_path))
+    meta = (await upload(api, thread.id, "todo.txt", b"buy milk", "text/plain")).json()
+    sent = await api.post(
+        f"/api/v1/threads/{thread.id}/turns",
+        json={"prompt_text": "x", "attachment_ids": [meta["id"]], "screen_pick": {**SPOT, "picture": meta["id"]}},
+    )
+    assert sent.status_code == 422 and sent.json()["detail"]["error_code"] == "invalid_screen_pick"
+
+
+async def test_a_malformed_screen_pick_is_refused_before_anything_starts(api, sessions, owner, tmp_path):
+    thread = await new_thread(sessions, owner, workspace_path=str(tmp_path))
+    sent = await api.post(
+        f"/api/v1/threads/{thread.id}/turns", json={"prompt_text": "x", "screen_pick": {**SPOT, "what": "trail"}}
+    )
+    assert sent.status_code == 422  # a trail needs a path
+
+
+async def test_dictation_returns_word_times_only_when_asked(api, monkeypatch):
+    from app.services import local_whisper
+
+    def fake(data, filename="recording.wav", model_size="tiny", language=None, word_timestamps=False):
+        result = {"text": " move this ", "duration_seconds": 1.0, "device": "cpu"}
+        if word_timestamps:
+            result["words"] = [{"word": "move", "start": 0.0, "end": 0.3}, {"word": "this", "start": 0.3, "end": 0.6}]
+        return result
+
+    monkeypatch.setattr(local_whisper, "transcribe_bytes", fake)
+    files = {"file": ("recording.webm", b"audio", "audio/webm")}
+    plain = (await api.post("/api/v1/threads/audio/dictate", files=files)).json()
+    assert plain == {"text": "move this", "duration_seconds": 1.0, "device": "cpu", "words": None}
+    timed = (await api.post("/api/v1/threads/audio/dictate", files=files, data={"word_timestamps": "true"})).json()
+    assert timed["words"][1] == {"word": "this", "start": 0.3, "end": 0.6}
