@@ -7,6 +7,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, ApiError, isLaunchTokenMissing, type Agent, type AgentFolder, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
 import { notifyApprovalNeeded, notifyTurnCompletion } from "@/lib/desktop-notifications";
+import { PointOverlay, type PointResult } from "./PointOverlay";
+import { captureFrame, PointCancelled, type CapturedFrame } from "@/lib/point-capture";
+import { currentPointSupport, withPicture, type PointedDraft, type ScreenPickDraft } from "@/lib/point";
+import { readPointEnabled, subscribePointPrefs } from "@/lib/point-preferences";
 import { activeAgents, approvalModeLabel, modelLabel } from "@/lib/agents";
 import { pendingApprovals, type NeedsYouItem } from "@/lib/transcript";
 import { attachmentProblem, conversationUsage, formatCost, formatTokens, MAX_ATTACHMENTS } from "@/lib/everyday";
@@ -335,6 +339,13 @@ export function ChatApp() {
   const [todaySnapshot, setTodaySnapshot] = useState<NeedsYouSnapshot | null>(null);
   // Files chosen for the next message, and why one was refused.
   const [attached, setAttached] = useState<File[]>([]);
+  // Point and ask (device setting, off by default): the frozen frame being marked, and the gesture for the picture
+  // that sits among `attached`. The gesture only counts while that picture is still attached.
+  const pointEnabled = useSyncExternalStore(subscribePointPrefs, () => readPointEnabled(), () => false);
+  const [pointFrame, setPointFrame] = useState<CapturedFrame | null>(null);
+  const [pointBusy, setPointBusy] = useState(false);
+  const [pointed, setPointed] = useState<{ file: File; pick: ScreenPickDraft } | null>(null);
+  const activePointed = pointed !== null && attached.includes(pointed.file) ? pointed : null;
   const [replyState, setReplyState] = useState<{ threadId: number | null; value: ReplyTarget | null }>({ threadId: null, value: null });
   const replyTo = replyState.threadId === threadId ? replyState.value : null;
   const setReplyTo = useCallback((value: ReplyTarget | null) => setReplyState({ threadId, value }), [threadId]);
@@ -1004,6 +1015,36 @@ export function ChatApp() {
     setAttachNotice(problems.length ? problems.join(" ") : null);
   };
 
+  const startPoint = async () => {
+    if (pointBusy || pointFrame) return;
+    const support = currentPointSupport();
+    if (!support.ok) {
+      setAttachNotice(t(support.reason === "insecure" ? "point.insecure" : "point.unsupported"));
+      return;
+    }
+    setPointBusy(true);
+    setAttachNotice(null);
+    try {
+      setPointFrame(await captureFrame());
+    } catch (err) {
+      if (!(err instanceof PointCancelled)) setAttachNotice(t("point.captureFailed"));
+    } finally {
+      setPointBusy(false);
+    }
+  };
+
+  const finishPoint = (result: PointResult) => {
+    setPointFrame(null);
+    if (attached.length >= MAX_ATTACHMENTS) {
+      setAttachNotice(`Attach at most ${MAX_ATTACHMENTS} files to one message.`);
+      return;
+    }
+    // One pointed picture per message: a newer one replaces the earlier one.
+    setAttached((previous) => [...previous.filter((file) => file !== pointed?.file), result.file]);
+    setPointed(result);
+    setAttachNotice(null);
+  };
+
   const send = async () => {
     if (transcript.runningTurnId !== null) {
       if (!canMessageDuringRun || threadId === null) return;
@@ -1083,6 +1124,7 @@ export function ChatApp() {
     let id = threadId;
     const ids: string[] = [];
     let uploadedCount = 0;
+    const sentPick: PointedDraft | null = activePointed ? { pick: activePointed.pick, pictureIndex: attached.indexOf(activePointed.file) } : null;
     try {
       if (id === null) {
         id = (
@@ -1108,7 +1150,8 @@ export function ChatApp() {
       if (audioUrl.trim()) ids.push((await api.importAudioUrl(id, audioUrl.trim(), audioConsent ? "openai" : "", processing.signal)).id);
       processing.signal.throwIfAborted();
       liveTurnStarted.current = true;
-      await api.sendTurn(id, message, ids, usedSkills);
+      await api.sendTurn(id, message, ids, usedSkills, sentPick ? withPicture(sentPick.pick, ids, sentPick.pictureIndex) ?? undefined : undefined);
+      setPointed(null);
       setDraft("");
       setChosenSkills(() => []);
       setAttached([]);
@@ -1131,6 +1174,7 @@ export function ChatApp() {
           attachmentIds: ids,
           replyTo,
           citations,
+          pointed: sentPick,
         });
         const remainingFiles = attached.slice(uploadedCount);
         if (remainingFiles.length > 0) {
@@ -1147,6 +1191,7 @@ export function ChatApp() {
         setAudioConsent(false);
         setAttachNotice(null);
         setSendError(null);
+        setPointed(null);
       }
       if (err instanceof ApiError && err.code === "skill_unavailable") setSkillsTick((n) => n + 1);
     } finally {
@@ -1189,7 +1234,7 @@ export function ChatApp() {
       }
       processing.signal.throwIfAborted();
       liveTurnStarted.current = true;
-      await api.sendTurn(id, item.rawText, ids, item.skills);
+      await api.sendTurn(id, item.rawText, ids, item.skills, item.pointed ? withPicture(item.pointed.pick, ids, item.pointed.pictureIndex) ?? undefined : undefined);
       failedFilesRef.current.delete(item.id);
       setFailedSends(removeFailedSend(threadId, item.id));
       if (id !== threadId) removeFailedSend(id, item.id);
@@ -2130,6 +2175,7 @@ export function ChatApp() {
               onDismiss={() => setDismissedContextKey(contextWarningKey)}
             />
           )}
+          {pointFrame ? <PointOverlay frame={pointFrame} onDone={finishPoint} onCancel={() => setPointFrame(null)} /> : null}
           <ComposerFailedSends
             items={failedSends}
             retryingId={retryingFailedId}
@@ -2155,6 +2201,8 @@ export function ChatApp() {
             onStop={stop}
             files={attached}
             onAddFiles={addFiles}
+            onPoint={pointEnabled && currentPointSupport().ok ? () => void startPoint() : undefined}
+            pointBusy={pointBusy || pointFrame !== null}
             onRemoveFile={(index) => {
               setAttached((previous) => previous.filter((_, i) => i !== index));
               setAttachNotice(null);

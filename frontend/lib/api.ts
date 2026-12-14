@@ -1,5 +1,6 @@
 import { readCachedPreference, resolveEngineModel } from "./engine-selection.ts";
 import { WORKSPACE_OFFLINE_CODE, WORKSPACE_OFFLINE_MESSAGE, isWorkspaceOfflineBody } from "./workspace-offline.ts";
+import type { ScreenPickPayload } from "./point.ts";
 import type { SlackLinkCode, SlackStatus } from "./slack";
 import type { DiscordLinkCode, DiscordStatus } from "./discord";
 import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview, SkillLearnSource } from "./skills";
@@ -2123,13 +2124,16 @@ export const api = {
   // conversation's engine cannot read images.
   // `skills`: names of the agent's enabled skills the person picked for this message
   // (at most 3); 422 skill_unavailable when one is missing or off.
-  sendTurn: (threadId: number, promptText: string, attachmentIds: string[] = [], skills: string[] = []) =>
+  // `screenPick`: where the person pointed on their screen (Point and ask). Its `picture` must be one of
+  // `attachmentIds`, else 422 invalid_screen_pick.
+  sendTurn: (threadId: number, promptText: string, attachmentIds: string[] = [], skills: string[] = [], screenPick?: ScreenPickPayload) =>
     request<ThreadTurn>(`/threads/${threadId}/turns`, {
       method: "POST",
       body: JSON.stringify({
         prompt_text: promptText,
         ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         ...(skills.length ? { skills } : {}),
+        ...(screenPick ? { screen_pick: screenPick } : {}),
       }),
     }),
 
