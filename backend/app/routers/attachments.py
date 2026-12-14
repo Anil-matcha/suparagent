@@ -87,14 +87,22 @@ async def audio_capabilities():
     return await asyncio.to_thread(audio_ingestion.capabilities)
 
 
+class DictatedWord(BaseModel):
+    word: str
+    start: float
+    end: float
+
+
 class DictationResponse(BaseModel):
     text: str
     duration_seconds: float = 0.0
     device: str = "cpu"
+    # Only when `word_timestamps` was asked for: each word with its start and end in seconds.
+    words: list[DictatedWord] | None = None
 
 
 @router.post("/audio/dictate", response_model=DictationResponse)
-async def dictate_audio(file: UploadFile = File(...)):
+async def dictate_audio(file: UploadFile = File(...), word_timestamps: bool = Form(False)):
     """Transcribe a microphone recording using local Whisper on CPU/GPU."""
     from app.services import local_whisper
     data = await file.read(audio_ingestion.MAX_BYTES + 1)
@@ -108,11 +116,14 @@ async def dictate_audio(file: UploadFile = File(...)):
         )
     filename = file.filename or "recording.webm"
     try:
-        result = await asyncio.to_thread(local_whisper.transcribe_bytes, data, filename)
+        result = await asyncio.to_thread(
+            lambda: local_whisper.transcribe_bytes(data, filename, word_timestamps=word_timestamps)
+        )
         return DictationResponse(
             text=result.get("text", "").strip(),
             duration_seconds=result.get("duration_seconds", 0.0),
             device=result.get("device", "cpu"),
+            words=result.get("words") if word_timestamps else None,
         )
     except ImportError:
         raise HTTPException(status_code=503, detail={"error_code": "dictation_unavailable", "message": "Local dictation is not available on this machine."})
