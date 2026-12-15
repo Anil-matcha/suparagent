@@ -496,3 +496,26 @@ async def test_dictation_returns_word_times_only_when_asked(api, monkeypatch):
     assert plain == {"text": "move this", "duration_seconds": 1.0, "device": "cpu", "words": None}
     timed = (await api.post("/api/v1/threads/audio/dictate", files=files, data={"word_timestamps": "true"})).json()
     assert timed["words"][1] == {"word": "this", "start": 0.3, "end": 0.6}
+
+
+async def test_the_speech_model_is_not_downloaded_without_consent(api, monkeypatch):
+    from app.services import voice_models
+
+    started = []
+    monkeypatch.setattr(voice_models, "start_install", lambda *a, **k: started.append(1) or True)
+    refused = await api.post("/api/v1/threads/audio/voice-model", json={})
+    assert refused.status_code == 400 and refused.json()["detail"]["error_code"] == "consent_required"
+    assert started == []
+    accepted = await api.post("/api/v1/threads/audio/voice-model", json={"consent": True})
+    assert accepted.status_code == 202 and started == [1]
+    assert accepted.json()["id"] == "whisper-tiny"
+
+
+async def test_installed_only_dictation_refuses_when_the_model_is_missing(api, monkeypatch):
+    from app.services import local_whisper, voice_models
+
+    monkeypatch.setattr(voice_models, "installed", lambda model_id: False)
+    monkeypatch.setattr(local_whisper, "transcribe_bytes", lambda *a, **k: pytest.fail("must not transcribe"))
+    files = {"file": ("recording.webm", b"audio", "audio/webm")}
+    missing = await api.post("/api/v1/threads/audio/dictate", files=files, data={"installed_only": "true"})
+    assert missing.status_code == 409 and missing.json()["detail"]["error_code"] == "voice_model_missing"

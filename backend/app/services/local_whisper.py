@@ -79,7 +79,15 @@ def get_model(model_size: str = "tiny"):
             device,
             compute_type,
         )
-        _LOADED_MODEL = WhisperModel(model_size, device=device, compute_type=compute_type)
+        # The checked copy the person installed, when there is one: no network, and the files are the pinned ones.
+        from app.services import voice_models
+
+        local = voice_models.installed_path(model_size)
+        _LOADED_MODEL = (
+            WhisperModel(local, device=device, compute_type=compute_type, local_files_only=True)
+            if local
+            else WhisperModel(model_size, device=device, compute_type=compute_type)
+        )
         _LOADED_MODEL_SIZE = model_size
         return _LOADED_MODEL
 
