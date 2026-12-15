@@ -11,6 +11,7 @@ import {
 import { BrowserSharing } from "./BrowserSharing";
 import { ChatScreen } from "./ChatScreen";
 import { SettingsScreen } from "./SettingsScreen";
+import { normalizeServerUrl, serverPermissionPattern } from "../chrome/server";
 
 export function App() {
   const [serverUrl, setServerUrl] = useState("http://127.0.0.1:8000");
@@ -56,8 +57,20 @@ export function App() {
   const pairDevice = async (e: React.FormEvent) => {
     e.preventDefault();
     setPairError(null);
-    const cleanUrl = serverUrl.trim().replace(/\/+$/, "");
+    let parsedUrl: URL;
     try {
+      parsedUrl = normalizeServerUrl(serverUrl);
+    } catch (error) {
+      setPairError(error instanceof Error ? error.message : "Enter a valid server URL.");
+      return;
+    }
+    const cleanUrl = parsedUrl.toString().replace(/\/$/, "");
+    try {
+      const granted = await chrome.permissions.request({ origins: [serverPermissionPattern(parsedUrl)] });
+      if (!granted) {
+        setPairError("Allow access to this server in Chrome to connect the extension.");
+        return;
+      }
       const verRes = await fetch(`${cleanUrl}/api/v1/version`);
       if (verRes.ok) {
         const ver = await verRes.json();

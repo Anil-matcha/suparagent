@@ -6,7 +6,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SERVER_ORIGIN = process.env.VITE_SERVER_ORIGIN || "http://127.0.0.1:8000";
 
 function mv3ManifestPlugin(serverOrigin: string): Plugin {
-  const originPattern = `${serverOrigin.replace(/\/+$/, "")}/*`;
+  const parsedServerOrigin = new URL(serverOrigin);
+  const originPattern = `${parsedServerOrigin.protocol}//${parsedServerOrigin.hostname}/*`;
   const manifest = {
     manifest_version: 3,
     name: "Suparagent Side Panel",
@@ -19,16 +20,26 @@ function mv3ManifestPlugin(serverOrigin: string): Plugin {
       "tabGroups",
       "debugger",
       "notifications",
-      "alarms",
       "downloads",
     ],
-    host_permissions: [originPattern],
+    optional_host_permissions: [originPattern, "http://*/*", "https://*/*"],
+    icons: {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png",
+    },
     background: {
       service_worker: "background.js",
       type: "module",
     },
     action: {
       default_title: "Open Suparagent",
+      default_icon: {
+        "16": "icons/icon-16.png",
+        "32": "icons/icon-32.png",
+        "48": "icons/icon-48.png",
+      },
     },
     side_panel: {
       default_path: "sidepanel.html",

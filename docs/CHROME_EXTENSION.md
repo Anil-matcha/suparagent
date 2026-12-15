@@ -18,6 +18,7 @@ The **Suparagent Side Panel** extension (`extension/`) lets you chat with your a
 1. Configure `CHROME_EXTENSION_IDS` on the backend server with your Chrome extension's 32-character ID.
 2. In Suparagent Web UI, go to **Settings → Devices**, choose **Chrome extension (side-panel chat and shared tabs)**, and create a pairing code.
 3. Open the Chrome extension side panel, enter your server URL and pairing code, and pair.
+   On the first pairing, Chrome asks the extension for access to the server host you entered. This access is required for pairing and later chat connections; the extension requests it only when you submit the pairing form.
 
 ## Stopping Sharing or Signing Out
 

@@ -8,6 +8,7 @@ import {
   normalizePresenceTabs,
   sanitizePresenceUrl,
 } from "../src/chrome/messages.ts";
+import { normalizeServerUrl, serverPermissionPattern } from "../src/chrome/server.ts";
 
 test("contract version matches backend chrome-v1", () => {
   assert.equal(CONTRACT_VERSION, "chrome-v1");
@@ -49,4 +50,13 @@ test("OAuth consent detector flags authorize URLs with client_id (Rule A8)", () 
 test("reconnect backoff stays bounded with jitter", () => {
   assert.equal(nextReconnectDelayMs(0, 0), 1000);
   assert.equal(nextReconnectDelayMs(10, 0), 30000);
+});
+
+test("server URL validation and optional host permission scope", () => {
+  const url = normalizeServerUrl("https://agents.example.com:8443/base/");
+  assert.equal(url.toString(), "https://agents.example.com:8443/base");
+  assert.equal(serverPermissionPattern(url), "https://agents.example.com/*");
+  assert.throws(() => normalizeServerUrl("javascript:alert(1)"), /HTTP or HTTPS/);
+  assert.throws(() => normalizeServerUrl("https://user:secret@example.com"), /username and password/);
+  assert.throws(() => normalizeServerUrl("https://example.com/?token=secret"), /query string/);
 });

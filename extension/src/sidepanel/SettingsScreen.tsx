@@ -28,8 +28,11 @@ export function SettingsScreen({
       )}
       <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "12px 0" }}>
         <input type="checkbox" checked={sharing} onChange={(e) => onToggleSharing(e.target.checked)} />
-        Share open http(s) Chrome tabs with agents (URL queries and fragments stripped)
+        Share open http(s) Chrome tabs with agents
       </label>
+      <p style={{ margin: "-6px 0 12px", color: "#6b7280", fontSize: 11, lineHeight: 1.4 }}>
+        When enabled, sanitized tab URLs and titles are sent to your chosen server. Query strings, fragments, and embedded credentials are removed. Page content and browser actions are limited to agent browser tasks and follow site approvals.
+      </p>
 
       <h4 style={{ margin: "16px 0 6px" }}>Always-allowed sites</h4>
       {allowedOrigins.length === 0 ? (

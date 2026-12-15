@@ -30,6 +30,9 @@ export function BrowserSharing({
           Share tabs
         </label>
       </div>
+      <p style={{ margin: "6px 0 0", color: "#6b7280", fontSize: 11, lineHeight: 1.4 }}>
+        While sharing is on, sanitized tab URLs and titles go to your chosen server. Page content and browser actions are available only for agent browser tasks and follow site approvals.
+      </p>
       {asks.length > 0 && (
         <div style={{ marginTop: 8 }}>
           {asks.map((ask) => (
