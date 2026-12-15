@@ -67,6 +67,8 @@ class TemplateResponse(BaseModel):
     suggested_tools: list[str]
     # Optional read-only connected apps the worker's skills use when granted (keys of the Composio catalog).
     suggested_apps: list[str]
+    # The one connected app that fits this role best (a Composio app key), or None.
+    primary_app: str | None
     setup_depth: str
     setup_text: str | None
 
@@ -106,6 +108,7 @@ def _response(template: catalog.Template, ready: frozenset[str]) -> TemplateResp
         ],
         suggested_tools=list(template.suggested_tools),
         suggested_apps=list(template.suggested_apps),
+        primary_app=template.primary_app,
         setup_depth=template.setup_depth,
         setup_text=template.setup_text,
     )

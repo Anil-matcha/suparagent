@@ -79,6 +79,7 @@ export const zh: Record<MessageKey, string> = {
   "header.noAgent": "无智能体",
   "header.engine": "选择引擎和模型",
   "header.reconnecting": "正在重新连接…",
+  "header.offline": "你的工作区已离线。正在重新连接…",
   "header.unavailable": "不可用",
   "header.chatOnly": "仅聊天",
   "header.ready": "就绪",

@@ -244,6 +244,7 @@ export function Sidebar({
   onNewChat,
   onDeleteAgent,
   onEditAgent,
+  onOpenAgentApps,
   onChangeLead,
   onUpdateAgent,
   onDuplicateAgent,
@@ -281,6 +282,7 @@ export function Sidebar({
   onNewChat: (agentId?: number, folderId?: string | null) => void;
   onDeleteAgent?: (agent: Agent) => void;
   onEditAgent?: (agent: Agent) => void;
+  onOpenAgentApps?: (agent: Agent) => void;
   onChangeLead?: (agent: Agent, remove: boolean) => Promise<void>;
   onUpdateAgent?: (agentId: number, patch: Record<string, unknown>) => Promise<void>;
   onDuplicateAgent?: (agent: Agent) => Promise<void>;
@@ -435,6 +437,7 @@ export function Sidebar({
       ? (agent) => void onUpdateAgent(agent.id, { archived: true })
       : undefined,
     onEdit: onEditAgent,
+    onOpenApps: onOpenAgentApps,
     onChangeLead: onChangeLead
       ? (agent, remove) => void onChangeLead(agent, remove)
       : undefined,

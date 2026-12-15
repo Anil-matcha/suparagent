@@ -1,4 +1,5 @@
 import { readCachedPreference, resolveEngineModel } from "./engine-selection.ts";
+import { WORKSPACE_OFFLINE_CODE, WORKSPACE_OFFLINE_MESSAGE, isWorkspaceOfflineBody } from "./workspace-offline.ts";
 import type { SlackLinkCode, SlackStatus } from "./slack";
 import type { DiscordLinkCode, DiscordStatus } from "./discord";
 import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview, SkillLearnSource } from "./skills";
@@ -182,6 +183,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (body?.detail && typeof body.detail === "object" && !Array.isArray(body.detail)) extra = body.detail;
       detail = formatErrorDetail(body?.detail, detail);
       if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+      if (isWorkspaceOfflineBody(body)) {
+        code = WORKSPACE_OFFLINE_CODE;
+        detail = WORKSPACE_OFFLINE_MESSAGE;
+      }
     } catch {
       // response body wasn't JSON — fall back to statusText
     }
@@ -204,6 +209,10 @@ async function requestText(path: string): Promise<string> {
       const body = await res.json();
       detail = formatErrorDetail(body?.detail, detail);
       if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+      if (isWorkspaceOfflineBody(body)) {
+        code = WORKSPACE_OFFLINE_CODE;
+        detail = WORKSPACE_OFFLINE_MESSAGE;
+      }
     } catch {
       // not JSON
     }
@@ -412,6 +421,8 @@ export type PermissionAsk = {
   created_at: string;
   answered_at: string | null;
 };
+
+export type AgentDraft = { name: string; title: string; instructions: string; source: "model" | "fallback" };
 
 export type ApprovalMode = "ask" | "accept_edits" | "approve_for_me" | "plan" | "full_access";
 
@@ -1017,7 +1028,16 @@ async function readEventStream<T extends StreamEnvelope>(
     signal,
   });
   if (!res.ok || !res.body) {
-    throw new ApiError(res.status, res.statusText || "Could not open the live stream");
+    // The hosted router names its own cause at the top level of the body ({"error": "sandbox_unreachable"}).
+    let code: string | null = null;
+    try {
+      const body = await res.json();
+      if (typeof body?.error === "string") code = body.error;
+      else if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(res.status, res.statusText || "Could not open the live stream", code);
   }
   onOpen?.();
   const parser = createSseParser<T>(onEvent);
@@ -1819,6 +1839,10 @@ export const api = {
 
   createAgent: (input: AgentInput) =>
     request<Agent>("/agents", { method: "POST", body: JSON.stringify(input) }),
+
+  // A first draft (name, title, instructions) from one sentence. Nothing is created.
+  draftAgent: (description: string, provider?: string | null) =>
+    request<AgentDraft>("/agents/draft", { method: "POST", body: JSON.stringify({ description, ...(provider ? { provider } : {}) }) }),
 
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
@@ -2681,6 +2705,10 @@ async function errorFrom(res: Response): Promise<ApiError> {
     const body = await res.json();
     detail = formatErrorDetail(body?.detail, detail);
     if (typeof body?.detail?.error_code === "string") code = body.detail.error_code;
+    if (isWorkspaceOfflineBody(body)) {
+      code = WORKSPACE_OFFLINE_CODE;
+      detail = WORKSPACE_OFFLINE_MESSAGE;
+    }
   } catch {
     // not JSON
   }

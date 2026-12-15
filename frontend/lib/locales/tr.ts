@@ -79,6 +79,7 @@ export const tr: Record<MessageKey, string> = {
   "header.noAgent": "Ajan yok",
   "header.engine": "Motor ve model seçin",
   "header.reconnecting": "Yeniden bağlanıyor…",
+  "header.offline": "Çalışma alanınız çevrimdışı. Yeniden bağlanılıyor…",
   "header.unavailable": "Kullanılamıyor",
   "header.chatOnly": "yalnızca sohbet",
   "header.ready": "Hazır",

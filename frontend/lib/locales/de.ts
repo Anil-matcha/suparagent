@@ -79,6 +79,7 @@ export const de: Record<MessageKey, string> = {
   "header.noAgent": "Kein Agent",
   "header.engine": "Engine und Modell auswählen",
   "header.reconnecting": "Verbindung wird wiederhergestellt…",
+  "header.offline": "Dein Arbeitsbereich ist offline. Verbindung wird wiederhergestellt…",
   "header.unavailable": "Nicht verfügbar",
   "header.chatOnly": "nur Chat",
   "header.ready": "Bereit",

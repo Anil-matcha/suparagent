@@ -38,7 +38,9 @@ import { ComputerView } from "./ComputerPanel";
 import { EngineModelFields } from "./EngineModelFields";
 import { MemoryPanel } from "./MemoryPanel";
 import { ChooseTeam } from "./ChooseTeam";
-import { TemplateSkillChoices, TemplatesGallery } from "./TemplatesGallery";
+import { TemplateAppChoice, TemplateSkillChoices, TemplatesGallery } from "./TemplatesGallery";
+import { DescribeStep, ReviewStep, type DescribeResult } from "./agents/NewAgentWizard";
+import { templateAppGrant, templateAppLabel } from "@/lib/template-app";
 import { hireSummary, installTemplateSkills, skillInstallNotice, uniqueAgentName, type AgentTemplate } from "@/lib/templates";
 import { useSession } from "@/components/AuthGate";
 import { collaboration, type TeamState } from "@/lib/collaboration";
@@ -242,19 +244,21 @@ function saveFile(fileName: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+// The Create by chatting entry inside the new-agent form: collapsed by default, so the form stays the first thing seen.
 function SetupEntryDisclosure({ agents, engines, onStart, onCreateLead }: {
   agents: Agent[];
   engines: Engine[];
   onStart: (id: number) => void;
   onCreateLead: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details>
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="w-fit cursor-pointer list-none rounded-field py-1 text-sm font-medium text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
         Create by chatting
       </summary>
       <div className="mt-3">
-        <AgentSetupEntry agents={agents} engines={engines} onStart={onStart} onCreateLead={onCreateLead} />
+        <AgentSetupEntry agents={agents} engines={engines} onStart={onStart} onCreateLead={() => { onCreateLead(); setOpen(false); }} />
       </div>
     </details>
   );
@@ -290,9 +294,14 @@ export function AgentsPanel({
   const [gallery, setGallery] = useState(false);
   // "Hire several": the multi-select version of the gallery, which adds the ticked workers in one step.
   const [hireSeveral, setHireSeveral] = useState(false);
-  const [fromTemplate, setFromTemplate] = useState<{ template: AgentTemplate; skills: string[] } | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating ? EMPTY : null);
-  const [originalDraft, setOriginalDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating ? EMPTY : null);
+  const [fromTemplate, setFromTemplate] = useState<{ template: AgentTemplate; skills: string[]; useApp: boolean } | null>(null);
+  // The two-step New agent flow, when this device switched it on (Settings, General). Otherwise the full form opens as before.
+  // New agent is two steps: "describe" and "review"; "advanced" shows every other setting of the same draft.
+  // null is the full form (Start blank instead) or no new agent at all.
+  const [stage, setStage] = useState<"describe" | "review" | "advanced" | null>(() => startCreating && !initialEditAgent ? "describe" : null);
+  const [wizardNote, setWizardNote] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating && stage === null ? EMPTY : null);
+  const [originalDraft, setOriginalDraft] = useState<Draft | null>(() => initialEditAgent ? toDraft(initialEditAgent) : startCreating && stage === null ? EMPTY : null);
   const [editorSection, setEditorSection] = useState<EditorSection>(() => initialEditAgent ? "overview" : "basics");
   const [settingsSearch, setSettingsSearch] = useState("");
   const [notes, setNotes] = useState<NotesState | null>(null);
@@ -393,10 +402,13 @@ export function AgentsPanel({
     if (!draft || draft.name.trim() === "") return;
     const input = toInput(draft, admin);
     if (draft.id === null && fromTemplate) return createFromTemplate(input, fromTemplate);
+    const twoStep = draft.id === null && stage !== null;
+    let created: Agent | null = null;
     run(
       async () => {
         const agent = draft.id === null ? await api.createAgent({ ...input, make_lead: isLead }) : await api.updateAgent(draft.id, { ...input, ...(roleChoice?.id === draft.id ? { make_lead: isLead } : {}) });
         // Creation is already saved; subsequent coordination errors must not create another agent on retry.
+        if (draft.id === null) created = agent;
         const savedDraft = toDraft(agent);
         setDraft(savedDraft);
         setOriginalDraft(savedDraft);
@@ -416,16 +428,36 @@ export function AgentsPanel({
         setRoleChoice(null);
         setMemberChoices({});
         setDiscardConfirm(false);
+        // Made through the two-step flow: select the new agent and close, as a template does.
+        if (twoStep && created) {
+          setStage(null);
+          onCreated?.(created);
+          onClose();
+        }
       }
     );
   };
 
-  // Creates the agent, then adds the ticked skills; a skills failure never undoes the agent.
-  const createFromTemplate = async (input: AgentInput, source: { template: AgentTemplate; skills: string[] }) => {
+  // Gives a new agent read-only use of the template's one app, for the accounts already connected. Like skills, a
+  // failure here never undoes the agent; it returns a notice instead.
+  const grantTemplateApp = async (agent: Agent, source: { template: AgentTemplate; useApp: boolean }): Promise<string | null> => {
+    const slug = source.template.primary_app;
+    if (!slug || !source.useApp || !admin || !supportsConnectedApps(agent.provider)) return null;
+    try {
+      await api.updateAgent(agent.id, templateAppGrant(slug, appAccounts));
+      return null;
+    } catch (err) {
+      return `The agent was saved, but ${templateAppLabel(slug)} could not be allowed: ${errorText(err)}`;
+    }
+  };
+
+  // Creates the agent, then adds the ticked skills and the template's app; neither failing undoes the agent.
+  const createFromTemplate = async (input: AgentInput, source: { template: AgentTemplate; skills: string[]; useApp: boolean }) => {
     setBusy(true);
     setError(null);
     try {
       const agent = await api.createAgent({ ...input, make_lead: isLead });
+      setStage(null);
       const savedDraft = toDraft(agent);
       setDraft(savedDraft);
       setOriginalDraft(savedDraft);
@@ -437,7 +469,9 @@ export function AgentsPanel({
       }
       setTeam(await collaboration.team());
       const chosen = source.template.skills.filter((skill) => source.skills.includes(skill.name));
-      const notice = skillInstallNotice(await installTemplateSkills(agent.id, source.template.id, chosen, api.installTemplateSkill));
+      const skillNotice = skillInstallNotice(await installTemplateSkills(agent.id, source.template.id, chosen, api.installTemplateSkill));
+      const appNotice = await grantTemplateApp(agent, source);
+      const notice = [skillNotice, appNotice].filter(Boolean).join(" ") || null;
       setDraft(null);
       setFromTemplate(null);
       toast("Agent saved.");
@@ -467,7 +501,7 @@ export function AgentsPanel({
   const addTemplate = (template: AgentTemplate) => {
     const taken = agents.filter((agent) => agent.archived_at === null).map((agent) => agent.name);
     setGallery(false);
-    setFromTemplate({ template, skills: template.skills.map((skill) => skill.name) });
+    setFromTemplate({ template, skills: template.skills.map((skill) => skill.name), useApp: true });
     const templateDraft = {
       ...EMPTY,
       name: uniqueAgentName(template.name, taken),
@@ -726,7 +760,11 @@ export function AgentsPanel({
   const availableApprovalModes = approvalModesForProvider(draft?.provider);
   const modeInfo = availableApprovalModes.find((m) => m.value === draft?.approval_mode);
   const canEditConnectedApps = draft !== null && draft.id !== null && supportsConnectedApps(draft.provider);
-  const heading = draft
+  const heading = stage === "advanced"
+    ? "New agent · Advanced settings"
+    : stage
+    ? "New agent"
+    : draft
     ? draft.id === null
       ? fromTemplate ? `New agent · ${fromTemplate.template.name}` : "New agent"
       : "Edit agent"
@@ -749,6 +787,35 @@ export function AgentsPanel({
                 : pictureOf
                   ? `Picture · ${pictureOf.name}`
                   : t("sidebar.agents");
+  // The two-step flow: open the full form with what was typed so far, or create the agent from step 2.
+  // "Start blank instead": the full form, for people who prefer it.
+  const openBlankForm = () => {
+    setStage(null);
+    setError(null);
+    openDraft({ ...EMPTY });
+  };
+  // Step 1 done: the draft the review step and the advanced settings both edit.
+  const continueFromDescribe = (result: DescribeResult) => {
+    setError(null);
+    if (result.kind === "template") {
+      addTemplate(result.template);
+      setWizardNote(`From the ${result.template.name} template · edit freely`);
+    } else {
+      openDraft({ ...EMPTY, ...result.fields });
+      setWizardNote(result.source === "model" ? "Written from your description · edit freely" : "Your description, as a starting point · edit freely");
+    }
+    setStage("review");
+  };
+  const backToDescribe = () => {
+    setDraft(null);
+    setOriginalDraft(null);
+    setFromTemplate(null);
+    setRoleChoice(null);
+    setMemberChoices({});
+    setError(null);
+    setStage("describe");
+  };
+
   const openDraft = (opened: Draft) => {
     const nextDraft = onConnectedEngine(opened, engines);
     setDraft(nextDraft);
@@ -788,7 +855,7 @@ export function AgentsPanel({
   };
 
   const requestClose = (closeDialog: boolean) => {
-    if (draft && editorDirty) {
+    if (draft && editorDirty && stage !== "review") {
       setCloseAfterDiscard(closeDialog);
       setDiscardConfirm(true);
       return;
@@ -810,27 +877,52 @@ export function AgentsPanel({
       open
       onOpenChange={(open) => { if (!open) requestClose(true); }}
       title={heading}
-      size={draft || gallery ? "lg" : "wide"}
-      footer={draft ? (
+      size={draft || gallery || stage ? "lg" : "wide"}
+      footer={draft && stage !== "review" ? (
         <AgentEditorFooter
           dirty={editorDirty}
           saving={busy}
           error={error}
-          canSave={draft.name.trim() !== "" && editorDirty && !discardConfirm}
-          saveLabel="Save"
-          cancelLabel={t("common.cancel")}
-          onCancel={() => requestClose(false)}
+          canSave={draft.name.trim() !== "" && (editorDirty || stage === "advanced") && !discardConfirm}
+          saveLabel={stage === "advanced" ? "Create agent" : "Save"}
+          cancelLabel={stage === "advanced" ? "Back" : t("common.cancel")}
+          onCancel={() => (stage === "advanced" ? setStage("review") : requestClose(false))}
           form="agent-editor-form"
         />
       ) : undefined}
     >
-          {error && !draft && (
+          {error && !draft && !stage && (
             <p role="alert" className="mb-3 text-sm text-danger">
               {error}
             </p>
           )}
 
-          {draft ? (
+          {stage === "describe" ? (
+            <DescribeStep
+              provider={onConnectedEngine(EMPTY, engines).provider}
+              takenNames={agents.filter((agent) => agent.archived_at === null).map((agent) => agent.name)}
+              onCancel={() => setStage(null)}
+              onBlank={openBlankForm}
+              onContinue={continueFromDescribe}
+            />
+          ) : stage === "review" && draft ? (
+            <ReviewStep
+              draft={draft}
+              note={wizardNote}
+              engineLabel={engines.find((engine) => engine.id === draft.provider)?.label ?? "the engine"}
+              admin={admin}
+              appAccounts={appAccounts}
+              templateApp={fromTemplate?.template.primary_app ?? null}
+              useApp={fromTemplate?.useApp ?? true}
+              busy={busy}
+              error={error}
+              onChange={(change) => setDraft({ ...draft, ...change })}
+              onUseApp={(useApp) => fromTemplate && setFromTemplate({ ...fromTemplate, useApp })}
+              onBack={backToDescribe}
+              onAdvanced={() => { setEditorSection("basics"); setStage("advanced"); }}
+              onCreate={save}
+            />
+          ) : draft ? (
             <form
               id="agent-editor-form"
               className="flex min-h-[min(28rem,calc(85dvh-8rem))] flex-col"
@@ -889,10 +981,18 @@ export function AgentsPanel({
                     </TabPanel>
                   )}
                   <TabPanel value="basics" className="space-y-3">
-                    {draft.id === null && onSetupChat && admin && (
+                    {draft.id === null && stage !== "advanced" && onSetupChat && admin && (
                       <SetupEntryDisclosure agents={agents} engines={engines} onStart={onSetupChat} onCreateLead={() => setRoleChoice({ id: null, value: true })} />
                     )}
-                    <label className="block text-xs text-muted">
+                    {draft.id === null && isLead && (
+                      <div role="status" className="space-y-1 rounded-field border border-accent/40 bg-accent/5 p-3 text-sm">
+                        <p className="font-medium text-ink">This agent will be created as your team lead.</p>
+                        <p className="text-xs text-muted">Fill in the details below, then Save. Afterwards, Create by chatting opens a chat with it.</p>
+                        {!roleSupported && <p className="text-xs text-warning">{t("agentTeam.teamEngineChoice")}</p>}
+                        <button type="button" className="w-fit text-xs underline underline-offset-4" onClick={() => setRoleChoice({ id: null, value: false })}>Not a team lead after all</button>
+                      </div>
+                    )}
+                    {stage !== "advanced" && <label className="block text-xs text-muted">
                       Name
                       <input
                         autoFocus
@@ -902,7 +1002,7 @@ export function AgentsPanel({
                         placeholder="Code reviewer"
                         className={`${FIELD} mt-1`}
                       />
-                    </label>
+                    </label>}
                     <label className="block text-xs text-muted">
                       Title
                       <input
@@ -924,7 +1024,7 @@ export function AgentsPanel({
                         className={`${FIELD} mt-1 resize-y`}
                       />
                     </label>
-                    <label className="block text-xs text-muted">
+                    {stage !== "advanced" && <label className="block text-xs text-muted">
                       Instructions
                       <textarea
                         value={draft.instructions}
@@ -933,7 +1033,7 @@ export function AgentsPanel({
                         placeholder="How this agent should behave. Added to every conversation it starts."
                         className={`${FIELD} mt-1 resize-y`}
                       />
-                    </label>
+                    </label>}
                     <div className="block text-xs text-muted">
                       Workspace folder
                       <div className="mt-1 flex items-center gap-2">
@@ -973,6 +1073,15 @@ export function AgentsPanel({
                       disabled={busy}
                       onChange={(reply_style) => setDraft({ ...draft, reply_style })}
                     />
+                    {draft.id === null && fromTemplate?.template.primary_app && admin && supportsConnectedApps(draft.provider) && (
+                      <TemplateAppChoice
+                        app={fromTemplate.template.primary_app}
+                        accounts={appAccounts}
+                        use={fromTemplate.useApp}
+                        disabled={busy}
+                        onChange={(useApp) => setFromTemplate({ ...fromTemplate, useApp })}
+                      />
+                    )}
                     {draft.id === null && fromTemplate && fromTemplate.template.skills.length > 0 && (
                       <TemplateSkillChoices
                         skills={fromTemplate.template.skills}
@@ -1561,7 +1670,7 @@ export function AgentsPanel({
               <div className="mb-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="primary" onClick={() => openDraft({ ...EMPTY })}>
+                    <Button variant="primary" onClick={() => (setStage("describe"))}>
                       {t("sidebar.newAgent")}
                     </Button>
                     {onSetupChat && admin && (
@@ -1605,6 +1714,10 @@ export function AgentsPanel({
                     onCreateLead={() => {
                       openDraft({ ...EMPTY });
                       setRoleChoice({ id: null, value: true });
+                    }}
+                    onUseForm={() => {
+                      setShowSetupChat(false);
+                      openDraft({ ...EMPTY });
                     }}
                   />
                 )}

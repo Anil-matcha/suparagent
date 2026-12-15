@@ -79,6 +79,7 @@ export const nl: Record<MessageKey, string> = {
   "header.noAgent": "Geen agent",
   "header.engine": "Engine en model kiezen",
   "header.reconnecting": "Opnieuw verbinden…",
+  "header.offline": "Je werkruimte is offline. Opnieuw verbinden…",
   "header.unavailable": "Niet beschikbaar",
   "header.chatOnly": "alleen chat",
   "header.ready": "Gereed",

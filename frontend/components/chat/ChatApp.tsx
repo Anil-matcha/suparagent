@@ -1617,7 +1617,7 @@ export function ChatApp() {
       }
       status={
         linkCopied ? { text: t("header.linkCopied") } : roomId !== null ? null : stream.connection === "reconnecting"
-          ? { text: t("header.reconnecting"), warn: true }
+          ? { text: t(stream.offline ? "header.offline" : "header.reconnecting"), warn: true }
           : ready && selectedEngine
             ? { text: `${selectedEngine.available ? selectedEngine.version ?? t("header.ready") : t("header.unavailable")}${selectedEngine.capabilities.tools ? "" : ` · ${t("header.chatOnly")}`}` }
             : null
@@ -1728,6 +1728,14 @@ export function ChatApp() {
       onRemoveSection={handleRemoveSection}
       onRefreshData={() => { setAgentTick((v) => v + 1); setListTick((v) => v + 1); }}
       onEditAgent={session?.scopes.includes("admin") ? agent => { setInspectedAgentId(agent.id); setPanel("agent"); } : undefined}
+      onOpenAgentApps={session?.scopes.includes("admin") ? agent => {
+        // Agent settings, opened on the section that holds the connected apps.
+        setInspectedAgentId(agent.id);
+        saveRememberedRightPanel("agent");
+        const query = new URLSearchParams(params.toString());
+        query.set("section", "access");
+        router.replace(chatRouteHref(query.toString(), "agent"));
+      } : undefined}
       onDeleteAgent={agents !== null && fullAccess ? (agent) => { setAgentsCreate(false); setDeleteAgentTarget(agent); setAgentsOpen(true); } : undefined}
       onNewAgent={agents !== null && mayManageAgents ? () => { setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}

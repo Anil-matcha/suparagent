@@ -79,6 +79,7 @@ export const it: Record<MessageKey, string> = {
   "header.noAgent": "Nessun agente",
   "header.engine": "Scegli motore e modello",
   "header.reconnecting": "Riconnessione…",
+  "header.offline": "Il tuo spazio di lavoro è offline. Riconnessione…",
   "header.unavailable": "Non disponibile",
   "header.chatOnly": "solo chat",
   "header.ready": "Pronto",

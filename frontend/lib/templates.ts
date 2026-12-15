@@ -32,6 +32,8 @@ export type AgentTemplate = {
   routines: TemplateRoutine[];
   suggested_tools: string[];
   suggested_apps: string[];
+  // The one connected app that fits this role best; null when none does.
+  primary_app: string | null;
   setup_depth: SetupDepth;
   setup_text: string | null;
 };
