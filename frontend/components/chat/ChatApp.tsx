@@ -1042,6 +1042,8 @@ export function ChatApp() {
     // One pointed picture per message: a newer one replaces the earlier one.
     setAttached((previous) => [...previous.filter((file) => file !== pointed?.file), result.file]);
     setPointed(result);
+    // What they said is their instruction: it goes into the message box, after anything already typed, to read and edit.
+    if (result.spoken) setDraft((current) => (current.trim() ? `${current.trim()} ${result.spoken}` : result.spoken ?? ""));
     setAttachNotice(null);
   };
 

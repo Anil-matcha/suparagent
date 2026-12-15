@@ -2581,11 +2581,17 @@ export const api = {
     return requestForm<UploadedAttachment>(`/threads/${threadId}/attachments`, form, signal);
   },
   audioCapabilities: () => request<{ provider: string; provider_label: string; available: boolean; retention: string }>("/threads/audio/capabilities"),
-  dictateAudio: (file: Blob | File, filename = "recording.webm", signal?: AbortSignal) => {
+  dictateAudio: (file: Blob | File, filename = "recording.webm", signal?: AbortSignal, options: { wordTimestamps?: boolean; installedOnly?: boolean } = {}) => {
     const form = new FormData();
     form.append("file", file, filename);
-    return requestForm<{ text: string; duration_seconds: number; device: string }>("/threads/audio/dictate", form, signal);
+    if (options.wordTimestamps) form.append("word_timestamps", "true");
+    if (options.installedOnly) form.append("installed_only", "true");
+    return requestForm<{ text: string; duration_seconds: number; device: string; words?: Array<{ word: string; start: number; end: number }> | null }>("/threads/audio/dictate", form, signal);
   },
+  // The speech model Point and ask listens with. Nothing is downloaded until `installVoiceModel` is called, which the
+  // person must have agreed to.
+  voiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model"),
+  installVoiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model", { method: "POST", body: JSON.stringify({ consent: true }) }),
   importAudioUrl: (threadId: number, url: string, consentProvider: string, signal?: AbortSignal) => request<UploadedAttachment>(`/threads/${threadId}/attachments/audio-url`, { method: "POST", signal, body: JSON.stringify({ url, consent_provider: consentProvider }) }),
   // Object URLs for bytes behind the session (an <img> cannot send the CSRF or
   // launch headers some setups need). The caller revokes them.
@@ -2637,6 +2643,7 @@ export type SearchHit = {
 
 export type SearchResponse = { query: string; hits: SearchHit[] };
 
+export type VoiceModelStatus = { id: string; bytes: number; licence: string; installed: boolean; installing: { done: number; total: number } | null; error: string | null };
 export type UploadedAttachment = { id: string; name: string; mime: string; bytes: number; kind: "image" | "text" | "audio" };
 
 export type FileEntry = {
