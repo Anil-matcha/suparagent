@@ -83,7 +83,19 @@ async def test_read_token_cannot_call_write_tools_and_list_agents_omits_secrets(
     p_read = Principal(kind="device", scopes=("mcp",), session_id=None)
     _, listed = await _mcp(rt, p_read, "tools/list")
     names = [tool["name"] for tool in listed["result"]["tools"]]
-    assert set(names) == {"list_agents", "list_threads", "read_thread", "search", "get_status", "wait_for_thread"}
+    assert set(names) == {
+        "list_agents",
+        "get_agent_profile",
+        "list_threads",
+        "read_thread",
+        "search",
+        "get_status",
+        "wait_for_thread",
+        "list_engines",
+        "list_rooms",
+        "read_room",
+        "wait_for_room",
+    }
     assert all("chrome_" not in n for n in names)
 
     # Read token refused with -32002 on write tool and creates nothing.
