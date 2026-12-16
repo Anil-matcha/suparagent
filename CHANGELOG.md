@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Point and ask (experimental, off by default): turn it on in Settings → General, then press the crosshair in the message box, choose a screen, window or tab, click or drag on the frozen picture, and optionally press Speak and say what you want. The picture with your mark drawn on it is attached, and the agent is also told where you pointed and which words you said while pointing it. The speech model (about 78 MB) is downloaded only after you agree, checked against pinned checksums, and runs on the computer where the app runs. Works in the browser; not in the desktop app yet.
+
+### Fixed
+
+- Local dictation no longer fails on a computer with an NVIDIA graphics card but no CUDA libraries: it falls back to the CPU.
+
 ### Changed
 
 - Hosted workspaces: when your workspace stops answering, an open chat's header now says "Your workspace is offline. Reconnecting…" instead of only "Reconnecting…", and every other page shows "Your workspace is offline. Try again in a moment." instead of a bare "Service Unavailable". A plain dropped connection still says "Reconnecting…".

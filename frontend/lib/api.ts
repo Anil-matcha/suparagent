@@ -2591,6 +2591,7 @@ export const api = {
   // The speech model Point and ask listens with. Nothing is downloaded until `installVoiceModel` is called, which the
   // person must have agreed to.
   voiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model"),
+  removeVoiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model", { method: "DELETE" }),
   installVoiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model", { method: "POST", body: JSON.stringify({ consent: true }) }),
   importAudioUrl: (threadId: number, url: string, consentProvider: string, signal?: AbortSignal) => request<UploadedAttachment>(`/threads/${threadId}/attachments/audio-url`, { method: "POST", signal, body: JSON.stringify({ url, consent_provider: consentProvider }) }),
   // Object URLs for bytes behind the session (an <img> cannot send the CSRF or

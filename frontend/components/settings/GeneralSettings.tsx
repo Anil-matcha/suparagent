@@ -7,13 +7,11 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSettings } from "./LanguageSettings";
 import { Applies } from "./Applies";
 import { SavedConfirmation, useSavedConfirmation } from "./SavedConfirmation";
-import { useSyncExternalStore } from "react";
-import { readPointEnabled, savePointEnabled, subscribePointPrefs } from "@/lib/point-preferences";
+import { PointAndAskSettings } from "./PointAndAskSettings";
 import { useT } from "@/lib/use-i18n";
 
 export function GeneralSettings() {
   const t = useT();
-  const pointEnabled = useSyncExternalStore(subscribePointPrefs, () => readPointEnabled(), () => false);
   const confirmation = useSavedConfirmation();
   return <div className="space-y-6">
     <div id="setting-general-appearance" data-setting-id="setting-general-appearance" data-setting-container tabIndex={-1}>
@@ -35,13 +33,7 @@ export function GeneralSettings() {
       <SettingsCard title={t("appSettings.general.gettingStarted")} description={t("appSettings.general.gettingStartedHelp")} action={<Link className="shrink-0 text-sm font-medium text-accent hover:underline" href="/onboarding/">{t("appSettings.general.openSetup")}</Link>} />
     </div>
     <div id="setting-general-point-and-ask" data-setting-id="setting-general-point-and-ask" data-setting-container tabIndex={-1}>
-      <SettingsCard title="Point and ask (experimental)" description="Share a screen, window or tab, click or draw on it to show what you mean, and attach that picture to your message. You choose what to share each time; sharing stops as soon as the picture is taken.">
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={pointEnabled} onChange={(event) => { savePointEnabled(event.target.checked); confirmation.showSaved("point-and-ask"); }} />
-          Show the Point button in the message box on this device
-        </label>
-        <div className="flex items-center gap-3"><Applies when="now" /><SavedConfirmation visible={confirmation.saved.has("point-and-ask")} /></div>
-      </SettingsCard>
+      <PointAndAskSettings />
     </div>
     <SettingsCard title={t("appSettings.general.agentSettings")} description={t("appSettings.general.agentSettingsHelp")}>
       <ul className="divide-y divide-line">
