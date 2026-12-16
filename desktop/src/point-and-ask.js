@@ -3,7 +3,8 @@
 // Nothing is kept, nothing runs in the background, and the shortcut exists only while the person has the setting on.
 const { sameOrigin } = require("./origin");
 
-const SHORTCUT = "CommandOrControl+Alt+P";
+// Shift is included so it is never an AltGr character on keyboard layouts that have one.
+const SHORTCUT = "CommandOrControl+Alt+Shift+P";
 const MAX_WIDTH = 1600;
 const HIDE_MS = 300;
 
@@ -15,7 +16,7 @@ function trusted({ event, getWindow, getOrigin }) {
 }
 
 function registerPointAndAsk({ ipcMain, desktopCapturer, systemPreferences, screen, globalShortcut, getWindow, getOrigin, platform = process.platform, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
-  const supported = platform === "darwin"; // Windows follows once it has been tried there.
+  const supported = platform === "darwin" || platform === "win32";
   let registered = false;
 
   const refuse = () => {
@@ -25,7 +26,8 @@ function registerPointAndAsk({ ipcMain, desktopCapturer, systemPreferences, scre
   ipcMain.handle("suparagent:point-capture", async (event) => {
     if (!trusted({ event, getWindow, getOrigin })) refuse();
     if (!supported) return { ok: false, reason: "unsupported" };
-    if (systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+    // Windows asks for nothing; macOS needs Screen Recording.
+    if (platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
       // macOS lists an app under Screen Recording only after it has tried once.
       try { await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }); } catch { /* the message below says what to do */ }
       return { ok: false, reason: "permission" };

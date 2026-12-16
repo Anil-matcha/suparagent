@@ -33,10 +33,10 @@ export function desktopPointBridge(): DesktopPointBridge | null {
   return window.suparagent?.point ?? null;
 }
 
-/** Whether pointing can work here: the desktop app on a Mac (other desktop systems follow), or a browser that can share a screen. */
+/** Whether pointing can work here: the desktop app on a Mac or Windows, or a browser that can share a screen. */
 export function pointAvailable(): boolean {
   if (typeof window === "undefined") return false;
-  if (window.suparagent) return desktopPointBridge() !== null && /Mac/i.test(navigator.userAgent);
+  if (window.suparagent) return desktopPointBridge() !== null && /Mac|Windows/i.test(navigator.userAgent);
   return currentPointSupport().ok;
 }
 

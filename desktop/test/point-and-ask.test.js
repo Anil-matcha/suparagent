@@ -89,8 +89,14 @@ test("only the app's own window may ask; other frames and origins are refused", 
   assert.throws(() => handlers["suparagent:point-shortcut"]({ ...event, sender: {} }, true));
 });
 
-test("not available off macOS yet", async () => {
-  const { handlers, event, shortcuts } = setup({ platform: "win32" });
+test("Windows takes the picture the same way and asks for no permission", async () => {
+  const { handlers, calls, event } = setup({ platform: "win32", access: "denied" });
+  assert.equal((await handlers["suparagent:point-capture"](event)).ok, true);
+  assert.deepEqual(calls, ["hide", "wait", "capture:3024x1964", "show", "focus"]);
+});
+
+test("not available on other systems", async () => {
+  const { handlers, event, shortcuts } = setup({ platform: "linux" });
   assert.deepEqual(await handlers["suparagent:point-capture"](event), { ok: false, reason: "unsupported" });
   assert.deepEqual(await handlers["suparagent:point-shortcut"](event, true), { ok: false });
   assert.deepEqual(shortcuts, {});
