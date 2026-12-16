@@ -130,6 +130,7 @@ export const zh: Record<MessageKey, string> = {
   "point.pictureFailed": "无法生成要发送的图片。请重新指向。",
   "point.insecure": "指向功能需要安全页面：请通过 localhost 或 https 打开应用。",
   "point.unsupported": "此浏览器无法在这里共享屏幕。",
+  "point.screenPermission": "请在“系统设置”中允许 Suparagent 录制屏幕，然后重试。",
   "point.speak": "说话",
   "point.stopSpeaking": "停止",
   "point.listening": "正在聆听。指向某处并说出你的需求，然后点击“使用”。",

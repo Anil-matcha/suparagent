@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { api, ApiError, isLaunchTokenMissing, type Agent, type AgentFolder, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
 import { notifyApprovalNeeded, notifyTurnCompletion } from "@/lib/desktop-notifications";
 import { PointOverlay, type PointResult } from "./PointOverlay";
-import { captureFrame, PointCancelled, type CapturedFrame } from "@/lib/point-capture";
+import { captureDesktopFrame, captureFrame, desktopPointBridge, PointCancelled, PointDesktopError, pointAvailable, type CapturedFrame } from "@/lib/point-capture";
 import { currentPointSupport, withPicture, type PointedDraft, type ScreenPickDraft } from "@/lib/point";
 import { readPointEnabled, subscribePointPrefs } from "@/lib/point-preferences";
 import { activeAgents, approvalModeLabel, modelLabel } from "@/lib/agents";
@@ -1017,7 +1017,9 @@ export function ChatApp() {
 
   const startPoint = async () => {
     if (pointBusy || pointFrame) return;
-    const support = currentPointSupport();
+    // In the desktop app the picture is taken outside the page; in a browser the person picks what to share.
+    const desktop = desktopPointBridge();
+    const support = desktop ? ({ ok: true } as const) : currentPointSupport();
     if (!support.ok) {
       setAttachNotice(t(support.reason === "insecure" ? "point.insecure" : "point.unsupported"));
       return;
@@ -1025,13 +1027,30 @@ export function ChatApp() {
     setPointBusy(true);
     setAttachNotice(null);
     try {
-      setPointFrame(await captureFrame());
+      setPointFrame(desktop ? await captureDesktopFrame(desktop) : await captureFrame());
     } catch (err) {
-      if (!(err instanceof PointCancelled)) setAttachNotice(t("point.captureFailed"));
+      if (err instanceof PointDesktopError) setAttachNotice(t(err.reason === "permission" ? "point.screenPermission" : err.reason === "unsupported" ? "point.unsupported" : "point.captureFailed"));
+      else if (!(err instanceof PointCancelled)) setAttachNotice(t("point.captureFailed"));
     } finally {
       setPointBusy(false);
     }
   };
+
+  // The desktop app's shortcut starts the same flow. It is registered only while the setting is on.
+  const startPointRef = useRef(startPoint);
+  useEffect(() => {
+    startPointRef.current = startPoint;
+  });
+  useEffect(() => {
+    const desktop = desktopPointBridge();
+    if (!desktop || !pointEnabled) return;
+    void desktop.setShortcut(true).catch(() => {});
+    const stop = desktop.onRequested(() => void startPointRef.current());
+    return () => {
+      stop();
+      void desktop.setShortcut(false).catch(() => {});
+    };
+  }, [pointEnabled]);
 
   const finishPoint = (result: PointResult) => {
     setPointFrame(null);
@@ -2203,7 +2222,7 @@ export function ChatApp() {
             onStop={stop}
             files={attached}
             onAddFiles={addFiles}
-            onPoint={pointEnabled && currentPointSupport().ok ? () => void startPoint() : undefined}
+            onPoint={pointEnabled && pointAvailable() ? () => void startPoint() : undefined}
             pointBusy={pointBusy || pointFrame !== null}
             onRemoveFile={(index) => {
               setAttached((previous) => previous.filter((_, i) => i !== index));

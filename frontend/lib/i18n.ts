@@ -180,6 +180,7 @@ export const en = {
   "point.pictureFailed": "Could not make the picture to send. Try pointing again.",
   "point.insecure": "Pointing needs a secure page: open the app on localhost or over https.",
   "point.unsupported": "This browser cannot share a screen here.",
+  "point.screenPermission": "Allow Screen Recording for Suparagent in System Settings, then try again.",
   "point.speak": "Speak",
   "point.stopSpeaking": "Stop",
   "point.listening": "Listening. Point at something and say what you want, then press Use this.",

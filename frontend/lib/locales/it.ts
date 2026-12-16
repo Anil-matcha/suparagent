@@ -130,6 +130,7 @@ export const it: Record<MessageKey, string> = {
   "point.pictureFailed": "Non è stato possibile creare l'immagine da inviare. Prova a indicare di nuovo.",
   "point.insecure": "Indicare richiede una pagina sicura: apri l'app su localhost o tramite https.",
   "point.unsupported": "Questo browser non può condividere lo schermo qui.",
+  "point.screenPermission": "Consenti a Suparagent la registrazione dello schermo in Impostazioni di Sistema, poi riprova.",
   "point.speak": "Parla",
   "point.stopSpeaking": "Stop",
   "point.listening": "Ascolto. Indica qualcosa e di' cosa vuoi, poi premi Usa questa.",

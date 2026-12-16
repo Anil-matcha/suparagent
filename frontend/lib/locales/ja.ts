@@ -130,6 +130,7 @@ export const ja: Record<MessageKey, string> = {
   "point.pictureFailed": "送信する画像を作成できませんでした。もう一度指し示してください。",
   "point.insecure": "指し示すにはセキュアなページが必要です。localhost または https でアプリを開いてください。",
   "point.unsupported": "このブラウザーではここで画面を共有できません。",
+  "point.screenPermission": "システム設定で Suparagent に画面収録を許可してから、もう一度お試しください。",
   "point.speak": "話す",
   "point.stopSpeaking": "停止",
   "point.listening": "聞いています。指し示して、してほしいことを話してから「これを使う」を押してください。",

@@ -130,6 +130,7 @@ export const tr: Record<MessageKey, string> = {
   "point.pictureFailed": "Gönderilecek görüntü oluşturulamadı. Yeniden göstermeyi deneyin.",
   "point.insecure": "Göstermek için güvenli bir sayfa gerekir: uygulamayı localhost üzerinden veya https ile açın.",
   "point.unsupported": "Bu tarayıcı burada ekran paylaşamıyor.",
+  "point.screenPermission": "Sistem Ayarları'nda Suparagent için Ekran Kaydı iznini verin ve yeniden deneyin.",
   "point.speak": "Konuş",
   "point.stopSpeaking": "Durdur",
   "point.listening": "Dinliyorum. Bir şeyi gösterin ve ne istediğinizi söyleyin, sonra Bunu kullan'a basın.",

@@ -130,6 +130,7 @@ export const nl: Record<MessageKey, string> = {
   "point.pictureFailed": "De afbeelding om te verzenden kon niet worden gemaakt. Wijs opnieuw aan.",
   "point.insecure": "Aanwijzen vereist een beveiligde pagina: open de app via localhost of https.",
   "point.unsupported": "Deze browser kan hier geen scherm delen.",
+  "point.screenPermission": "Geef Suparagent toestemming voor schermopname in Systeeminstellingen en probeer het opnieuw.",
   "point.speak": "Spreken",
   "point.stopSpeaking": "Stop",
   "point.listening": "Ik luister. Wijs iets aan en zeg wat je wilt, druk dan op Gebruiken.",

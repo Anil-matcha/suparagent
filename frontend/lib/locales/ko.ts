@@ -130,6 +130,7 @@ export const ko: Record<MessageKey, string> = {
   "point.pictureFailed": "보낼 이미지를 만들지 못했습니다. 다시 가리켜 보세요.",
   "point.insecure": "가리키기에는 보안 페이지가 필요합니다. localhost 또는 https로 앱을 여세요.",
   "point.unsupported": "이 브라우저에서는 여기서 화면을 공유할 수 없습니다.",
+  "point.screenPermission": "시스템 설정에서 Suparagent에 화면 기록을 허용한 뒤 다시 시도하세요.",
   "point.speak": "말하기",
   "point.stopSpeaking": "중지",
   "point.listening": "듣고 있습니다. 무언가를 가리키고 원하는 것을 말한 뒤 ‘사용’을 누르세요.",

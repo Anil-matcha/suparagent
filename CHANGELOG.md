@@ -5,6 +5,7 @@
 ### Added
 
 - Point and ask (experimental, off by default): turn it on in Settings → General, then press the crosshair in the message box, choose a screen, window or tab, click or drag on the frozen picture, and optionally press Speak and say what you want. The picture with your mark drawn on it is attached, and the agent is also told where you pointed and which words you said while pointing it. The speech model (about 78 MB) is downloaded only after you agree, checked against pinned checksums, and runs on the computer where the app runs. Works in the browser; not in the desktop app yet.
+  The Mac desktop app takes the picture itself and adds a global shortcut (Ctrl/Cmd + Alt + P) while the setting is on; the app window may now use the microphone (audio only). Not tried on a Mac yet; the Windows desktop app does not have it yet.
 
 ### Fixed
 

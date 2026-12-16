@@ -130,6 +130,7 @@ export const de: Record<MessageKey, string> = {
   "point.pictureFailed": "Das Bild zum Senden konnte nicht erstellt werden. Zeige noch einmal darauf.",
   "point.insecure": "Zeigen braucht eine sichere Seite: Öffne die App über localhost oder per https.",
   "point.unsupported": "Dieser Browser kann hier keinen Bildschirm teilen.",
+  "point.screenPermission": "Erlaube Suparagent in den Systemeinstellungen die Bildschirmaufnahme und versuche es dann erneut.",
   "point.speak": "Sprechen",
   "point.stopSpeaking": "Stopp",
   "point.listening": "Ich höre zu. Zeige auf etwas und sage, was du möchtest, dann drücke Verwenden.",

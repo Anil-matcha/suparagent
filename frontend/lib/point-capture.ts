@@ -1,6 +1,6 @@
 // Takes one frame of a screen, window or tab the person chooses in the browser's own picker. Nothing is captured until
 // they pick, and the share ends as soon as the frame is taken (no recording and no sharing indicator left on).
-import { frameSize, type PointSurface } from "./point.ts";
+import { currentPointSupport, frameSize, type PointSurface } from "./point.ts";
 
 export type CapturedFrame = {
   /** The frame, at most `POINT.maxFrameWidth` wide. */
@@ -18,6 +18,55 @@ export class PointCancelled extends Error {
     super("Screen sharing was cancelled.");
     this.name = "PointCancelled";
   }
+}
+
+/** What the desktop app (desktop/preload.js) offers: one picture of the screen taken outside the page, and a shortcut. */
+export type DesktopPointBridge = {
+  capture(): Promise<{ ok: true; width: number; height: number; jpeg: string } | { ok: false; reason: "unsupported" | "permission" | "empty" }>;
+  setShortcut(on: boolean): Promise<{ ok: boolean; shortcut?: string }>;
+  onRequested(listener: () => void): () => void;
+};
+
+/** The desktop app's bridge, or null in a browser. */
+export function desktopPointBridge(): DesktopPointBridge | null {
+  if (typeof window === "undefined") return null;
+  return window.suparagent?.point ?? null;
+}
+
+/** Whether pointing can work here: the desktop app on a Mac (other desktop systems follow), or a browser that can share a screen. */
+export function pointAvailable(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.suparagent) return desktopPointBridge() !== null && /Mac/i.test(navigator.userAgent);
+  return currentPointSupport().ok;
+}
+
+/** Why the desktop app could not take the picture; the message to show is chosen from this. */
+export class PointDesktopError extends Error {
+  constructor(readonly reason: "unsupported" | "permission" | "empty") {
+    super(`The screen could not be captured: ${reason}.`);
+    this.name = "PointDesktopError";
+  }
+}
+
+/** Asks the desktop app for one picture of the screen (its own window is hidden for a moment). */
+export async function captureDesktopFrame(bridge: DesktopPointBridge): Promise<CapturedFrame> {
+  const result = await bridge.capture();
+  if (!result.ok) throw new PointDesktopError(result.reason);
+  const image = new Image();
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error("The screen picture could not be read."));
+    image.src = `data:image/jpeg;base64,${result.jpeg}`;
+  });
+  const size = frameSize(image.naturalWidth, image.naturalHeight);
+  if (size.width === 0) throw new Error("The screen had no picture.");
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("The picture could not be made.");
+  ctx.drawImage(image, 0, 0, size.width, size.height);
+  return { canvas, width: size.width, height: size.height, surface: "monitor", label: null };
 }
 
 const SURFACES = new Set<string>(["monitor", "window", "browser"]);

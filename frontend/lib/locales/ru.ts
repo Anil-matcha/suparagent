@@ -130,6 +130,7 @@ export const ru: Record<MessageKey, string> = {
   "point.pictureFailed": "Не удалось создать изображение для отправки. Попробуйте указать ещё раз.",
   "point.insecure": "Для указания нужна защищённая страница: откройте приложение на localhost или по https.",
   "point.unsupported": "Этот браузер не может здесь показать экран.",
+  "point.screenPermission": "Разрешите Suparagent запись экрана в Системных настройках и повторите попытку.",
   "point.speak": "Говорить",
   "point.stopSpeaking": "Стоп",
   "point.listening": "Слушаю. Укажите на что-то и скажите, что нужно, затем нажмите «Использовать».",

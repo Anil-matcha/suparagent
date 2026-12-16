@@ -130,6 +130,7 @@ export const fr: Record<MessageKey, string> = {
   "point.pictureFailed": "Impossible de créer l'image à envoyer. Essayez de pointer à nouveau.",
   "point.insecure": "Pointer nécessite une page sécurisée : ouvrez l'application sur localhost ou en https.",
   "point.unsupported": "Ce navigateur ne peut pas partager d'écran ici.",
+  "point.screenPermission": "Autorisez l'enregistrement de l'écran pour Suparagent dans Réglages Système, puis réessayez.",
   "point.speak": "Parler",
   "point.stopSpeaking": "Arrêter",
   "point.listening": "J'écoute. Pointez quelque chose et dites ce que vous voulez, puis appuyez sur Utiliser.",

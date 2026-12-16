@@ -107,14 +107,21 @@ message box on that device.
   and any dictation. If that is a server or a hosted workspace, the picture and
   the recording go to that server.
 - **Needs.** A browser with screen sharing (Chrome and Edge are the ones
-  checked) on `localhost` or HTTPS. Not offered on phones. It is not available
-  in the desktop app yet, whose window blocks screen sharing and the
-  microphone.
+  checked) on `localhost` or HTTPS, or the Mac desktop app. Not offered on
+  phones. The Windows desktop app does not offer it yet.
+- **Mac desktop app (not tried on a Mac yet).** The app takes the picture
+  itself: it hides its own window for a moment, captures the screen the mouse
+  is on, and brings the window back, so what you point at is what is behind it.
+  The first use asks for **Screen Recording** in System Settings, and Speak asks
+  for the **Microphone**. While the setting is on, **Ctrl/Cmd + Alt + P** works
+  from any app and starts the same flow; turning the setting off releases the
+  shortcut. The app window may use the microphone and nothing else (no camera,
+  no location).
 - **Checked.** On Windows with Chrome or Edge: capture, drawing, attaching the
   picture, the pick reaching the engine's prompt (in tests, with a fake engine),
   the model install with real downloads,
   speech to text with word times, and the CPU fallback when an NVIDIA card has
-  no CUDA libraries. **Not checked**: Safari, Firefox, macOS, window capture
+  no CUDA libraries. **Not checked**: Safari, Firefox, macOS (browser and desktop app), window capture
   with every picker choice, the packaged desktop backend's word times, and the
   hosted service.
 
