@@ -33,7 +33,8 @@ from app.schemas.thread import (
     TurnSteerResponse,
     TurnResponse,
 )
-from app.services import approval_allowlist, attachments
+from app.schemas.trace import TraceResponse, TraceTurn
+from app.services import approval_allowlist, attachments, run_trace
 from app.services.agent_skills import SkillError
 from app.services.attachments import AttachmentError
 from app.services import thread_store as store
@@ -512,6 +513,36 @@ async def list_events(
     events = events[:limit]
     return EventsPageResponse(
         events=events, next_after=events[-1].seq if events else after, has_more=has_more
+    )
+
+
+@router.get("/{thread_id}/trace", response_model=TraceResponse)
+async def get_trace(
+    thread_id: int,
+    turn_id: int | None = Query(None, ge=1),
+    rt: ThreadRuntime = Depends(get_runtime),
+):
+    """What the agent did in one turn (the newest unless `turn_id` is given): each tool call with its
+    result and approval, secrets redacted and long values clipped. Read-only; built from stored events.
+    Owner only: it is not on the chat-device allowlist, because tool input can hold private text."""
+    await _thread_or_404(rt, thread_id)
+    async with rt.session() as db:
+        turns = await store.list_turns(db, thread_id)
+        shown = None
+        if turn_id is None:
+            shown = turns[-1] if turns else None
+        else:
+            shown = next((t for t in turns if t.id == turn_id), None)
+            if shown is None:
+                raise HTTPException(status_code=404, detail="Turn not found")
+        events = await store.list_trace_events(db, thread_id, shown.id) if shown is not None else []
+    trace = run_trace.build_trace(events, finished_turns={t.id for t in turns if t.status != "running"})
+    return TraceResponse(
+        thread_id=thread_id,
+        turn_id=shown.id if shown is not None else None,
+        turns=[TraceTurn(id=t.id, seq=t.seq, status=t.status, model=t.model, error_code=t.error_code,
+                         started_at=t.started_at, finished_at=t.finished_at, usage=t.usage) for t in turns],
+        **trace,
     )
 
 

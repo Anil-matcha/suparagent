@@ -99,6 +99,7 @@ ROUTES = [
     ("POST", "/api/v1/threads/1/session/reset", None),
     ("GET", "/api/v1/threads/1/events", None),
     ("GET", "/api/v1/threads/1/events/stream", None),
+    ("GET", "/api/v1/threads/1/trace", None),
     ("GET", "/api/v1/threads/1/approvals", None),
     ("POST", "/api/v1/threads/1/approvals/abc", {"decision": "allow"}),
     ("PATCH", "/api/v1/threads/1", {"title": "renamed"}),
