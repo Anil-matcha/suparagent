@@ -1,5 +1,6 @@
 import { readCachedPreference, resolveEngineModel } from "./engine-selection.ts";
 import { WORKSPACE_OFFLINE_CODE, WORKSPACE_OFFLINE_MESSAGE, isWorkspaceOfflineBody } from "./workspace-offline.ts";
+import type { ScreenPickPayload } from "./point.ts";
 import type { SlackLinkCode, SlackStatus } from "./slack";
 import type { DiscordLinkCode, DiscordStatus } from "./discord";
 import type { SkillDoc, SkillPreview, SkillSave, SkillSummary, SkillLearnPreview, SkillLearnSource } from "./skills";
@@ -2128,13 +2129,16 @@ export const api = {
   // conversation's engine cannot read images.
   // `skills`: names of the agent's enabled skills the person picked for this message
   // (at most 3); 422 skill_unavailable when one is missing or off.
-  sendTurn: (threadId: number, promptText: string, attachmentIds: string[] = [], skills: string[] = []) =>
+  // `screenPick`: where the person pointed on their screen (Point and ask). Its `picture` must be one of
+  // `attachmentIds`, else 422 invalid_screen_pick.
+  sendTurn: (threadId: number, promptText: string, attachmentIds: string[] = [], skills: string[] = [], screenPick?: ScreenPickPayload) =>
     request<ThreadTurn>(`/threads/${threadId}/turns`, {
       method: "POST",
       body: JSON.stringify({
         prompt_text: promptText,
         ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         ...(skills.length ? { skills } : {}),
+        ...(screenPick ? { screen_pick: screenPick } : {}),
       }),
     }),
 
@@ -2583,11 +2587,18 @@ export const api = {
     return requestForm<UploadedAttachment>(`/threads/${threadId}/attachments`, form, signal);
   },
   audioCapabilities: () => request<{ provider: string; provider_label: string; available: boolean; retention: string }>("/threads/audio/capabilities"),
-  dictateAudio: (file: Blob | File, filename = "recording.webm", signal?: AbortSignal) => {
+  dictateAudio: (file: Blob | File, filename = "recording.webm", signal?: AbortSignal, options: { wordTimestamps?: boolean; installedOnly?: boolean } = {}) => {
     const form = new FormData();
     form.append("file", file, filename);
-    return requestForm<{ text: string; duration_seconds: number; device: string }>("/threads/audio/dictate", form, signal);
+    if (options.wordTimestamps) form.append("word_timestamps", "true");
+    if (options.installedOnly) form.append("installed_only", "true");
+    return requestForm<{ text: string; duration_seconds: number; device: string; words?: Array<{ word: string; start: number; end: number }> | null }>("/threads/audio/dictate", form, signal);
   },
+  // The speech model Point and ask listens with. Nothing is downloaded until `installVoiceModel` is called, which the
+  // person must have agreed to.
+  voiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model"),
+  removeVoiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model", { method: "DELETE" }),
+  installVoiceModel: () => request<VoiceModelStatus>("/threads/audio/voice-model", { method: "POST", body: JSON.stringify({ consent: true }) }),
   importAudioUrl: (threadId: number, url: string, consentProvider: string, signal?: AbortSignal) => request<UploadedAttachment>(`/threads/${threadId}/attachments/audio-url`, { method: "POST", signal, body: JSON.stringify({ url, consent_provider: consentProvider }) }),
   // Object URLs for bytes behind the session (an <img> cannot send the CSRF or
   // launch headers some setups need). The caller revokes them.
@@ -2639,6 +2650,7 @@ export type SearchHit = {
 
 export type SearchResponse = { query: string; hits: SearchHit[] };
 
+export type VoiceModelStatus = { id: string; bytes: number; licence: string; installed: boolean; installing: { done: number; total: number } | null; error: string | null };
 export type UploadedAttachment = { id: string; name: string; mime: string; bytes: number; kind: "image" | "text" | "audio" };
 
 export type FileEntry = {
