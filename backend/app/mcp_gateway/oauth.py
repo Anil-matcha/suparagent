@@ -188,11 +188,12 @@ async def exchange_code(
     if not code_verifier or _s256_challenge(code_verifier) != data.get("cc"):
         raise HTTPException(status_code=400, detail={"error": "invalid_grant", "error_description": "PKCE verification failed."})
 
+    # Burn the code before any await so two concurrent exchanges cannot both pass the check above.
+    _used_codes[jti] = float(data["exp"])
     session = await db.get(AuthSession, data["sid"])
     if session is None or session.revoked_at is not None:
         raise HTTPException(status_code=400, detail={"error": "invalid_grant", "error_description": "Session revoked."})
 
-    _used_codes[jti] = float(data["exp"])
     full_exp = store.utcnow() + timedelta(days=settings.AUTH_SESSION_DAYS)
     await db.execute(update(AuthSession).where(AuthSession.id == session.id).values(expires_at=full_exp))
     await db.commit()

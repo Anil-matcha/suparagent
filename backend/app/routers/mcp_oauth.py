@@ -24,6 +24,13 @@ _CORS_HEADERS = {
 }
 
 
+_PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+}
+
+
 def _origin_for(request: Request) -> str:
     return request_info.own_origin(request.scope) or str(request.base_url).rstrip("/")
 
@@ -105,13 +112,14 @@ async def oauth_authorize_screen(
         return HTMLResponse(
             status_code=400,
             content=f"<html><body><h1>Authorization Request Error</h1><p>{safe_err}</p></body></html>",
-            headers={"Cache-Control": "no-store"},
+            headers=_PAGE_HEADERS,
         )
 
     cname = html.escape(client.get("n") or "External MCP client")
     body = (
         "<html><body>"
         f"<h1>Authorize {cname}</h1>"
+        f"<p>After approval you will be sent to <code>{html.escape(redirect_uri or '')}</code>.</p>"
         "<form method='post'>"
         f"<input type='hidden' name='client_id' value='{html.escape(client_id or '')}' />"
         f"<input type='hidden' name='redirect_uri' value='{html.escape(redirect_uri or '')}' />"
@@ -123,7 +131,7 @@ async def oauth_authorize_screen(
         "<button type='submit'>Approve</button>"
         "</form></body></html>"
     )
-    return HTMLResponse(status_code=200, content=body, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(status_code=200, content=body, headers=_PAGE_HEADERS)
 
 
 @router.post("/authorize")
@@ -181,11 +189,15 @@ async def oauth_authorize_approve(
 @router.post("/token")
 async def oauth_token(request: Request, db: AsyncSession = Depends(get_db)):
     ctype = (request.headers.get("content-type") or "").lower()
-    if "application/json" in ctype:
-        data = await request.json()
-    else:
-        form = await request.form()
-        data = dict(form)
+    try:
+        if "application/json" in ctype:
+            data = await request.json()
+        else:
+            data = dict(await request.form())
+        if not isinstance(data, dict):
+            raise ValueError
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "invalid_request", "error_description": "Malformed request body."}, headers=_CORS_HEADERS)
 
     if data.get("grant_type") != "authorization_code":
         return JSONResponse(
