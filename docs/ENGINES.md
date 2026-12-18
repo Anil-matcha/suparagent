@@ -21,6 +21,7 @@ UI do not know which engine they are talking to.
 | `openai_compat` | OpenAI-compatible | api | `POST {base_url}/chat/completions`, streamed (Ollama, LM Studio, vLLM, hosted APIs) |
 | `openrouter` | OpenRouter | api | the OpenAI-compatible engine preset for `https://openrouter.ai/api/v1` |
 | `muapi` | MuAPI | api | the OpenAI-compatible engine preset for MuAPI's chat models; uses the key saved under Settings → Integrations |
+| `minimax` | MiniMax | api | MiniMax's OpenAI-compatible API at the global or China endpoint |
 
 ## Choose and configure an engine
 
@@ -49,6 +50,7 @@ model and optional API key. Configuration is encrypted at rest. A blank key
 keeps the saved key for the same URL; changing the URL drops it unless you
 enter a key again. **Forget settings** deletes the configuration and credential.
 For OpenRouter, save an API key. The address is fixed to OpenRouter over HTTPS; configure a proxy with the generic OpenAI-compatible engine.
+For MiniMax, save your key and choose the global (`https://api.minimax.io/v1`) or China (`https://api.minimaxi.com/v1`) endpoint. Available models are `MiniMax-M3.1-Flash`, `MiniMax-M3`, and `MiniMax-M4`.
 For MuAPI, save the MuAPI key under **Settings → Integrations**; the engine needs no key of its own and its only setting is an optional default model.
 
 In **Agents → Model and approvals**, choose a reasoning effort for that agent's
