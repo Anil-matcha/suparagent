@@ -34,7 +34,7 @@ _NOT_A_FILE = "-"
 SUPPORTED_APPS: tuple[tuple[str, str], ...] = tuple((slug, composio_catalog.APP_INFO[slug]["name"]) for slug in composio_tools.apps())
 MAX_ACCOUNTS_PER_APP = 5
 
-_KEY = re.compile(r"^ak_[A-Za-z0-9_-]{8,200}$")
+_KEY = re.compile(r"^(?:ak|ck)_[A-Za-z0-9_-]{8,200}$")
 _ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$")
 
 # One key change or session creation at a time.
@@ -86,7 +86,7 @@ async def set_key(db: AsyncSession, owner_id: str, key: str, make_client) -> Non
     """Check the key with Composio, then save it. A different key means a
     different project, so the saved session is dropped; the user id stays."""
     if not valid_key(key):
-        raise UserError(422, "invalid_composio_key", "A Composio project key starts with ak_ and has no spaces.")
+        raise UserError(422, "invalid_composio_key", "A Composio project key starts with ak_ or ck_ and has no spaces.")
     async with lock:
         previous = await load(db, owner_id)
         user_id = previous["user_id"] if previous else "suparagent_" + uuid.uuid4().hex
