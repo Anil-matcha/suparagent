@@ -4,6 +4,7 @@
     "plugins/community/levea.json",
     "plugins/community/muapi.json",
     "plugins/community/pixeltable-docs.json",
+    "plugins/community/pushary.json",
     "plugins/community/youcom.json"
   ],
   "tested": []

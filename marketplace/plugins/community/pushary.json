@@ -1,0 +1,15 @@
+{
+  "slug": "pushary",
+  "name": "Pushary",
+  "version": "1.5.2",
+  "summary": "Send a task update to your phone from a Suparagent chat. Pushary delivers notifications through a hosted service that requires a paid Pushary agent plan or an eligible trial.",
+  "publisher": "Pushary",
+  "source_repo": "https://github.com/Pushary/pushary-skill",
+  "endpoint": "https://pushary.com/api/mcp/mcp",
+  "auth_mode": "bearer_token",
+  "privacy_url": "https://pushary.com/privacy",
+  "terms_url": "https://pushary.com/terms",
+  "license": "MIT for the public skill and adapters. Hosted service under Pushary Terms.",
+  "setup_instructions": "Sign in to the Pushary phone app, enable notifications and create a dedicated API key under Settings > API keys in Pushary. Connect this listing in Suparagent, placing the key in the bearer-token field. Grant only send_notification to one agent. Review each tool call in an ordinary chat. Send only the details you want shown on the receiving device. See https://pushary.com/docs/agents/api-key for key setup and https://pushary.com/pricing for hosted delivery plans.",
+  "test_instructions": "Ask that agent to use send_notification once with the title Suparagent setup and body Test notification. Review the arguments in Suparagent, allow the call and confirm the notification arrived on your paired phone. If receipt is uncertain, check Pushary before repeating the test."
+}
