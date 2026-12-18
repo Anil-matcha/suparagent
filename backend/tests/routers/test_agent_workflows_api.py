@@ -62,9 +62,9 @@ CALLS = (
 )
 
 
-async def record(sessions, thread_id, *calls, finish="succeeded"):
+async def record(sessions, thread_id, *calls, finish="succeeded", prompt="build the report"):
     async with sessions() as db:
-        turn = await store.start_turn(db, thread_id, "build the report")
+        turn = await store.start_turn(db, thread_id, prompt)
     async with sessions() as db:
         for call_id, name, value, output, ok in calls:
             await store.append_event(db, thread_id, "tool.started", {"call_id": call_id, "name": name, "summary": name, "input": value}, turn_id=turn.id)
@@ -75,10 +75,10 @@ async def record(sessions, thread_id, *calls, finish="succeeded"):
     return turn
 
 
-async def setup(api, sessions, *calls, finish="succeeded"):
+async def setup(api, sessions, *calls, finish="succeeded", prompt="build the report"):
     agent = await make(api)
     thread = (await thread_from(api, agent)).json()
-    turn = await record(sessions, thread["id"], *(calls or CALLS), finish=finish)
+    turn = await record(sessions, thread["id"], *(calls or CALLS), finish=finish, prompt=prompt)
     return agent, thread, turn
 
 
@@ -198,3 +198,40 @@ async def test_deleting_the_agent_removes_its_workflows(api, sessions, tmp_path)
     assert (folder / "kept" / "workflow.json").is_file()
     assert (await api.delete(f"/api/v1/agents/{agent['id']}")).status_code in (200, 204)
     assert not folder.exists()
+
+
+NOTES = (("a", "Write", {"file_path": "notes.md", "content": "weather"}, "created", True),
+         ("b", "Bash", {"command": "cp notes.md backup/notes.md"}, "ok", True))
+
+
+async def test_a_value_from_the_request_used_by_a_step_is_offered_and_only_applied_when_ticked(api, sessions, tmp_path):
+    agent, thread, turn = await setup(api, sessions, *NOTES, prompt="Write the weather to notes.md and copy it to backup")
+    offered = (await api.get(f"/api/v1/threads/{thread['id']}/workflow-draft")).json()["inputs"]
+    assert [(o["id"], o["kind"], o["example"], o["steps"]) for o in offered] == [("in1", "file", "notes.md", [0, 1])]
+
+    plain = (await api.post(url(agent, "as-recorded"), json=body(thread, turn))).json()
+    assert plain["inputs"] == [] and plain["steps"][0]["input"]["file_path"] == "notes.md"
+
+    ticked = (await api.post(url(agent, "with-input"), json=body(thread, turn, inputs=[{"id": "in1", "name": "doc"}]))).json()
+    assert ticked["inputs"] == [{"name": "doc", "kind": "file", "example": "notes.md"}]
+    assert ticked["steps"][0]["input"]["file_path"] == "{{doc}}"
+    assert ticked["steps"][1]["input"]["command"] == "cp {{doc}} backup/{{doc}}"
+    path = tmp_path / "agents" / str(agent["id"]) / "workflows" / "with-input" / "workflow.json"
+    assert "notes.md" not in json.dumps(json.loads(path.read_text(encoding="utf-8"))["steps"])
+
+
+async def test_an_input_that_was_not_offered_or_has_a_bad_name_is_refused_and_nothing_is_saved(api, sessions):
+    agent, thread, turn = await setup(api, sessions, *NOTES, prompt="Write the weather to notes.md")
+    assert code_of(await api.post(url(agent, "x"), json=body(thread, turn, inputs=[{"id": "in7", "name": "doc"}]))) == "invalid_inputs"
+    for bad in ("Doc", "workspace", "a-b"):
+        assert code_of(await api.post(url(agent, "x"), json=body(thread, turn, inputs=[{"id": "in1", "name": bad}]))) == "invalid_inputs"
+    two = [{"id": "in1", "name": "doc"}, {"id": "in1", "name": "doc"}]
+    assert code_of(await api.post(url(agent, "x"), json=body(thread, turn, inputs=two))) == "invalid_inputs"
+    assert (await api.get(url(agent))).json() == []
+
+
+async def test_an_input_whose_only_steps_were_unticked_is_no_longer_offered(api, sessions):
+    agent, thread, turn = await setup(api, sessions, *NOTES, ("c", "Bash", {"command": "make build"}, "ok", True),
+                                      prompt="Write the weather to notes.md and then build")
+    # Draft steps: 0 Write notes.md, 1 cp notes.md, 2 make build. Keep only the build step.
+    assert code_of(await api.post(url(agent, "x"), json=body(thread, turn, included=[2], inputs=[{"id": "in1", "name": "doc"}]))) == "invalid_inputs"

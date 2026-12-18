@@ -1806,7 +1806,7 @@ export const api = {
     request<import("./workflow-draft").WorkflowDraft>(`/threads/${threadId}/workflow-draft${turnId ? `?turn_id=${turnId}` : ""}`),
 
   // Save the chosen steps of a finished turn as a workflow, switched off. The answer holds the receipt Undo needs.
-  saveWorkflow: (agentId: number, name: string, body: { thread_id: number; turn_id: number; description: string; included: number[]; reviewed: boolean }) =>
+  saveWorkflow: (agentId: number, name: string, body: { thread_id: number; turn_id: number; description: string; included: number[]; inputs: import("./workflow-draft").InputChoice[]; reviewed: boolean }) =>
     request<import("./workflow-draft").SavedWorkflow>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify(body) }),
   undoWorkflow: (agentId: number, name: string, revision: string) =>
     request<void>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}/undo`, { method: "POST", body: JSON.stringify({ revision }) }),

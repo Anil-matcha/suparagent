@@ -71,6 +71,17 @@ class DraftStep(BaseModel):
     included: bool
 
 
+class DraftInput(BaseModel):
+    """A value from the request that a step used word for word. Offered, never applied until the person ticks it."""
+
+    id: str
+    kind: Literal["text", "url", "file"]
+    example: str
+    label: str
+    # `index` of every draft step that holds the value.
+    steps: list[int]
+
+
 class WorkflowDraft(BaseModel):
     """A reviewable draft built from one finished turn. Nothing is saved."""
 
@@ -81,7 +92,7 @@ class WorkflowDraft(BaseModel):
     dialects: list[str]
     request: str
     outcome: str
-    inputs: list[dict]
+    inputs: list[DraftInput]
     steps: list[DraftStep]
     left_out: dict[str, int]
     quality: Literal["exact", "partial", "empty"]

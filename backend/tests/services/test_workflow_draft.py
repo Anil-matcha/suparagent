@@ -87,3 +87,12 @@ def test_review_steps_start_unchecked_and_outcome_and_request_are_redacted():
 def test_a_turn_with_nothing_repeatable_is_empty():
     d = draft(calls(("Bash", {"command": "ls"}, "a", True)))
     assert d["steps"] == [] and d["quality"] == "empty"
+
+
+def test_the_step_summary_shows_the_workspace_placeholder_too_and_inputs_are_offered_from_the_request():
+    ev_ = calls(("Bash", {"command": f"cd {WS}\\out && cp notes.md b.md"}, "ok", True))
+    ev_[0].data["summary"] = f"cd {WS}\\out && cp notes.md b.md"
+    d = wd.build_draft(ev_, turn=NS(id=1, result="ok", prompt_text="copy notes.md to b.md"),
+                       thread=NS(id=7, provider="claude"), workspaces=[WS], host_os="win32")
+    assert d["steps"][0]["summary"].startswith("cd " + wd.WORKSPACE_TOKEN)
+    assert [(i["example"], i["steps"]) for i in d["inputs"]] == [("notes.md", [0]), ("b.md", [0])]

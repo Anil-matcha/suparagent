@@ -59,12 +59,20 @@ class WorkflowResponse(BaseModel):
     revision: str
 
 
+class InputChoice(BaseModel):
+    # An input the draft offered, and the name its blank gets: `{{name}}` in the saved steps.
+    id: str = Field(max_length=16)
+    name: str = Field(max_length=64)
+
+
 class WorkflowSaveRequest(BaseModel):
     thread_id: int = Field(gt=0)
     turn_id: int = Field(gt=0)
     description: str = Field(max_length=2000)
     # The indexes of the draft's steps to keep (the page's checkboxes).
     included: list[int] = Field(max_length=2000)
+    # The offered inputs the person ticked. Nothing becomes an input unless it is listed here.
+    inputs: list[InputChoice] = Field(default_factory=list, max_length=32)
     reviewed: bool
 
 
@@ -120,6 +128,7 @@ async def save_workflow(
         try:
             draft = await workflow_draft.load_draft(rt, thread, payload.turn_id, spaces)
             draft = workflow_draft.select_steps(draft, payload.included)
+            draft = workflow_draft.apply_inputs(draft, [c.model_dump() for c in payload.inputs])
         except workflow_draft.DraftError as exc:
             raise workflows.WorkflowError(exc.status, exc.code, exc.message) from None
         saved = workflows.create_workflow(

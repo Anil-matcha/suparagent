@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canOfferSave, defaultIncluded, keptSummary, leftOutText, saveCheck, suggestDescription, suggestName, workflowErrorText } from './workflow-draft.ts';
+import { canOfferSave, defaultIncluded, inputChoices, inputNameProblem, inputsInUse, keptSummary, usedInText, leftOutText, saveCheck, suggestDescription, suggestName, workflowErrorText } from './workflow-draft.ts';
 
 const step = (index, replay, included = replay !== 'review') => ({ index, kind: 'shell', name: 'Bash', summary: '', input: {}, dialect: null, approval: null, replay, replay_reason: null, included });
 
@@ -54,4 +54,39 @@ test('known errors get plain words, others keep the backend message', () => {
   assert.match(workflowErrorText({ code: 'workflow_undo_stale' }), /Undo was refused/);
   assert.equal(workflowErrorText(new Error('boom')), 'boom');
   assert.equal(workflowErrorText(null), 'Could not reach the backend.');
+});
+
+const inputs = [
+  { id: 'in1', kind: 'file', example: 'notes.md', label: 'file', steps: [0, 1] },
+  { id: 'in2', kind: 'url', example: 'https://x.io/a', label: 'url', steps: [2] },
+];
+
+test('an input is shown only while a ticked step still uses it', () => {
+  assert.deepEqual(inputsInUse(inputs, [0, 1, 2]).map((i) => i.id), ['in1', 'in2']);
+  assert.deepEqual(inputsInUse(inputs, [2]).map((i) => i.id), ['in2']);
+  assert.deepEqual(inputsInUse(inputs, []), []);
+});
+
+test('only ticked inputs are sent, with the name the person gave them', () => {
+  assert.deepEqual(inputChoices(inputs, {}, [], [0, 1, 2]), []);
+  assert.deepEqual(inputChoices(inputs, { in1: ' doc ' }, ['in1', 'in2'], [0, 1, 2]), [{ id: 'in1', name: 'doc' }, { id: 'in2', name: 'url' }]);
+  assert.deepEqual(inputChoices(inputs, {}, ['in1', 'in2'], [2]), [{ id: 'in2', name: 'url' }]); // in1's steps were unticked
+});
+
+test('input names must be safe, unique and not the reserved one, and Save says so', () => {
+  assert.equal(inputNameProblem([{ id: 'a', name: 'doc' }, { id: 'b', name: 'file_2' }]), '');
+  assert.match(inputNameProblem([{ id: 'a', name: 'Doc' }]), /lowercase/);
+  assert.match(inputNameProblem([{ id: 'a', name: 'workspace' }]), /lowercase/);
+  assert.match(inputNameProblem([{ id: 'a', name: '' }]), /lowercase/);
+  assert.match(inputNameProblem([{ id: 'a', name: 'x' }, { id: 'b', name: 'x' }]), /same name/);
+  assert.match(saveCheck('ok', 'Does it', [0], [{ id: 'a', name: 'A b' }]).reason, /lowercase/);
+  assert.equal(saveCheck('ok', 'Does it', [0], [{ id: 'a', name: 'doc' }]).ok, true);
+});
+
+test('where an input is used is told in words, counting only ticked steps', () => {
+  assert.equal(usedInText([0], [0, 1]), 'step 1');
+  assert.equal(usedInText([0, 1], [0, 1]), 'steps 1 and 2');
+  assert.equal(usedInText([0, 1, 3], [0, 1, 3]), 'steps 1, 2 and 4');
+  assert.equal(usedInText([0, 1], [1]), 'step 2');
+  assert.equal(usedInText([0], []), '');
 });

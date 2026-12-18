@@ -11,13 +11,15 @@ Rules, all on already-redacted text:
 - The conversation's own workspace folder becomes `{{workspace}}`, so a replay in another folder does not
   point at the old one.
 - The host OS and shell dialect are recorded, so a replay can warn when the target differs.
-- Typed values are not turned into inputs yet: `inputs` is always empty here. That is a later step.
+- Typed values: a quoted text, URL or file name from the request that a step used word for word is offered as a
+  possible input (`inputs`). Nothing is replaced until the person ticks it (see workflow_inputs).
 """
 
 import re
 import sys
 
 from app.services import thread_store as store
+from app.services import workflow_inputs
 from app.services.agent_memory import redact_secrets
 from app.services.run_trace import build_trace
 
@@ -88,7 +90,7 @@ def build_draft(
             "index": len(steps),
             "kind": step["kind"],
             "name": step["name"],
-            "summary": step["summary"],
+            "summary": _rewrite(step["summary"], patterns),
             "input": _rewrite(value, patterns),
             "dialect": step["dialect"],
             "approval": step["approval"],
@@ -109,6 +111,7 @@ def build_draft(
         warnings.append("A secret was removed from a step, so that step is handed to the agent.")
     if any(s["approval"] not in (None, "approved") for s in steps):
         warnings.append("Some steps were not approved when they ran. Every replayed step asks again.")
+    offered = workflow_inputs.offer(redact_secrets(turn.prompt_text or "")[0], steps)
     return {
         "thread_id": thread.id,
         "turn_id": turn.id,
@@ -117,7 +120,7 @@ def build_draft(
         "dialects": sorted({s["dialect"] for s in steps if s["dialect"]}),
         "request": redact_secrets(" ".join((turn.prompt_text or "").split()))[0][:OUTCOME_CHARS],
         "outcome": outcome,
-        "inputs": [],
+        "inputs": offered,
         "steps": steps,
         "left_out": left_out,
         "quality": quality,
@@ -159,6 +162,20 @@ def select_steps(draft: dict, included: list[int]) -> dict:
     for step in kept:
         counts[step["replay"]] = counts.get(step["replay"], 0) + 1
     quality, label = _quality(counts)
-    return dict(draft, steps=kept, quality=quality, quality_label=label,
+    still_used = [dict(i, steps=workflow_inputs.steps_using(i["example"], kept)) for i in draft["inputs"]]
+    still_used = [i for i in still_used if i["steps"]]
+    return dict(draft, steps=kept, inputs=still_used, quality=quality, quality_label=label,
                 dialects=sorted({s["dialect"] for s in kept if s["dialect"]}),
                 deselected=len(draft["steps"]) - len(kept))
+
+
+def apply_inputs(draft: dict, chosen: list[dict]) -> dict:
+    """The draft with the chosen inputs turned into `{{name}}` blanks. `chosen` is `[{id, name}]`."""
+    problem = workflow_inputs.check_names(chosen)
+    if problem:
+        raise DraftError(422, "invalid_inputs", problem)
+    try:
+        steps, saved = workflow_inputs.apply(draft["steps"], draft["inputs"], chosen)
+    except ValueError:
+        raise DraftError(422, "invalid_inputs", "One of the chosen inputs is not offered for these steps.") from None
+    return dict(draft, steps=steps, inputs=saved)

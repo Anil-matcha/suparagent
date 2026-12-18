@@ -16,6 +16,21 @@ export type DraftStep = {
   included: boolean;
 };
 
+/** A value from the request that a step used word for word. Offered; it only becomes an input when ticked. */
+export type DraftInput = {
+  id: string;
+  kind: "text" | "url" | "file";
+  example: string;
+  label: string;
+  /** `index` of every draft step that holds the value. */
+  steps: number[];
+};
+
+export type SavedInput = { name: string; kind: string; example: string };
+
+/** One input the person ticked: the offered id and the name its blank gets. */
+export type InputChoice = { id: string; name: string };
+
 export type WorkflowDraft = {
   thread_id: number;
   turn_id: number;
@@ -24,7 +39,7 @@ export type WorkflowDraft = {
   dialects: string[];
   request: string;
   outcome: string;
-  inputs: Record<string, unknown>[];
+  inputs: DraftInput[];
   steps: DraftStep[];
   left_out: Record<string, number>;
   quality: "exact" | "partial" | "empty";
@@ -40,6 +55,7 @@ export type SavedWorkflow = {
   quality: string;
   quality_label: string;
   steps: DraftStep[];
+  inputs: SavedInput[];
   revision: string;
 };
 
@@ -90,13 +106,46 @@ export function keptSummary(steps: readonly DraftStep[], included: readonly numb
 
 export type SaveCheck = { ok: boolean; reason: string };
 
+export const INPUT_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** Offered inputs that a ticked step still uses. An input only the unticked steps use is not shown. */
+export function inputsInUse(inputs: readonly DraftInput[], included: readonly number[]): DraftInput[] {
+  return inputs.filter((input) => input.steps.some((index) => included.includes(index)));
+}
+
+/** The ticked inputs as the server wants them, skipping any whose steps were all unticked since. */
+export function inputChoices(inputs: readonly DraftInput[], names: Record<string, string>, ticked: readonly string[], included: readonly number[]): InputChoice[] {
+  return inputsInUse(inputs, included)
+    .filter((input) => ticked.includes(input.id))
+    .map((input) => ({ id: input.id, name: (names[input.id] ?? input.label).trim() }));
+}
+
+/** Why an input name cannot be used, or "" when every ticked name is fine. */
+export function inputNameProblem(choices: readonly InputChoice[]): string {
+  if (choices.some((c) => !INPUT_NAME_RE.test(c.name) || c.name === "workspace")) {
+    return "Name each input with lowercase letters, digits and underscores, starting with a letter.";
+  }
+  if (new Set(choices.map((c) => c.name)).size !== choices.length) return "Two inputs have the same name.";
+  return "";
+}
+
+/** "steps 2 and 3", from `index` values (shown 1-based, only the ticked steps). */
+export function usedInText(steps: readonly number[], included: readonly number[]): string {
+  const shown = steps.filter((i) => included.includes(i)).map((i) => i + 1);
+  if (shown.length === 0) return "";
+  if (shown.length === 1) return `step ${shown[0]}`;
+  return `steps ${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
 /** Whether Save is allowed, and if not, why in one short line. */
-export function saveCheck(name: string, description: string, included: readonly number[]): SaveCheck {
+export function saveCheck(name: string, description: string, included: readonly number[], inputs: readonly InputChoice[] = []): SaveCheck {
   if (included.length === 0) return { ok: false, reason: "Choose at least one step." };
   if (!isSkillName(name)) return { ok: false, reason: "Name it with lowercase letters, digits and dashes." };
   const text = description.trim();
   if (!text) return { ok: false, reason: "Add a short description." };
   if (text.length > DESCRIPTION_MAX) return { ok: false, reason: `Keep the description under ${DESCRIPTION_MAX} characters.` };
+  const problem = inputNameProblem(inputs);
+  if (problem) return { ok: false, reason: problem };
   return { ok: true, reason: "" };
 }
 

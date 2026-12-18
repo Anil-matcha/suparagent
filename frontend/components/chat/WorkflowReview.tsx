@@ -11,18 +11,21 @@ import { REPLAY_LABEL, previewText, replayReasonText, stepTitle } from "@/lib/ru
 import {
   DESCRIPTION_MAX,
   defaultIncluded,
+  inputChoices,
+  inputsInUse,
   keptSummary,
   leftOutText,
   saveCheck,
   suggestDescription,
   suggestName,
+  usedInText,
   workflowErrorText,
   type SavedWorkflow,
   type WorkflowDraft,
 } from "@/lib/workflow-draft";
 import { ErrorState, LoadingState } from "./PanelState";
 
-type Receipt = { name: string; revision: string };
+type Receipt = { name: string; revision: string; inputs: number };
 
 // Review before saving: tick the steps to keep, name it, press Save. Nothing is saved or run until then, and a saved
 // workflow is switched off. Saving rebuilds the draft on the server, so this only chooses among steps it offered.
@@ -30,6 +33,8 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
   const [draft, setDraft] = useState<WorkflowDraft | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [included, setIncluded] = useState<number[]>([]);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [inputNames, setInputNames] = useState<Record<string, string>>({});
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -44,6 +49,8 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
         if (!live) return;
         setDraft(next);
         setIncluded(defaultIncluded(next.steps));
+        setTicked([]);
+        setInputNames(Object.fromEntries(next.inputs.map((input) => [input.id, input.label])));
         setName(suggestName(next.request));
         setDescription(suggestDescription(next.request));
         setLoadError(null);
@@ -65,9 +72,10 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
         turn_id: turnId,
         description: description.trim(),
         included,
+        inputs: inputChoices(draft.inputs, inputNames, ticked, included),
         reviewed: true,
       });
-      setReceipt({ name: saved.name, revision: saved.revision });
+      setReceipt({ name: saved.name, revision: saved.revision, inputs: saved.inputs.length });
     } catch (err) {
       setError(workflowErrorText(err));
     } finally {
@@ -93,6 +101,7 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
     return (
       <div className="flex flex-col gap-2 rounded-card border border-line p-3">
         <Banner tone="success" title={`Workflow saved: ${receipt.name}`}>
+          {receipt.inputs > 0 ? `It has ${receipt.inputs} input${receipt.inputs === 1 ? "" : "s"}. ` : ""}
           It is switched off and nothing runs it yet. Undo removes it if you have not changed it.
         </Banner>
         {error && <p role="alert" className="text-xs text-danger">{error}</p>}
@@ -106,7 +115,9 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
   if (loadError && !draft) return <ErrorState message={loadError} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!draft) return <LoadingState rows={2} />;
 
-  const check = saveCheck(name, description, included);
+  const choices = inputChoices(draft.inputs, inputNames, ticked, included);
+  const check = saveCheck(name, description, included, choices);
+  const offeredInputs = inputsInUse(draft.inputs, included);
   const leftOut = leftOutText(draft.left_out);
   const toggle = (index: number) =>
     setIncluded((current) => (current.includes(index) ? current.filter((i) => i !== index) : [...current, index].sort((a, b) => a - b)));
@@ -120,9 +131,48 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
         </Badge>
       </div>
       {draft.outcome && <p className="text-sm text-muted"><span className="font-medium text-ink">Outcome: </span>{draft.outcome}</p>}
-      <p className="text-sm text-muted">
-        <span className="font-medium text-ink">Inputs: </span>none yet. Values you typed are saved as they were, not as blanks to fill in.
-      </p>
+      <div className="flex flex-col gap-2">
+        <p className="text-sm font-medium">Inputs</p>
+        {offeredInputs.length === 0 ? (
+          <p className="text-xs text-muted">
+            None found. A value you typed in your request is offered here only when a step used it exactly as you typed it.
+            Without inputs, every repeat uses the values from this run.
+          </p>
+        ) : (
+          <>
+            <p className="text-xs text-muted">
+              These values from your request were used as typed. Tick one to make it a blank that is filled in each time
+              the workflow is repeated; today&apos;s value is kept as the example. Unticked values stay fixed.
+            </p>
+            <ul className="flex flex-col gap-2">
+              {offeredInputs.map((input) => {
+                const on = ticked.includes(input.id);
+                return (
+                  <li key={input.id} className="rounded-field border border-line px-3 py-2">
+                    <Checkbox
+                      checked={on}
+                      onChange={() => setTicked((cur) => (on ? cur.filter((id) => id !== input.id) : [...cur, input.id]))}
+                      label={<span className="font-mono text-xs break-all">{input.example}</span>}
+                      description={`${input.kind === "url" ? "A link" : input.kind === "file" ? "A file name" : "A quoted text"}, used in ${usedInText(input.steps, included)}`}
+                    />
+                    {on && (
+                      <label className="mt-2 flex items-center gap-2 pl-6 text-xs text-muted">
+                        Blank name
+                        <Input
+                          className="max-w-48 font-mono"
+                          value={inputNames[input.id] ?? input.label}
+                          maxLength={32}
+                          onChange={(e) => setInputNames((cur) => ({ ...cur, [input.id]: e.target.value }))}
+                        />
+                      </label>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
       {leftOut && <p className="text-xs text-muted">{leftOut}</p>}
       {draft.warnings.map((warning) => (
         <Banner key={warning} tone="warning">{warning}</Banner>
