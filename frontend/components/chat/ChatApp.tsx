@@ -2374,6 +2374,7 @@ export function ChatApp() {
           }}
           computerLive={liveComputerState === "running"}
           threadId={threadId}
+          threadAgentId={thread?.agent_id ?? null}
           traceRefreshKey={transcript.items.length}
           requestedDataCard={
             requestedDataCard && activeAgent?.id === requestedDataCard.agentId

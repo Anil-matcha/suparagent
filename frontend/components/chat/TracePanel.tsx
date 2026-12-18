@@ -17,7 +17,10 @@ import {
   type TraceStatus,
   type TraceStep,
 } from "@/lib/run-trace";
+import { canOfferSave } from "@/lib/workflow-draft";
+import { Button } from "@/components/ui/Button";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
+import { WorkflowReview } from "./WorkflowReview";
 
 const REPLAY_TONE: Record<TraceReplay, "success" | "accent" | "neutral" | "warning"> = {
   exact: "success",
@@ -78,10 +81,11 @@ function Step({ step, index }: { step: TraceStep; index: number }) {
 
 // What the agent did in one turn: each tool call with its result, its approval and how a later repeat would treat it.
 // Read-only. The list refreshes while the conversation changes (refreshKey), so a running turn fills in as it goes.
-function TraceBody({ threadId, refreshKey }: { threadId: number | null; refreshKey: number }) {
+function TraceBody({ threadId, agentId, refreshKey }: { threadId: number | null; agentId: number | null; refreshKey: number }) {
   const [trace, setTrace] = useState<RunTrace | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wantedTurn, setWantedTurn] = useState<number | null>(null);
+  const [reviewing, setReviewing] = useState(false);
   const latest = useRef(0);
 
   const load = useCallback(async () => {
@@ -110,6 +114,8 @@ function TraceBody({ threadId, refreshKey }: { threadId: number | null; refreshK
   if (!trace) return <LoadingState />;
 
   const shown = pickTurn(trace.turns, trace.turn_id);
+  const shownTurn = trace.turns.find((turn) => turn.id === shown);
+  const offer = shown !== null && canOfferSave(shownTurn?.status, trace.counts, agentId);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -130,6 +136,14 @@ function TraceBody({ threadId, refreshKey }: { threadId: number | null; refreshK
         )}
       </div>
       {error && <ErrorState message={error} onRetry={() => void load()} />}
+      {offer && agentId !== null && shown !== null &&
+        (reviewing ? (
+          <WorkflowReview agentId={agentId} threadId={trace.thread_id} turnId={shown} onClose={() => setReviewing(false)} />
+        ) : (
+          <div>
+            <Button size="sm" onClick={() => setReviewing(true)}>Save as workflow</Button>
+          </div>
+        ))}
       {trace.steps.length === 0 ? (
         <EmptyPanel title="No tool steps yet" description="When the agent runs a command, writes a file or uses an app, each step shows up here." />
       ) : (
@@ -145,6 +159,6 @@ function TraceBody({ threadId, refreshKey }: { threadId: number | null; refreshK
 }
 
 // Keyed by the conversation, so switching conversations starts from a clean state instead of showing the old steps.
-export function TracePanel({ threadId, refreshKey }: { threadId: number | null; refreshKey: number }) {
-  return <TraceBody key={threadId ?? "none"} threadId={threadId} refreshKey={refreshKey} />;
+export function TracePanel({ threadId, agentId = null, refreshKey }: { threadId: number | null; agentId?: number | null; refreshKey: number }) {
+  return <TraceBody key={threadId ?? "none"} threadId={threadId} agentId={agentId} refreshKey={refreshKey} />;
 }

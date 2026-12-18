@@ -48,6 +48,7 @@ export function WorkspacePanel({
   requestedDataCard,
   dataRefreshNonce,
   threadId = null,
+  threadAgentId = null,
   traceRefreshKey = 0,
 }: {
   agent: Agent | null;
@@ -65,6 +66,8 @@ export function WorkspacePanel({
   dataRefreshNonce?: number;
   // The conversation whose steps the Steps tab shows, and a number that changes whenever it does.
   threadId?: number | null;
+  // The agent that conversation belongs to: a workflow is saved to it, and only from its own conversations.
+  threadAgentId?: number | null;
   traceRefreshKey?: number;
 }) {
   const t = useT();
@@ -213,7 +216,7 @@ export function WorkspacePanel({
       )}
       {activeTab === "trace" && (
         <div {...workspacePanelAriaProps("trace")} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
-          <TracePanel threadId={threadId} refreshKey={traceRefreshKey} />
+          <TracePanel threadId={threadId} agentId={threadAgentId} refreshKey={traceRefreshKey} />
         </div>
       )}
       {activeTab === "data" && (
