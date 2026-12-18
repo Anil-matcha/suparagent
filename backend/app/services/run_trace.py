@@ -12,7 +12,7 @@ a finished turn is "may have run": it is never treated as failed or as not run.
 `replay` is a hint for the later draft step, not a promise:
     exact       the stored event has everything needed to run it again
     ai          the agent should redo it (content or screen was not recorded, or it depends on live content)
-    skip        noise: failed, may have run, or read-only
+    skip        noise: failed, may have run, or read-only (a failed call of several commands is "review" instead)
     unrecorded  never recorded on purpose (native desktop)
     review      a person must look at it before it can be part of a workflow
 """
@@ -48,6 +48,8 @@ _POWERSHELL = re.compile(
     r"-LiteralPath|-ErrorAction|Join-Path|\$env:)",
     re.I,
 )
+# More than one command in one call: an earlier part can finish its work before a later part fails.
+_COMPOUND = re.compile(r"&&|;|\n")
 _WRAPPER = re.compile(r"""-(?:lc|c|Command)\s+(['"])(.*)\1\s*$""", re.S)
 
 
@@ -123,6 +125,10 @@ def replay_hint(kind: str, status: str, value) -> tuple[str, str | None]:
     if kind == "native":
         return "unrecorded", "native_desktop_not_recorded"
     if status == "failed":
+        # A shell call with several commands reports one exit code for all of them, so a failure at the end
+        # does not mean the start did nothing (a file may have been written before `git status` failed).
+        if kind == "shell" and _COMPOUND.search(command_of(value)):
+            return "review", "failed_after_running"
         return "skip", "failed"
     if status in ("may_have_run", "running"):
         return "skip", status

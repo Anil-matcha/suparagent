@@ -61,9 +61,11 @@ function Step({ step, index }: { step: TraceStep; index: number }) {
       <details className="group">
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
           <span className="w-6 shrink-0 text-xs text-muted tabular-nums">{index + 1}</span>
-          <span className="min-w-0 flex-1 break-words font-medium">{stepTitle(step)}</span>
-          <Badge tone={STATUS_TONE[step.status]}>{statusText(step.status)}</Badge>
-          <Badge tone={REPLAY_TONE[step.replay]}>{REPLAY_LABEL[step.replay]}</Badge>
+          <span className="min-w-0 flex-[1_1_100%] break-words font-medium sm:flex-[1_1_0%]">{stepTitle(step)}</span>
+          <span className="flex flex-wrap items-center gap-1 pl-8 sm:pl-0">
+            <Badge tone={STATUS_TONE[step.status]}>{statusText(step.status)}</Badge>
+            <Badge tone={REPLAY_TONE[step.replay]}>{REPLAY_LABEL[step.replay]}</Badge>
+          </span>
         </summary>
         <div className="border-t border-line px-3 py-2 text-sm">
           {reason && <p className="text-muted">{reason}</p>}
@@ -140,8 +142,12 @@ function TraceBody({ threadId, agentId, refreshKey }: { threadId: number | null;
         (reviewing ? (
           <WorkflowReview agentId={agentId} threadId={trace.thread_id} turnId={shown} onClose={() => setReviewing(false)} />
         ) : (
-          <div>
+          <div className="flex flex-col items-start gap-1.5">
             <Button size="sm" onClick={() => setReviewing(true)}>Save as workflow</Button>
+            <p className="text-xs text-muted">
+              Turns the steps below into a reusable workflow. You choose which steps to keep and name it first. It is saved
+              switched off and nothing runs it yet. Nothing is saved until you press Save, and you can Undo.
+            </p>
           </div>
         ))}
       {trace.steps.length === 0 ? (

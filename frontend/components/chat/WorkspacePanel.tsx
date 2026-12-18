@@ -1,9 +1,9 @@
 "use client";
 
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { CalendarClock, Database, Globe, ListChecks, Monitor, Settings, X } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Database, Globe, ListChecks, Monitor, Settings, X } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/use-i18n";
@@ -11,6 +11,7 @@ import {
   WORKSPACE_TABS,
   WORKSPACE_TAB_LABELS,
   moveWorkspaceTab,
+  scrollEdges,
   scrollTabsOnWheel,
   workspacePanelAriaProps,
   workspaceTabAriaProps,
@@ -72,6 +73,27 @@ export function WorkspacePanel({
 }) {
   const t = useT();
   const [browserLive, setBrowserLive] = useState(false);
+  // The tab row scrolls sideways when the panel is narrow: say so, and keep the chosen tab in view.
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const measureTabs = () => {
+    const el = tabsRef.current;
+    if (el) setEdges(scrollEdges(el.scrollLeft, el.clientWidth, el.scrollWidth));
+  };
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      const node = tabsRef.current;
+      if (node) setEdges(scrollEdges(node.scrollLeft, node.clientWidth, node.scrollWidth));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeTab]);
+  const nudgeTabs = (direction: -1 | 1) => tabsRef.current?.scrollBy({ left: direction * 120, behavior: "smooth" });
 
   const header = (
     <header className="relative flex shrink-0 items-center justify-center px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
@@ -101,7 +123,10 @@ export function WorkspacePanel({
         </Link>
       )}
       <div className="mx-9 flex min-w-0 justify-center">
+        <div className="relative min-w-0 max-w-full">
         <div
+          ref={tabsRef}
+          onScroll={measureTabs}
           role="tablist"
           aria-label="Workspace views"
           onWheel={scrollTabsOnWheel}
@@ -137,6 +162,31 @@ export function WorkspacePanel({
               </button>
             );
           })}
+        </div>
+        {edges.left && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            title="More tabs"
+            onClick={() => nudgeTabs(-1)}
+            className="absolute inset-y-0 left-0 flex w-7 cursor-pointer items-center justify-start rounded-l-full bg-linear-to-r from-inset from-60% to-transparent pl-1.5 text-muted hover:text-ink"
+          >
+            <ChevronLeft size={14} />
+          </button>
+        )}
+        {edges.right && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            title="More tabs"
+            onClick={() => nudgeTabs(1)}
+            className="absolute inset-y-0 right-0 flex w-7 cursor-pointer items-center justify-end rounded-r-full bg-linear-to-l from-inset from-60% to-transparent pr-1.5 text-muted hover:text-ink"
+          >
+            <ChevronRight size={14} />
+          </button>
+        )}
         </div>
       </div>
 

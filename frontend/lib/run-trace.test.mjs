@@ -75,3 +75,16 @@ test('an approval is described in plain words, and a step with none says nothing
   assert.equal(approvalText(null), '');
   assert.equal(approvalText('something_new'), '');
 });
+
+test('a failed call of several commands is explained as possibly part-done, not as plain failure', () => {
+  assert.match(replayReasonText('failed_after_running'), /earlier part of it may have already done its work/);
+});
+
+test('a step is titled by the agent\'s own description when it gave one, else by the command', () => {
+  const cmd = { summary: 'cd "/a" && cat > notes.md', name: 'Bash' };
+  assert.equal(stepTitle({ ...cmd, input: { command: 'x', description: 'Write notes.md and run git status' } }), 'Write notes.md and run git status');
+  assert.equal(stepTitle({ ...cmd, input: { command: 'x' } }), 'cd "/a" && cat > notes.md');
+  assert.equal(stepTitle({ ...cmd, input: { description: '   ' } }), 'cd "/a" && cat > notes.md');
+  assert.equal(stepTitle({ summary: '', name: 'Write', input: 'text' }), 'Write');
+  assert.equal(stepTitle({ summary: '', name: null }), 'Tool call');
+});

@@ -60,6 +60,7 @@ const REASON_TEXT: Record<string, string> = {
   native_desktop_not_recorded: "Actions on this computer's desktop are never recorded.",
   read_only: "It only read something, so it is not part of a repeat.",
   failed: "It failed, so it is not part of a repeat.",
+  failed_after_running: "It stopped with an error, but an earlier part of it may have already done its work (a file written, for example). Look at the output before deciding.",
   may_have_run: "It may have run before the turn ended. Check before repeating it.",
   running: "Still running.",
   needs_review: "A person should look at this before it is repeated.",
@@ -105,9 +106,13 @@ export function recordingLabel(count: number): string {
   return count > 0 ? `Recording · ${plural(count, "step", "steps")}` : "";
 }
 
-/** One line naming a step: its summary, else its tool name, kept short. */
-export function stepTitle(step: Pick<TraceStep, "summary" | "name">, max = 90): string {
-  const text = (step.summary || step.name || "Tool call").replace(/\s+/g, " ").trim();
+/** One line naming a step: the agent's own short description when the call has one, else its summary (the
+ *  command itself), else its tool name, kept short. The full input is always in the step's details. */
+export function stepTitle(step: { summary: string; name: string | null; input?: unknown }, max = 90): string {
+  const described = (step.input as { description?: unknown } | null | undefined)?.description;
+  const text = ((typeof described === "string" && described.trim()) || step.summary || step.name || "Tool call")
+    .replace(/\s+/g, " ")
+    .trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 

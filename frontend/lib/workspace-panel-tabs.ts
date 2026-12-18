@@ -96,3 +96,8 @@ export function scrollTabsOnWheel(event: WheelEvent<HTMLElement>): void {
   if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.currentTarget.scrollLeft += event.deltaY;
 }
+
+/** Whether a scrolling tab row has more tabs hidden on the left or the right (1 px of slack for rounding). */
+export function scrollEdges(scrollLeft: number, clientWidth: number, scrollWidth: number): { left: boolean; right: boolean } {
+  return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
+}

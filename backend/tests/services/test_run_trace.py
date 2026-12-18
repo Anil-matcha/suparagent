@@ -103,6 +103,18 @@ def test_failed_call_is_skipped_and_a_call_with_no_completion_in_a_finished_turn
     assert steps[1]["output"] == ""
 
 
+def test_a_failed_call_of_several_commands_is_not_dropped_because_its_first_part_may_have_run():
+    # Seen in a real run: one call wrote notes.md and then ran `git status`, which failed (exit 128).
+    written = "cd /work && cat > notes.md <<'EOF'\n- weather\nEOF\ngit status"
+    events = [*call(1, "Bash", {"command": written}, output="Exit code 128\nfatal: not a git repository", ok=False),
+              *call(3, "Bash", {"command": "make build"}, ok=False),
+              *call(5, "Bash", {"command": "make a || make b"}, ok=False), end(7)]
+    steps = rt.build_trace(events)["steps"]
+    assert (steps[0]["status"], steps[0]["replay"], steps[0]["replay_reason"]) == ("failed", "review", "failed_after_running")
+    assert (steps[1]["replay"], steps[1]["replay_reason"]) == ("skip", "failed")  # one command: nothing ran
+    assert steps[2]["replay"] == "skip"  # `||` means the second was the fallback, not a first part that finished
+
+
 def test_a_call_with_no_completion_in_a_turn_still_running_is_running_not_may_have_run():
     steps = rt.build_trace([ev(1, "tool.started", {"call_id": "x", "name": "Bash", "summary": "x", "input": {"command": "sleep 5"}})])["steps"]
     assert steps[0]["status"] == "running"
