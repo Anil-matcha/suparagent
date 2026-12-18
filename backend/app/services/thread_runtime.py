@@ -27,6 +27,7 @@ from pathlib import Path
 from app.core.config import settings
 from app.core import app_settings
 from app.core.logging import get_logger
+from app.schemas.screen_pick import ScreenPick
 from app.services import agent_memory, agent_skills, agent_store, attachments, context_compaction, memory_entries, memory_explicit, memory_journal, memory_log, memory_recall, recent_work
 from app.db.models import Room
 from app.db.transactions import begin_write
@@ -763,6 +764,7 @@ class ThreadRuntime:
         approval_timeout: float | None = None,
         attachment_ids: list[str] | None = None,
         skills: list[str] | None = None,
+        screen_pick: ScreenPick | None = None,
         team_origin: str = "person",
         routine_run_id: int | None = None,
         configuration_allowed: bool = True,
@@ -804,6 +806,19 @@ class ThreadRuntime:
         if thread.session_state == "broken":
             raise SessionBroken(thread_id)
         attached = attachments.resolve_for_turn(thread_id, attachment_ids or [])
+        # Where the person pointed on their own screen: described after their message, never stored as their words.
+        screen_text = ""
+        if screen_pick is not None:
+            from app.services import screen_pick as screen_pick_text
+
+            picture = None
+            if screen_pick.picture:
+                picture = next((a for a, _ in attached if a.id == screen_pick.picture), None)
+                if picture is None or picture.kind != "image":
+                    raise attachments.AttachmentError(
+                        422, "invalid_screen_pick", "The picture of the screen must be an image attached to this message."
+                    )
+            screen_text = "\n\n" + screen_pick_text.block(screen_pick, picture.name if picture else None)
         # Skills the person chose for this message; SkillError (422) when one
         # is unknown or off. They add background to this message only.
         chosen_skills = agent_skills.resolve(thread.agent_id, skills or [])
@@ -934,7 +949,7 @@ class ThreadRuntime:
         ctx = TurnContext(
             thread_id=thread_id,
             turn_id=turn.id,
-            prompt=handoff + agent_skills.prompt_block(chosen_skills) + memory_recall.with_recall(recall, attachments.prompt_with_text_files(speaker_note + prompt_text, attached)),
+            prompt=handoff + agent_skills.prompt_block(chosen_skills) + memory_recall.with_recall(recall, attachments.prompt_with_text_files(speaker_note + prompt_text + screen_text, attached)),
             images=[] if "images" in agent_tools_off else [
                 {"path": str(path), "mime": a.mime, "name": a.name}
                 for a, path in attached

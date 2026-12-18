@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.computer import ComputerSummary
+from app.schemas.screen_pick import ScreenPick
 
 
 class ThreadCreateRequest(BaseModel):
@@ -166,6 +167,8 @@ class TurnCreateRequest(BaseModel):
     # Names of the agent's saved skills the person chose for this message
     # (docs/SKILLS.md), at most 3. Never applied unless named here.
     skills: list[str] = Field(default_factory=list, max_length=3)
+    # Where the person pointed on their own screen (Point and ask). Its `picture` must be one of `attachment_ids`.
+    screen_pick: ScreenPick | None = None
 
     @field_validator("prompt_text")
     @classmethod

@@ -117,6 +117,7 @@
       "category": "public.app-category.productivity",
       "artifactName": "Suparagent-${version}-arm64.${ext}",
       "extendInfo": {
+        "NSMicrophoneUsageDescription": "Suparagent listens only while you hold Speak in Point and ask or dictation, so it can turn your words into text on this computer.",
         "NSScreenCaptureUsageDescription": "Suparagent captures the screen only when you turn on desktop control for an agent, so it can see the app windows you ask it to use."
       }
     },
