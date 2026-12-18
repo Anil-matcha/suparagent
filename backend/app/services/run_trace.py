@@ -110,13 +110,13 @@ def _text(value) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def _clip(value) -> tuple[object, int]:
+def _clip(value, limit: int = PREVIEW_CHARS) -> tuple[object, int]:
     """The value redacted, then clipped to a preview, with the original length."""
     safe = redact_json(value)
     text = _text(safe)
-    if len(text) <= PREVIEW_CHARS:
+    if len(text) <= limit:
         return safe, len(text)
-    return text[:PREVIEW_CHARS], len(text)
+    return text[:limit], len(text)
 
 
 def replay_hint(kind: str, status: str, value) -> tuple[str, str | None]:
@@ -141,11 +141,14 @@ def replay_hint(kind: str, status: str, value) -> tuple[str, str | None]:
     return "review", "needs_review"
 
 
-def build_trace(events: Iterable, *, max_steps: int = MAX_STEPS, finished_turns: Iterable[int] = ()) -> dict:
+def build_trace(
+    events: Iterable, *, max_steps: int = MAX_STEPS, finished_turns: Iterable[int] = (), input_chars: int = PREVIEW_CHARS
+) -> dict:
     """Steps (tool calls in order) with their result, approval and replay hint.
 
     A turn counts as finished when it stored a terminal event or the caller says so (`finished_turns`,
-    from the turn rows: a crash can end a turn without one)."""
+    from the turn rows: a crash can end a turn without one). `input_chars` is how much of each call's input is
+    kept (the page preview is short; a workflow draft asks for more)."""
     ordered = sorted(events, key=lambda e: e.seq)
     finished = {e.turn_id for e in ordered if e.type in TURN_END} | set(finished_turns)
     completed = {(e.data or {}).get("call_id"): e for e in ordered if e.type == "tool.completed"}
@@ -166,12 +169,12 @@ def build_trace(events: Iterable, *, max_steps: int = MAX_STEPS, finished_turns:
         value = data.get("input")
         kind = kind_of(data.get("name"))
         replay, reason = replay_hint(kind, status, value)
-        shown_input, input_chars = _clip(value)
+        shown_input, full_chars = _clip(value, input_chars)
         shown_output, output_chars = _clip((end or {}).get("output") or "")
         step = {
             "seq": event.seq, "turn_id": event.turn_id, "call_id": data.get("call_id"), "name": data.get("name"),
             "kind": kind, "summary": redact_secrets(str(data.get("summary") or ""))[0][:300],
-            "input": shown_input, "input_chars": input_chars, "output": shown_output, "output_chars": output_chars,
+            "input": shown_input, "input_chars": full_chars, "output": shown_output, "output_chars": output_chars,
             "output_truncated": bool((end or {}).get("truncated")), "status": status,
             "dialect": dialect_of(value) if kind == "shell" else None,
             "approval": None, "replay": replay, "replay_reason": reason,

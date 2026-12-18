@@ -56,3 +56,34 @@ class TraceResponse(BaseModel):
     unlinked_approvals: list[TraceApproval]
     counts: dict[str, int]
     truncated: bool
+
+
+class DraftStep(BaseModel):
+    index: int
+    kind: str
+    name: str | None
+    summary: str
+    input: Any
+    dialect: Literal["posix", "powershell"] | None
+    approval: str | None
+    replay: Replay
+    replay_reason: str | None
+    included: bool
+
+
+class WorkflowDraft(BaseModel):
+    """A reviewable draft built from one finished turn. Nothing is saved."""
+
+    thread_id: int
+    turn_id: int
+    provider: str
+    host_os: str
+    dialects: list[str]
+    request: str
+    outcome: str
+    inputs: list[dict]
+    steps: list[DraftStep]
+    left_out: dict[str, int]
+    quality: Literal["exact", "partial", "empty"]
+    quality_label: str
+    warnings: list[str]

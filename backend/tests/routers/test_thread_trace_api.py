@@ -100,3 +100,26 @@ async def test_a_turn_still_running_shows_its_open_call_as_running(api, sessions
     thread = await new_thread(sessions, owner)
     await seed(sessions, thread, ("open", "Bash", {"command": "sleep 30"}, None, True), finish=None)
     assert (await api.get(f"/api/v1/threads/{thread.id}/trace")).json()["steps"][0]["status"] == "running"
+
+
+async def test_workflow_draft_is_built_from_a_finished_turn_and_saves_nothing(api, sessions, owner):
+    thread = await new_thread(sessions, owner)
+    await seed(sessions, thread, ("a", "Bash", {"command": "git status"}, "clean", True),
+               ("b", "Write", {"file_path": "x.md", "content": "hi"}, "created", True))
+    body = (await api.get(f"/api/v1/threads/{thread.id}/workflow-draft")).json()
+    assert [(s["name"], s["replay"]) for s in body["steps"]] == [("Write", "exact")]
+    assert body["left_out"] == {"read_only": 1} and body["quality"] == "exact" and body["inputs"] == []
+
+
+async def test_workflow_draft_refuses_an_unfinished_or_failed_turn_and_an_unknown_one(api, sessions, owner):
+    thread = await new_thread(sessions, owner)
+    assert (await api.get(f"/api/v1/threads/{thread.id}/workflow-draft")).status_code == 404  # no turns
+    await seed(sessions, thread, ("a", "Bash", {"command": "make"}, "x", False), finish="failed")
+    assert (await api.get(f"/api/v1/threads/{thread.id}/workflow-draft")).status_code == 409
+    assert (await api.get(f"/api/v1/threads/{thread.id}/workflow-draft", params={"turn_id": 999999})).status_code == 404
+
+
+async def test_workflow_draft_hides_secrets(api, sessions, owner):
+    thread = await new_thread(sessions, owner)
+    await seed(sessions, thread, ("s", "Bash", {"command": f"export KEY={SECRET}"}, "ok", True))
+    assert SECRET not in (await api.get(f"/api/v1/threads/{thread.id}/workflow-draft")).text

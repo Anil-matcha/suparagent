@@ -33,8 +33,8 @@ from app.schemas.thread import (
     TurnSteerResponse,
     TurnResponse,
 )
-from app.schemas.trace import TraceResponse, TraceTurn
-from app.services import approval_allowlist, attachments, run_trace
+from app.schemas.trace import TraceResponse, TraceTurn, WorkflowDraft
+from app.services import approval_allowlist, attachments, local_claude_runner, run_trace, workflow_draft
 from app.services.agent_skills import SkillError
 from app.services.attachments import AttachmentError
 from app.services import thread_store as store
@@ -544,6 +544,22 @@ async def get_trace(
                          started_at=t.started_at, finished_at=t.finished_at, usage=t.usage) for t in turns],
         **trace,
     )
+
+
+@router.get("/{thread_id}/workflow-draft", response_model=WorkflowDraft)
+async def get_workflow_draft(
+    thread_id: int,
+    turn_id: int | None = Query(None, ge=1),
+    rt: ThreadRuntime = Depends(get_runtime),
+):
+    """A reviewable workflow draft from one finished turn (the newest unless `turn_id` is given). Nothing is
+    saved or run. Owner only, like the trace: it holds tool input."""
+    thread = await _thread_or_404(rt, thread_id)
+    workspaces = [thread.workspace_path or "", str(local_claude_runner.workspace_dir())]
+    try:
+        return await workflow_draft.load_draft(rt, thread, turn_id, workspaces)
+    except workflow_draft.DraftError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from None
 
 
 @router.get("/{thread_id}/events/stream")

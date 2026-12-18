@@ -13,6 +13,7 @@ from app.routers.saved_apps import router as saved_apps_router
 from app.routers.page_rpc import router as page_rpc_router
 from app.routers.history_learning import router as history_learning_router
 from app.routers.agent_skills import router as agent_skills_router
+from app.routers.agent_workflows import router as agent_workflows_router
 from app.routers.threads import router as threads_router
 from app.routers.settings import router as settings_router
 from app.routers.decisions import router as decisions_router
@@ -72,6 +73,7 @@ router.include_router(check_backs_router)
 router.include_router(page_rpc_router)
 router.include_router(history_learning_router)
 router.include_router(agent_skills_router)
+router.include_router(agent_workflows_router)
 router.include_router(threads_router)
 router.include_router(settings_router)
 router.include_router(decisions_router)
