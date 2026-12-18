@@ -233,6 +233,7 @@ class ApprovalResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    thread_id: int
     turn_id: int
     # The provider's own tool name, the exact input the call will run with, and
     # a one-line label.
