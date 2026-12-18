@@ -1,7 +1,7 @@
 "use client";
 
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { CalendarClock, Database, Globe, Monitor, Settings, X } from "lucide-react";
+import { CalendarClock, Database, Globe, ListChecks, Monitor, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { Agent } from "@/lib/api";
@@ -19,6 +19,7 @@ import {
 import { BrowserPanel } from "./BrowserPanel";
 import { DataPanel } from "./DataPanel";
 import { RightPanelShell } from "./RightPanelShell";
+import { TracePanel } from "./TracePanel";
 import { WorkspaceRoutines } from "./WorkspaceRoutines";
 
 const TAB_ICONS: Record<WorkspaceTab, typeof Monitor> = {
@@ -26,6 +27,7 @@ const TAB_ICONS: Record<WorkspaceTab, typeof Monitor> = {
   routines: CalendarClock,
   browser: Globe,
   data: Database,
+  trace: ListChecks,
 };
 
 const CLOSE_BTN =
@@ -45,6 +47,8 @@ export function WorkspacePanel({
   screenContent,
   requestedDataCard,
   dataRefreshNonce,
+  threadId = null,
+  traceRefreshKey = 0,
 }: {
   agent: Agent | null;
   agents?: Agent[];
@@ -59,6 +63,9 @@ export function WorkspacePanel({
   screenContent: ReactNode;
   requestedDataCard?: { id: string; requestId: number } | null;
   dataRefreshNonce?: number;
+  // The conversation whose steps the Steps tab shows, and a number that changes whenever it does.
+  threadId?: number | null;
+  traceRefreshKey?: number;
 }) {
   const t = useT();
   const [browserLive, setBrowserLive] = useState(false);
@@ -202,6 +209,11 @@ export function WorkspacePanel({
       {activeTab === "routines" && (
         <div {...workspacePanelAriaProps("routines")} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
           {agent ? <WorkspaceRoutines agent={agent} /> : noAgentNotice}
+        </div>
+      )}
+      {activeTab === "trace" && (
+        <div {...workspacePanelAriaProps("trace")} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
+          <TracePanel threadId={threadId} refreshKey={traceRefreshKey} />
         </div>
       )}
       {activeTab === "data" && (

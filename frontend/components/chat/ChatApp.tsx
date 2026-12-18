@@ -2086,6 +2086,7 @@ export function ChatApp() {
               onUndo={undoRule}
               onBranch={roomId === null && ready && transcript.runningTurnId === null && !sending ? branchFromMessage : undefined}
               onFork={roomId === null && ready && !sending ? forkSideBySide : undefined}
+              onOpenTrace={roomId === null ? () => { setWorkspaceTab("trace"); setPanel("computer"); } : undefined}
               onReply={(target) => {
                 setReplyTo(target);
                 setFocusComposer(true);
@@ -2372,6 +2373,8 @@ export function ChatApp() {
             setFocusComposer(true);
           }}
           computerLive={liveComputerState === "running"}
+          threadId={threadId}
+          traceRefreshKey={transcript.items.length}
           requestedDataCard={
             requestedDataCard && activeAgent?.id === requestedDataCard.agentId
               ? { id: requestedDataCard.id, requestId: requestedDataCard.requestId }

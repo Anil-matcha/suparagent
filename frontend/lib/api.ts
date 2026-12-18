@@ -1797,6 +1797,10 @@ export const api = {
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
 
+  // What the agent did in one turn (the newest unless one is named), read-only.
+  getThreadTrace: (threadId: number, turnId?: number | null) =>
+    request<import("./run-trace").RunTrace>(`/threads/${threadId}/trace${turnId ? `?turn_id=${turnId}` : ""}`),
+
   markThreadSeen: (threadId: number) =>
     request<void>(`/threads/${threadId}/seen`, { method: "POST" }),
 

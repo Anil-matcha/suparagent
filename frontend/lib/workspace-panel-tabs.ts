@@ -1,7 +1,7 @@
 import type { KeyboardEvent, WheelEvent } from "react";
 import { tabTargetForKey } from "./tab-navigation.ts";
 
-export const WORKSPACE_TABS = ["screen", "routines", "browser", "data"] as const;
+export const WORKSPACE_TABS = ["screen", "routines", "browser", "data", "trace"] as const;
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number];
 
 export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
@@ -9,6 +9,7 @@ export const WORKSPACE_TAB_LABELS: Record<WorkspaceTab, string> = {
   routines: "Routines",
   browser: "Browser",
   data: "Data",
+  trace: "Steps",
 };
 
 const STORAGE_PREFIX = "od-workspace-tab:";

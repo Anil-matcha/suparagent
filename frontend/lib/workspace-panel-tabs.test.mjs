@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { isWorkspaceTab, moveWorkspaceTab, WORKSPACE_TABS, workspacePanelAriaProps, workspaceTabAriaProps } from './workspace-panel-tabs.ts';
 
 test('workspace tabs order and validation', () => {
-  assert.deepEqual([...WORKSPACE_TABS], ['screen', 'routines', 'browser', 'data']);
+  assert.deepEqual([...WORKSPACE_TABS], ['screen', 'routines', 'browser', 'data', 'trace']);
   assert.equal(isWorkspaceTab('browser'), true);
   assert.equal(isWorkspaceTab('screen'), true);
   assert.equal(isWorkspaceTab('other'), false);
