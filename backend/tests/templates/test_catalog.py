@@ -331,6 +331,21 @@ def test_the_support_worker_sets_junk_aside_keeps_an_owner_only_list_and_replies
     assert "Never promise a date, a fix, a refund or a credit" in drafts
 
 
+def test_the_support_worker_says_muapi_is_optional_but_keeps_the_paid_rules():
+    t = catalog.get("support-customer-satisfaction")
+    assert t.requires == ("muapi",) and t.optional_requires == ("muapi",) and t.run_rules == catalog.RUN_RULES
+    assert all(not other.optional_requires for other in paid_workers() if other.id != t.id)
+
+
+def test_the_support_worker_is_never_told_to_send_mail_and_names_its_two_gmail_changes():
+    t = catalog.get("support-customer-satisfaction")
+    assert "never send" in t.instructions and "Worker/ label" in t.instructions
+    for skill in t.skills:
+        for line in skill.body.splitlines():
+            if "gmail_send_email" in line:
+                assert "Never use" in line, (skill.name, line)
+
+
 def test_the_support_setup_asks_who_the_owner_answers_and_how_fast():
     text = catalog.get("support-customer-satisfaction").setup_text
     assert "Which senders or topics must you always answer yourself (legal, press, big customers)?" in text
