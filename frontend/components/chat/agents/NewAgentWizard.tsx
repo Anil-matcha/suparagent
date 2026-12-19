@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { TemplateAppChoice } from "@/components/chat/TemplatesGallery";
-import { api, type AgentDraft, type ApprovalMode } from "@/lib/api";
+import { EngineModelFields } from "@/components/chat/EngineModelFields";
+import { api, type AgentDraft, type ApprovalMode, type Engine } from "@/lib/api";
 import { supportsConnectedApps, type ComposioAccount } from "@/lib/connected-apps";
 import { accessChoicesFor, accessValue, fallbackFields, fieldsFromDraft, wizardTemplates, type WizardFields } from "@/lib/new-agent-flow";
 import { featuredShortlist, uniqueAgentName, type AgentTemplate } from "@/lib/templates";
@@ -84,7 +85,7 @@ export function DescribeStep({
                 type="button"
                 aria-pressed={chosen?.id === template.id}
                 disabled={drafting}
-                onClick={() => { setChosen(chosen?.id === template.id ? null : template); setDescription(""); }}
+                onClick={() => { const off = chosen?.id === template.id; setChosen(off ? null : template); setDescription(off ? "" : template.description); }}
                 className={`rounded-field border p-3 text-left text-sm transition-colors hover:bg-hover disabled:opacity-60 ${chosen?.id === template.id ? "border-accent bg-accent/5" : "border-line"}`}
               >
                 <span className="block font-medium text-ink">{template.name}</span>
@@ -113,7 +114,7 @@ export function DescribeStep({
 export function ReviewStep({
   draft,
   note,
-  engineLabel,
+  engines,
   admin,
   appAccounts,
   templateApp,
@@ -121,14 +122,15 @@ export function ReviewStep({
   busy,
   error,
   onChange,
+  onEngine,
   onUseApp,
   onBack,
   onAdvanced,
   onCreate,
 }: {
-  draft: { name: string; instructions: string; approval_mode: ApprovalMode; provider: string };
+  draft: { name: string; instructions: string; approval_mode: ApprovalMode; provider: string; model: string | null; effort: string | null };
   note: string;
-  engineLabel: string;
+  engines: Engine[];
   admin: boolean;
   appAccounts: ComposioAccount[] | null;
   templateApp: string | null;
@@ -136,6 +138,7 @@ export function ReviewStep({
   busy: boolean;
   error: string | null;
   onChange: (change: { name?: string; instructions?: string; approval_mode?: ApprovalMode }) => void;
+  onEngine: (provider: string, model: string | null, effort: string | null) => void;
   onUseApp: (use: boolean) => void;
   onBack: () => void;
   onAdvanced: () => void;
@@ -169,11 +172,7 @@ export function ReviewStep({
           ))}
         </div>
       </fieldset>
-      <div className="text-xs text-muted">
-        <span className="font-medium">Model</span>
-        <p className="mt-1 rounded-field border border-line bg-inset px-3 py-2 text-sm text-ink">Auto · uses {engineLabel}&apos;s default model</p>
-        <p className="mt-1">Pick another engine or model under Advanced settings.</p>
-      </div>
+      <EngineModelFields engines={engines} provider={draft.provider} model={draft.model} effort={draft.effort} disabled={busy} onChange={(provider, model, effort) => onEngine(provider, model, effort ?? null)} />
       {showApp && templateApp && <TemplateAppChoice app={templateApp} accounts={appAccounts} use={useApp} disabled={busy} onChange={onUseApp} />}
       <button type="button" disabled={busy} onClick={onAdvanced} className="w-full rounded-field border border-dashed border-line px-3 py-2 text-left text-sm text-muted hover:bg-hover disabled:opacity-50">
         <span className="font-medium text-ink">Advanced settings</span> (optional) · every other setting: tools, notes, workspace, models, team lead, self-check ›

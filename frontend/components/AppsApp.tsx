@@ -8,7 +8,7 @@ import {
   sourceNotice, splitApps, toolCounts, type AppFilter, type CardState, type CatalogApp, type CatalogPage,
 } from "@/lib/apps-catalog";
 import {
-  POLL_INTERVAL_MS, accountsOf, appLabel, outcomeFor, pollDeadline, reservePage, statusLabel,
+  POLL_INTERVAL_MS, accountName, accountsOf, appLabel, outcomeFor, pollDeadline, reservePage, statusLabel,
   type ComposioAccount, type TabWindow,
 } from "@/lib/connected-apps";
 import { Badge } from "@/components/ui/Badge";
@@ -225,12 +225,12 @@ function AppsBrowser() {
   const banner = first ? sourceNotice(first.page, configured) : null;
 
   const accountRow = (account: ComposioAccount) => <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-    <span>{account.alias ?? account.id} <span className="text-xs text-muted">· {statusLabel(account.status)}</span></span>
+    <span>{accountName(account)} <span className="text-xs text-muted">· {statusLabel(account.status)}</span></span>
     {confirming === account.id
       ? <span className="flex items-center gap-2 text-xs">Disconnect this account?
           <Button type="button" disabled={busy !== null} onClick={() => void disconnect(account)}>{busy === `remove:${account.id}` ? "Working…" : "Disconnect"}</Button>
           <Button type="button" disabled={busy !== null} onClick={() => setConfirming(null)}>Keep</Button></span>
-      : <Button type="button" disabled={busy !== null} aria-label={`Disconnect ${account.alias ?? account.id}`} onClick={() => setConfirming(account.id)}>Disconnect</Button>}
+      : <Button type="button" disabled={busy !== null} aria-label={`Disconnect ${accountName(account)}`} onClick={() => setConfirming(account.id)}>Disconnect</Button>}
   </li>;
 
   const details = (app: CatalogApp, detailsId: string) => <div id={detailsId} className="mt-3 space-y-3">
