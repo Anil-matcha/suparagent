@@ -30,8 +30,9 @@ export function fallbackFields(description: string): WizardFields {
   return { name: "New agent", title: "", description: text, instructions: text ? `You help with this job: ${text}` : "", approval_mode: "ask" };
 }
 
-// The templates offered on step 1: a short, available selection.
-export const WIZARD_TEMPLATES = 4;
+// The templates offered on step 1: every bundled worker (featuredShortlist already caps the list at MAX_HIRE).
+// Four hid the later ones, such as Customer support, which is seventh.
+export const WIZARD_TEMPLATES = 8;
 export function wizardTemplates(templates: AgentTemplate[], featured: (templates: AgentTemplate[]) => AgentTemplate[]): AgentTemplate[] {
   return featured(templates).filter((template) => template.available).slice(0, WIZARD_TEMPLATES);
 }
