@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type BusinessProfile } from "@/lib/api";
 import { charsLeftLabel, overLimitFields, profileDirty, profileFieldNames, profileHint } from "@/lib/business-profile";
 
@@ -16,10 +16,19 @@ export function BusinessProfileForm({
   onSaved,
   onSkip,
   skipLabel = "Skip",
+  prefill,
+  hideActions = false,
+  registerSave,
 }: {
   onSaved?: (profile: BusinessProfile) => void;
   onSkip?: () => void;
   skipLabel?: string;
+  /** Starting text for fields that are still empty, shown as real, editable text (never overwrites saved text). */
+  prefill?: Record<string, string>;
+  /** First-run: the parent's Continue saves, so the form's own Save and Skip buttons are hidden. */
+  hideActions?: boolean;
+  /** Hands the parent a function that saves what is typed. It resolves false when saving failed. */
+  registerSave?: (save: (() => Promise<boolean>) | null) => void;
 }) {
   const [profile, setProfile] = useState<BusinessProfile | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -32,10 +41,15 @@ export function BusinessProfileForm({
     try {
       const next = await api.businessProfile();
       setProfile(next);
-      setDraft(next.fields);
+      const start = { ...next.fields };
+      for (const [name, value] of Object.entries(prefill ?? {})) {
+        if (name in start && !(start[name] ?? "").trim()) start[name] = value;
+      }
+      setDraft(start);
     } catch {
       setError("Could not load the business profile.");
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -43,8 +57,8 @@ export function BusinessProfileForm({
     void load();
   }, [load]);
 
-  const save = async (overwrite = false) => {
-    if (!profile) return;
+  const save = async (overwrite = false): Promise<boolean> => {
+    if (!profile) return false;
     setBusy(true);
     setError(null);
     try {
@@ -54,6 +68,7 @@ export function BusinessProfileForm({
       setConflict(null);
       setSaved(true);
       onSaved?.(next);
+      return true;
     } catch (err) {
       if (err instanceof ApiError && err.code === "profile_changed") {
         try {
@@ -64,10 +79,25 @@ export function BusinessProfileForm({
       } else {
         setError(err instanceof ApiError ? err.message : "Could not save the business profile.");
       }
+      return false;
     } finally {
       setBusy(false);
     }
   };
+
+  const saveRef = useRef<() => Promise<boolean>>(async () => true);
+  useEffect(() => {
+    saveRef.current = async () => {
+      if (!profile) return true;
+      if (!profileDirty(profile.fields, draft)) return true;
+      if (overLimitFields(profile, draft).length > 0) { setError("A field is over its limit. Shorten it to continue."); return false; }
+      return save();
+    };
+  });
+  useEffect(() => {
+    registerSave?.(() => saveRef.current());
+    return () => registerSave?.(null);
+  }, [registerSave]);
 
   if (!profile) return error ? <p role="alert" className="text-xs text-danger">{error}</p> : <p className="text-xs text-muted">Loading…</p>;
 
@@ -126,7 +156,7 @@ export function BusinessProfileForm({
       )}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       {saved && !dirty && <p role="status" className="text-xs text-muted">Saved. Workers will read it on their next run.</p>}
-      <div className="flex flex-wrap items-center gap-2">
+      {!hideActions && <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={busy || !dirty || tooLong.length > 0} onClick={() => void save()} className={PRIMARY_SMALL}>
           {busy ? "Saving…" : "Save profile"}
         </button>
@@ -140,7 +170,7 @@ export function BusinessProfileForm({
             {skipLabel}
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -183,9 +183,9 @@ export function ConnectedWorkspacesSettings() {
   };
 
   return (
-    <section className="mt-6 space-y-4 rounded-lg border border-line p-5">
+    <section className="space-y-4 rounded-card border border-line bg-raised p-5 shadow-card">
       <div>
-        <h3 className="font-semibold">Connected workspaces &amp; profiles</h3>
+        <h3 className="text-title font-semibold">Connected workspaces &amp; profiles</h3>
         <p className="mt-1 text-xs text-muted">
           Keep separate local data profiles on this computer or connect to self-hosted Suparagent servers over LAN, Tailscale, or HTTPS.
         </p>
@@ -237,17 +237,17 @@ export function ConnectedWorkspacesSettings() {
           })}
         </div>
 
-        <form onSubmit={(e) => void createProfile(e)} className="flex items-center gap-2 pt-1">
+        <form onSubmit={(e) => void createProfile(e)} className="flex flex-wrap items-center gap-2 pt-1">
           <Input
             value={newProfileName}
             onChange={(e) => setNewProfileName(e.target.value)}
             placeholder="New local workspace name..."
-            className="max-w-xs"
+            className="h-9 max-w-xs"
             disabled={busy}
           />
-          <Button type="submit" variant="secondary" size="sm" disabled={busy || !newProfileName.trim()}>
-            <Plus size={14} className="mr-1" />
-            Create profile
+          <Button type="submit" variant="secondary" disabled={busy || !newProfileName.trim()}>
+            <Plus size={14} aria-hidden="true" />
+            <span>Create profile</span>
           </Button>
         </form>
       </div>

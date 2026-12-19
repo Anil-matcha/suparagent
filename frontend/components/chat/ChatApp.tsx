@@ -7,6 +7,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, ApiError, isLaunchTokenMissing, type Agent, type AgentFolder, type Engine, type LocalStatus, type NotificationPreferences, type Thread } from "@/lib/api";
 import { notifyApprovalNeeded, notifyTurnCompletion } from "@/lib/desktop-notifications";
+import { PointOverlay, type PointResult } from "./PointOverlay";
+import { captureDesktopFrame, captureFrame, desktopPointBridge, PointCancelled, PointDesktopError, pointAvailable, type CapturedFrame } from "@/lib/point-capture";
+import { currentPointSupport, withPicture, type PointedDraft, type ScreenPickDraft } from "@/lib/point";
+import { readPointEnabled, subscribePointPrefs } from "@/lib/point-preferences";
 import { activeAgents, approvalModeLabel, modelLabel } from "@/lib/agents";
 import { pendingApprovals, type NeedsYouItem } from "@/lib/transcript";
 import { attachmentProblem, conversationUsage, formatCost, formatTokens, MAX_ATTACHMENTS } from "@/lib/everyday";
@@ -183,7 +187,6 @@ export function ChatApp() {
     setRoomTitle(current => current?.id === roomId && current.name === name ? current : { id: roomId, name });
   }, [roomId]);
   const [teamState, setTeamState] = useState<TeamState | null>(null);
-  const [editAgent, setEditAgent] = useState<Agent | null>(null);
   const [inspectedAgentId, setInspectedAgentId] = useState<number | null>(null);
   const { session } = useSession();
   // Notifications, "needs you", setup progress and audio settings belong to the workspace's admins: a member's
@@ -336,6 +339,13 @@ export function ChatApp() {
   const [todaySnapshot, setTodaySnapshot] = useState<NeedsYouSnapshot | null>(null);
   // Files chosen for the next message, and why one was refused.
   const [attached, setAttached] = useState<File[]>([]);
+  // Point and ask (device setting, off by default): the frozen frame being marked, and the gesture for the picture
+  // that sits among `attached`. The gesture only counts while that picture is still attached.
+  const pointEnabled = useSyncExternalStore(subscribePointPrefs, () => readPointEnabled(), () => false);
+  const [pointFrame, setPointFrame] = useState<CapturedFrame | null>(null);
+  const [pointBusy, setPointBusy] = useState(false);
+  const [pointed, setPointed] = useState<{ file: File; pick: ScreenPickDraft } | null>(null);
+  const activePointed = pointed !== null && attached.includes(pointed.file) ? pointed : null;
   const [replyState, setReplyState] = useState<{ threadId: number | null; value: ReplyTarget | null }>({ threadId: null, value: null });
   const replyTo = replyState.threadId === threadId ? replyState.value : null;
   const setReplyTo = useCallback((value: ReplyTarget | null) => setReplyState({ threadId, value }), [threadId]);
@@ -408,6 +418,10 @@ export function ChatApp() {
   const [newProviderOverride, setNewProviderOverride] = useState<string | null>(() =>
     params.get("engine") || (!useUrlAgent ? cachedPref?.provider ?? null : null),
   );
+  // True while the new-chat engine, model and effort are only the saved last-used preference. A starting
+  // agent's own engine wins over it; only a pick made in this chat (or the URL) overrides the agent.
+  const pickedInThisChatRef = useRef(false);
+  const [newIsSavedPref, setNewIsSavedPref] = useState(() => !useUrlAgent && params.get("engine") === null && cachedPref !== null);
   const [newModel, setNewModel] = useState<string | null>(() =>
     params.get("model") || (!useUrlAgent && params.get("engine") === null ? cachedPref?.model ?? null : null),
   );
@@ -481,6 +495,7 @@ export function ChatApp() {
       if (!live || !saved?.provider) return;
       writeCachedPreference({ provider: saved.provider, model: saved.model, effort: saved.effort });
       if (!params.get("engine") && !params.get("agent") && threadId === null) {
+        if (!pickedInThisChatRef.current) setNewIsSavedPref(true);
         setNewProvider(saved.provider);
         setNewProviderOverride(saved.provider);
         if (!params.get("model")) setNewModel(saved.model);
@@ -858,14 +873,18 @@ export function ChatApp() {
     ? newAgentId
     : (newAgentId === null && params.get("agent") === null && choosable.length > 0 ? choosable[0].id : null);
   const startingAgent = choosable.find((agent) => agent.id === startingAgentId);
-  const selectedProvider = thread?.provider ?? (startingAgent ? newProviderOverride ?? startingAgent.provider : newProviderOverride ?? newProvider);
+  const savedPrefMasked = threadId === null && startingAgent !== undefined && newIsSavedPref;
+  const chosenProviderOverride = savedPrefMasked ? null : newProviderOverride;
+  const chosenModel = savedPrefMasked ? null : newModel;
+  const chosenEffort = savedPrefMasked ? null : newEffort;
+  const selectedProvider = thread?.provider ?? (startingAgent ? chosenProviderOverride ?? startingAgent.provider : chosenProviderOverride ?? newProvider);
   const selectedEngine = engines?.find((engine) => engine.id === selectedProvider);
   const selectedAgent = threadId === null
     ? (startingAgent?.provider === selectedProvider ? startingAgent : null)
     : (threadAgent?.provider === thread?.provider ? threadAgent : null);
-  const selectedModel = (threadId === null ? newModel : thread?.model) ?? selectedAgent?.model ?? null;
+  const selectedModel = (threadId === null ? chosenModel : thread?.model) ?? selectedAgent?.model ?? null;
   const selectedEffort = threadId === null
-    ? newEffort ?? (selectedAgent && (newModel === null || newModel === selectedAgent.model) ? selectedAgent.effort ?? null : null)
+    ? chosenEffort ?? (selectedAgent && (chosenModel === null || chosenModel === selectedAgent.model) ? selectedAgent.effort ?? null : null)
     : thread?.effort ?? null;
   const skillAgent = threadId === null ? startingAgent : threadAgent;
   const skillAgentId = skillAgent?.id ?? null;
@@ -996,6 +1015,57 @@ export function ChatApp() {
     setAttachNotice(problems.length ? problems.join(" ") : null);
   };
 
+  const startPoint = async () => {
+    if (pointBusy || pointFrame) return;
+    // In the desktop app the picture is taken outside the page; in a browser the person picks what to share.
+    const desktop = desktopPointBridge();
+    const support = desktop ? ({ ok: true } as const) : currentPointSupport();
+    if (!support.ok) {
+      setAttachNotice(t(support.reason === "insecure" ? "point.insecure" : "point.unsupported"));
+      return;
+    }
+    setPointBusy(true);
+    setAttachNotice(null);
+    try {
+      setPointFrame(desktop ? await captureDesktopFrame(desktop) : await captureFrame());
+    } catch (err) {
+      if (err instanceof PointDesktopError) setAttachNotice(t(err.reason === "permission" ? "point.screenPermission" : err.reason === "unsupported" ? "point.unsupported" : "point.captureFailed"));
+      else if (!(err instanceof PointCancelled)) setAttachNotice(t("point.captureFailed"));
+    } finally {
+      setPointBusy(false);
+    }
+  };
+
+  // The desktop app's shortcut starts the same flow. It is registered only while the setting is on.
+  const startPointRef = useRef(startPoint);
+  useEffect(() => {
+    startPointRef.current = startPoint;
+  });
+  useEffect(() => {
+    const desktop = desktopPointBridge();
+    if (!desktop || !pointEnabled) return;
+    void desktop.setShortcut(true).catch(() => {});
+    const stop = desktop.onRequested(() => void startPointRef.current());
+    return () => {
+      stop();
+      void desktop.setShortcut(false).catch(() => {});
+    };
+  }, [pointEnabled]);
+
+  const finishPoint = (result: PointResult) => {
+    setPointFrame(null);
+    if (attached.length >= MAX_ATTACHMENTS) {
+      setAttachNotice(`Attach at most ${MAX_ATTACHMENTS} files to one message.`);
+      return;
+    }
+    // One pointed picture per message: a newer one replaces the earlier one.
+    setAttached((previous) => [...previous.filter((file) => file !== pointed?.file), result.file]);
+    setPointed(result);
+    // What they said is their instruction: it goes into the message box, after anything already typed, to read and edit.
+    if (result.spoken) setDraft((current) => (current.trim() ? `${current.trim()} ${result.spoken}` : result.spoken ?? ""));
+    setAttachNotice(null);
+  };
+
   const send = async () => {
     if (transcript.runningTurnId !== null) {
       if (!canMessageDuringRun || threadId === null) return;
@@ -1075,13 +1145,14 @@ export function ChatApp() {
     let id = threadId;
     const ids: string[] = [];
     let uploadedCount = 0;
+    const sentPick: PointedDraft | null = activePointed ? { pick: activePointed.pick, pictureIndex: attached.indexOf(activePointed.file) } : null;
     try {
       if (id === null) {
         id = (
           await api.createThread(startingAgentId, {
             provider: selectedProvider,
-            model: newModel,
-            effort: newEffort,
+            model: chosenModel,
+            effort: chosenEffort,
             ...(newFolderId ? { folder_id: newFolderId } : {}),
           })
         ).id;
@@ -1100,7 +1171,8 @@ export function ChatApp() {
       if (audioUrl.trim()) ids.push((await api.importAudioUrl(id, audioUrl.trim(), audioConsent ? "openai" : "", processing.signal)).id);
       processing.signal.throwIfAborted();
       liveTurnStarted.current = true;
-      await api.sendTurn(id, message, ids, usedSkills);
+      await api.sendTurn(id, message, ids, usedSkills, sentPick ? withPicture(sentPick.pick, ids, sentPick.pictureIndex) ?? undefined : undefined);
+      setPointed(null);
       setDraft("");
       setChosenSkills(() => []);
       setAttached([]);
@@ -1123,6 +1195,7 @@ export function ChatApp() {
           attachmentIds: ids,
           replyTo,
           citations,
+          pointed: sentPick,
         });
         const remainingFiles = attached.slice(uploadedCount);
         if (remainingFiles.length > 0) {
@@ -1139,6 +1212,7 @@ export function ChatApp() {
         setAudioConsent(false);
         setAttachNotice(null);
         setSendError(null);
+        setPointed(null);
       }
       if (err instanceof ApiError && err.code === "skill_unavailable") setSkillsTick((n) => n + 1);
     } finally {
@@ -1163,8 +1237,8 @@ export function ChatApp() {
         id = (
           await api.createThread(startingAgentId, {
             provider: selectedProvider,
-            model: newModel,
-            effort: newEffort,
+            model: chosenModel,
+            effort: chosenEffort,
             ...(newFolderId ? { folder_id: newFolderId } : {}),
           })
         ).id;
@@ -1181,7 +1255,7 @@ export function ChatApp() {
       }
       processing.signal.throwIfAborted();
       liveTurnStarted.current = true;
-      await api.sendTurn(id, item.rawText, ids, item.skills);
+      await api.sendTurn(id, item.rawText, ids, item.skills, item.pointed ? withPicture(item.pointed.pick, ids, item.pointed.pictureIndex) ?? undefined : undefined);
       failedFilesRef.current.delete(item.id);
       setFailedSends(removeFailedSend(threadId, item.id));
       if (id !== threadId) removeFailedSend(id, item.id);
@@ -1275,6 +1349,8 @@ export function ChatApp() {
         setThreads((previous) => previous?.map((item) => item.id === target.threadId ? updated : item) ?? null);
         setOpenedThread((previous) => previous?.id === target.threadId ? updated : previous);
       } else {
+        pickedInThisChatRef.current = true;
+        setNewIsSavedPref(false);
         setNewModel(model);
         setNewEffort(effort);
         if (target.agentId !== null) {
@@ -1301,22 +1377,20 @@ export function ChatApp() {
     const nextModel = model?.trim() || null;
     const nextEffort = effort?.trim() || null;
     if (threadId !== null) {
-      if (scope === "default") {
-        writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
-        void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
-      }
-      if (provider !== selectedProvider) {
-        router.push(`/chat?engine=${encodeURIComponent(provider)}${nextModel ? `&model=${encodeURIComponent(nextModel)}` : ""}${nextEffort ? `&effort=${encodeURIComponent(nextEffort)}` : ""}`);
-        return;
-      }
       try {
-        const updated = await api.updateThread(threadId, { model: nextModel, effort: nextEffort });
+        const updated = await api.updateThread(threadId, { provider, model: nextModel, effort: nextEffort });
+        if (scope === "default") {
+          writeCachedPreference({ provider, model: nextModel, effort: nextEffort });
+          void api.setEnginePreference({ provider, model: nextModel, effort: nextEffort }).catch(() => {});
+        }
         setThreads((previous) => previous?.map((item) => item.id === threadId ? updated : item) ?? null);
         setOpenedThread((previous) => previous?.id === threadId ? updated : previous);
       } catch (err) {
         toast(err instanceof ApiError ? err.message : "Could not change the model.", "danger");
       }
     } else {
+      pickedInThisChatRef.current = true;
+      setNewIsSavedPref(false);
       setNewModel(nextModel);
       setNewEffort(nextEffort);
       if (startingAgentId !== null) {
@@ -1446,7 +1520,7 @@ export function ChatApp() {
 
   const openModelDialog = () => {
     setModelError(null);
-    const activeModelId = (threadId === null ? newModel : thread?.model) ?? null;
+    const activeModelId = (threadId === null ? chosenModel : thread?.model) ?? null;
     const activeEffort = (threadId === null ? selectedEffort : thread?.effort) ?? null;
     const draft = {
       threadId,
@@ -1531,7 +1605,7 @@ export function ChatApp() {
       onOpenSidebar={withSidebar && !sidebarInline ? () => setDrawerOpen(true) : undefined}
       agentChoice={
         roomId === null && agents !== null && threadId === null
-          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
+          ? { agents: choosable, value: startingAgentId, onChange: (id) => { setNewAgentId(id === null ? -1 : id); pickedInThisChatRef.current = true; setNewIsSavedPref(false); setNewProviderOverride(null); setNewModel(null); setNewEffort(null); setModelDraft(null); } }
           : undefined
       }
       computer={
@@ -1609,7 +1683,7 @@ export function ChatApp() {
       }
       status={
         linkCopied ? { text: t("header.linkCopied") } : roomId !== null ? null : stream.connection === "reconnecting"
-          ? { text: t("header.reconnecting"), warn: true }
+          ? { text: t(stream.offline ? "header.offline" : "header.reconnecting"), warn: true }
           : ready && selectedEngine
             ? { text: `${selectedEngine.available ? selectedEngine.version ?? t("header.ready") : t("header.unavailable")}${selectedEngine.capabilities.tools ? "" : ` · ${t("header.chatOnly")}`}` }
             : null
@@ -1705,7 +1779,6 @@ export function ChatApp() {
       actions={listActions}
       error={manageError}
       onNewChat={startChat}
-      onManageAgents={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(false); setAgentsOpen(true); } : undefined}
       leadAgentId={teamState?.team?.lead_agent_id ?? null}
       onChangeLead={session?.scopes.includes("admin") ? async (agent, remove) => {
         try { setTeamState(await (remove ? collaboration.clearLead(agent.id) : collaboration.lead(agent.id))); setAgentTick(value => value + 1); }
@@ -1721,8 +1794,16 @@ export function ChatApp() {
       onRemoveSection={handleRemoveSection}
       onRefreshData={() => { setAgentTick((v) => v + 1); setListTick((v) => v + 1); }}
       onEditAgent={session?.scopes.includes("admin") ? agent => { setInspectedAgentId(agent.id); setPanel("agent"); } : undefined}
+      onOpenAgentApps={session?.scopes.includes("admin") ? agent => {
+        // Agent settings, opened on the section that holds the connected apps.
+        setInspectedAgentId(agent.id);
+        saveRememberedRightPanel("agent");
+        const query = new URLSearchParams(params.toString());
+        query.set("section", "access");
+        router.replace(chatRouteHref(query.toString(), "agent"));
+      } : undefined}
       onDeleteAgent={agents !== null && fullAccess ? (agent) => { setAgentsCreate(false); setDeleteAgentTarget(agent); setAgentsOpen(true); } : undefined}
-      onNewAgent={agents !== null && mayManageAgents ? () => { setEditAgent(null); setAgentsCreate(true); setAgentsOpen(true); } : undefined}
+      onNewAgent={agents !== null && mayManageAgents ? () => { setAgentsCreate(true); setAgentsOpen(true); } : undefined}
       workspaces={<WorkspaceSwitcher onNavigate={() => setDrawerOpen(false)} />}
       collaboration={ready ? <RoomList selected={roomId} onTeam={() => setTeamOpen(true)} onNavigate={() => setDrawerOpen(false)} /> : undefined}
       onOpenInbox={ready ? () => setPanel(panel === "inbox" ? null : "inbox") : undefined}
@@ -1740,7 +1821,7 @@ export function ChatApp() {
 
   if (gate.phase === "loading") {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <p className="p-6 text-center text-sm text-muted">Loading…</p>
       </div>
@@ -1749,7 +1830,7 @@ export function ChatApp() {
 
   if (gate.phase === "locked") {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <Notice title="Open this from the Suparagent app">
           This address only works inside the Suparagent window, which keeps your conversations
@@ -1761,7 +1842,7 @@ export function ChatApp() {
 
   if (gate.phase === "unreachable") {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <Notice title="Backend not reachable">
           Check that it is running, and that this page&apos;s address (
@@ -1774,7 +1855,7 @@ export function ChatApp() {
 
   if (!ready) {
     return (
-      <div className="flex h-dvh flex-col">
+      <div className="flex h-full min-h-0 flex-col">
         {header}
         <Notice
           title={gate.status.enabled ? "Engines are not available" : "Local execution is turned off"}
@@ -1790,7 +1871,7 @@ export function ChatApp() {
   }
 
   return (
-    <div className="relative flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0 overflow-hidden">
       <a
         href="#conversation"
         className="sr-only z-50 rounded-field bg-raised px-3 py-2 text-sm font-medium text-ink shadow-lg focus:not-sr-only focus:absolute focus:left-3 focus:top-3"
@@ -1819,7 +1900,7 @@ export function ChatApp() {
       ) : (
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} label={t("shell.conversations")}>{sidebar}</Drawer>
       )}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {buildHeader(true)}
       {updateAvailable && !updateDismissed && (
         <aside aria-label="Update available" className="flex justify-center px-4 py-2.5">
@@ -1942,16 +2023,15 @@ export function ChatApp() {
         <AgentsPanel
           agents={agents}
           startCreating={agentsCreate}
-          initialEditAgent={editAgent}
           onSetupChat={id => {
             setAgentTick(value => value + 1);
-            setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null);
+            setAgentsOpen(false); setDeleteAgentTarget(null);
             const target = threads?.find(item => item.agent_id === id && !item.archived_at && item.session_state !== "broken");
             setNewAgentId(id); setNewModel(null); setNewEffort(null); setDraft(t("agentTeam.setupStarter")); setFocusComposer(true);
             router.push(chatRouteHref(target ? `thread=${target.id}` : `agent=${id}`, persistentPanel));
           }}
           initialDeleteAgent={deleteAgentTarget}
-          onClose={() => { setAgentsOpen(false); setEditAgent(null); setDeleteAgentTarget(null); }}
+          onClose={() => { setAgentsOpen(false); setDeleteAgentTarget(null); }}
           onChanged={() => { setAgentTick((n) => n + 1); setDeleteAgentTarget(null); }}
           onCreated={(agent) => { setNewAgentId(agent.id); setNewEffort(null); }}
         />
@@ -2112,6 +2192,7 @@ export function ChatApp() {
               onDismiss={() => setDismissedContextKey(contextWarningKey)}
             />
           )}
+          {pointFrame ? <PointOverlay frame={pointFrame} onDone={finishPoint} onCancel={() => setPointFrame(null)} /> : null}
           <ComposerFailedSends
             items={failedSends}
             retryingId={retryingFailedId}
@@ -2137,6 +2218,8 @@ export function ChatApp() {
             onStop={stop}
             files={attached}
             onAddFiles={addFiles}
+            onPoint={pointEnabled && pointAvailable() ? () => void startPoint() : undefined}
+            pointBusy={pointBusy || pointFrame !== null}
             onRemoveFile={(index) => {
               setAttached((previous) => previous.filter((_, i) => i !== index));
               setAttachNotice(null);
@@ -2148,6 +2231,7 @@ export function ChatApp() {
             onSaveAsSkill={canSaveSkill ? () => { setSkillSeed({ source: { thread_id: threadId!, turn_id: skillTurnId! }, nonce: Date.now() }); setPanel("skills"); } : undefined}
             engines={engines}
             selectedProvider={selectedProvider}
+            claudeAccount={skillAgent?.claude_account}
             selectedModel={selectedModel}
             selectedEffort={selectedEffort}
             isNewThread={threadId === null}
@@ -2260,11 +2344,6 @@ export function ChatApp() {
               requestedSection={urlSec}
               onSelectAgent={(id) => setInspectedAgentId(id)}
               onOpenWorkspace={() => setPanel("computer")}
-              onOpenModalEditor={(agent) => {
-                setEditAgent(agent);
-                setAgentsCreate(false);
-                setAgentsOpen(true);
-              }}
               onOpenFiles={ready && threadId !== null && thread !== null ? () => setFilesOpen(true) : undefined}
               onEnginesRefreshed={setEngines}
               onChanged={() => setAgentTick((n) => n + 1)}

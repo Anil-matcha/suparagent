@@ -67,11 +67,11 @@ export function AlwaysOnSection() {
           : "Off";
 
   return (
-    <section className="mt-6 space-y-3 rounded-lg border border-line p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="flex items-center gap-2 font-semibold">
-            <Power size={15} />
+    <section className="space-y-3 rounded-card border border-line bg-raised p-5 shadow-card">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-2 text-title font-semibold">
+            <Power size={15} aria-hidden="true" />
             <span>Always-on home computer</span>
           </h3>
           <p className="mt-1 text-xs text-muted">
@@ -82,15 +82,17 @@ export function AlwaysOnSection() {
           type="button"
           role="switch"
           aria-checked={state.enabled}
+          aria-label="Always-on home computer"
           disabled={busy}
           onClick={() => void toggle()}
-          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-50 ${
-            state.enabled ? "border-accent bg-accent" : "border-line bg-inset"
+          className={`relative mt-1 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-(--dur-fast) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 ${
+            state.enabled ? "bg-accent" : "bg-hover"
           }`}
         >
           <span
-            className={`inline-block size-4 transform rounded-full bg-white transition-transform ${
-              state.enabled ? "translate-x-5" : "translate-x-1"
+            aria-hidden="true"
+            className={`inline-block size-4 rounded-full bg-raised shadow-sm transition-transform duration-(--dur-fast) ${
+              state.enabled ? "translate-x-4.5" : "translate-x-0.5"
             }`}
           />
         </button>

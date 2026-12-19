@@ -24,6 +24,8 @@ export type AgentTemplate = {
   color: string;
   example_requests: string[];
   requires: string[];
+  // Part of `requires` that only some skills need; the card says "Works better with" for these.
+  optional_requires?: string[];
   available: boolean;
   // Required connections not ready in this workspace; empty when everything is ready.
   missing: string[];
@@ -32,6 +34,8 @@ export type AgentTemplate = {
   routines: TemplateRoutine[];
   suggested_tools: string[];
   suggested_apps: string[];
+  // The one connected app that fits this role best; null when none does.
+  primary_app: string | null;
   setup_depth: SetupDepth;
   setup_text: string | null;
 };
@@ -93,7 +97,8 @@ export type RequirementBadge = { requirement: string; text: string; connectHref:
 export function requirementBadges(template: AgentTemplate): RequirementBadge[] {
   const missing = new Set(template.missing ?? (template.available ? [] : template.requires));
   return template.requires.map((requirement) => {
-    const label = `Needs ${requirementLabel(requirement)}`;
+    const optional = template.optional_requires?.includes(requirement) ?? false;
+    const label = `${optional ? "Works better with" : "Needs"} ${requirementLabel(requirement)}`;
     if (!missing.has(requirement)) return { requirement, text: label, connectHref: null };
     const connectHref = CONNECT_PATHS[requirement] ?? null;
     return connectHref

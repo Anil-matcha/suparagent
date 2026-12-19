@@ -23,8 +23,8 @@ export function HostedWorkspaceCard() {
 
   if (!state?.available || !bridge?.hostedWorkspace) return null;
   const open = bridge.hostedWorkspace;
-  return <section className="mt-6 space-y-3 rounded-lg border border-line p-5">
-    <h3 className="font-semibold">Hosted workspace</h3>
+  return <section className="space-y-3 rounded-card border border-line bg-raised p-5 shadow-card">
+    <h3 className="text-title font-semibold">Hosted workspace</h3>
     <p className="text-sm">Open your cloud workspace in this window. It uses your hosted agents, conversations and files, not the ones on this computer.</p>
     <p className="text-xs text-muted">You sign in to it separately with your hosted account email and password. Switch back any time from the Workspace menu (Ctrl or Cmd+1 for this computer, +2 for hosted). Nothing is copied between the two.</p>
     {!state.signedIn && <Banner tone="info">Sign in to your app account above first.</Banner>}

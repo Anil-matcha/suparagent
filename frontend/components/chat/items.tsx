@@ -14,6 +14,8 @@ import { failureNextStep, interruptedText, turnUsageText } from "@/lib/everyday"
 import { compactedLabel, recalledLabel } from "@/lib/memory";
 import type { TranscriptItem } from "@/lib/transcript";
 import { useT } from "@/lib/use-i18n";
+import { useInterfaceMode } from "@/lib/use-interface-mode";
+import { plainStepLabel } from "@/lib/plain-step";
 import { toolRunSummary } from "@/lib/transcript-view";
 import { Button } from "@/components/ui/Button";
 import { useSession } from "../AuthGate";
@@ -147,7 +149,7 @@ export function UserMessage({
           onChange={(event) => setDraft(event.target.value)}
           rows={Math.min(8, Math.max(2, draft.split("\n").length))}
           aria-label={t("branch.edit")}
-          className="w-full max-w-[88%] rounded-2xl border border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed text-ink sm:max-w-[80%]"
+          className="w-full max-w-[88%] rounded-2xl border border-line bg-surface px-4 py-2.5 text-sm leading-relaxed text-ink sm:max-w-[80%]"
         />
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => { setEditing(false); setDraft(parsed.display || item.text); }} disabled={busy}>
@@ -243,7 +245,7 @@ export function UserMessage({
           <p
             data-citation-source={item.key}
             data-citation-thread={String(threadId ?? 0)}
-            className="min-w-0 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-relaxed text-ink"
+            className="min-w-0 whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-relaxed text-ink"
           >
             {parsed.display}
           </p>
@@ -334,14 +336,15 @@ export function AssistantMessage({
     if (sel) onCite(citationAttachment({ threadId: String(threadId ?? 0), itemKey }, sel));
   };
   return (
-    <div data-message-key={itemKey} className="group/msg max-w-full text-[15px] leading-relaxed">
+    <div data-message-key={itemKey} className="group/msg max-w-full text-sm leading-relaxed">
       <div
         data-citation-source={!live ? itemKey : undefined}
         data-citation-thread={!live ? String(threadId ?? 0) : undefined}
+        className="w-fit max-w-full rounded-2xl rounded-bl-md border border-line/70 bg-raised px-4 py-2.5 text-ink shadow-card"
       >
         <Markdown text={text} threadId={live ? null : threadId} workspacePath={live ? null : workspacePath} />
+        {live && <span aria-hidden="true" className="ml-0.5 inline-block animate-pulse text-muted motion-reduce:animate-none">▍</span>}
       </div>
-      {live && <span aria-hidden="true" className="animate-pulse text-muted motion-reduce:animate-none">▍</span>}
       {!live && text && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           {pinned && (
@@ -503,6 +506,7 @@ const STEP_ICON = {
 export function ToolStep({ item }: { item: Item<"tool"> }) {
   const step = STEP_ICON[item.state];
   const input = formatValue(item.input);
+  const simple = useInterfaceMode() === "simple";
   return (
     <details className="group rounded-field border border-line bg-raised/60 text-xs">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 touch:py-3 [&::-webkit-details-marker]:hidden">
@@ -510,8 +514,12 @@ export function ToolStep({ item }: { item: Item<"tool"> }) {
           {step.icon}
         </span>
         {isComputerTool(item.name) && !isHostMotionTool(item.name) && <ComputerBadge />}
-        <span className="font-mono text-ink">{item.name}</span>
-        <span className="min-w-0 flex-1 truncate text-muted">{item.summary}</span>
+        {simple
+          ? <span className="min-w-0 flex-1 truncate font-medium text-ink">{plainStepLabel(item.name)}</span>
+          : <>
+              <span className="font-mono text-ink">{item.name}</span>
+              <span className="min-w-0 flex-1 truncate text-muted">{item.summary}</span>
+            </>}
         <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-faint transition-transform group-open:rotate-90" />
       </summary>
       <div className="space-y-2 border-t border-line p-3">
@@ -755,7 +763,9 @@ export function TurnEnd({
     setContinuing((await onContinue()) ? "sent" : "error");
   };
   const message = END_TEXT[item.status](item);
-  const usage = item.status === "completed" || item.usage ? turnUsageText(item.usage) : null;
+  const simple = useInterfaceMode() === "simple";
+  // Token counts and "cost not reported" are for Advanced mode; the plain view keeps the answer and nothing else.
+  const usage = !simple && (item.status === "completed" || item.usage) ? turnUsageText(item.usage) : null;
   const next = item.status === "failed" ? failureNextStep(item.errorCode) : null;
   const bad = item.status === "failed";
   return (

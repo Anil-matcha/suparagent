@@ -119,7 +119,7 @@ def test_there_are_nine_worker_templates_with_plain_names():
         "Social media", "Ad manager", "Customer support", "Web developer", "Motion graphics",
     ]
     assert [t.category for t in workers()] == ["operations", "growth", "sales", "marketing", "marketing", "marketing", "support", "web", "marketing"]
-    assert catalog.CATALOG_VERSION == 25
+    assert catalog.CATALOG_VERSION == 26
     assert "marketing" in catalog.CATEGORIES
 
 
@@ -331,11 +331,34 @@ def test_the_support_worker_sets_junk_aside_keeps_an_owner_only_list_and_replies
     assert "Never promise a date, a fix, a refund or a credit" in drafts
 
 
-def test_the_support_setup_asks_who_the_owner_answers_and_how_fast():
+def test_the_support_worker_says_muapi_is_optional_but_keeps_the_paid_rules():
+    t = catalog.get("support-customer-satisfaction")
+    assert t.requires == ("muapi",) and t.optional_requires == ("muapi",) and t.run_rules == catalog.RUN_RULES
+    assert all(not other.optional_requires for other in paid_workers() if other.id != t.id)
+
+
+def test_the_support_worker_is_never_told_to_send_mail_and_names_its_two_gmail_changes():
+    t = catalog.get("support-customer-satisfaction")
+    assert "never send" in t.instructions and "Worker/ label" in t.instructions
+    for skill in t.skills:
+        for line in skill.body.splitlines():
+            if "gmail_send_email" in line:
+                assert "Never use" in line, (skill.name, line)
+
+
+def test_a_worker_opens_by_asking_its_setup_questions_before_the_shared_rules():
+    for t in workers():
+        text = t.full_instructions
+        assert "First conversation" in text and t.setup_text.rstrip() in text, t.id
+        assert text.index("First conversation") < text.index("Shared run rules"), t.id
+        assert text.endswith(t.run_rules.rstrip()), t.id
+
+
+def test_the_support_setup_asks_only_two_plain_questions_and_defers_the_rest():
     text = catalog.get("support-customer-satisfaction").setup_text
-    assert "Which senders or topics must you always answer yourself (legal, press, big customers)?" in text
-    assert "How fast do you answer?" in text and "urgent threads within 4 hours" in text and "1 working day" in text
-    assert "profile" in text.split("How fast do you answer?")[1].split("\n")[0]
+    assert "Is this your customer support mail?" in text and "refund or a replacement" in text
+    assert text.count("Ask") + text.count("ask one") <= 3
+    assert "only when a task needs it" in text
 
 
 # --- The motion-graphics worker: no paid calls, no routines, available only once the render computer is qualified ---
@@ -435,3 +458,30 @@ def test_the_template_response_carries_suggested_apps():
     assert response.suggested_apps == ["google_search_console", "google_analytics"]
     plain = next(t for t in catalog.TEMPLATES if t.id == "marketing-social-media")
     assert router._response(plain, frozenset({"muapi"})).suggested_apps == []
+
+
+def test_primary_app_is_one_listed_app_and_never_a_blocked_one():
+    from app import composio_catalog, composio_generic
+
+    listed = {row["app"] for row in composio_catalog.starter_cards()}
+    expected = {
+        "sales-sales": "gmail",
+        "marketing-seo": "google_search_console",
+        "marketing-social-media": "twitter",
+        "marketing-ad-manager": "googleads",
+        "support-customer-satisfaction": "gmail",
+        "web-web-developer": "github",
+    }
+    for t in catalog.TEMPLATES:
+        assert t.primary_app == expected.get(t.id), t.id
+        if t.primary_app:
+            assert composio_generic.valid_app(t.primary_app) and not composio_generic.blocked_app(t.primary_app), t.id
+            assert t.primary_app in listed, (t.id, t.primary_app)
+
+
+def test_the_template_response_carries_primary_app():
+    from app.routers import templates as router
+
+    by_id = {t.id: t for t in catalog.TEMPLATES}
+    assert router._response(by_id["web-web-developer"], frozenset({"muapi"})).primary_app == "github"
+    assert router._response(by_id["marketing-motion-graphics"], frozenset({"muapi"})).primary_app is None

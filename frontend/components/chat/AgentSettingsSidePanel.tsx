@@ -16,7 +16,6 @@ import {
   Network,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   User,
   Volume2,
@@ -659,6 +658,7 @@ export function AgentSettingsAccordion({
               <div className="space-y-3 rounded-xl border border-line/70 bg-surface p-3.5">
                 <p className="font-medium text-ink">Connected apps</p>
                 <ConnectedAppsSection
+                  agentId={agent.id}
                   appAccounts={appAccounts}
                   connectorScopes={draft.connector_scopes}
                   connectorAccountScopes={draft.connector_account_scopes}
@@ -711,6 +711,7 @@ export function AgentSettingsAccordion({
                   <ModelPicker
                     engines={engines}
                     selectedProvider={draft.provider}
+                    claudeAccount={draft.claude_account}
                     selectedModel={draft.model}
                     selectedEffort={draft.effort}
                     hideThreadScope
@@ -1052,7 +1053,6 @@ export function AgentSettingsSidePanel({
   requestedSection = null,
   onSelectAgent,
   onOpenWorkspace,
-  onOpenModalEditor,
   onOpenFiles,
   onEnginesRefreshed,
   onChanged,
@@ -1065,7 +1065,6 @@ export function AgentSettingsSidePanel({
   requestedSection?: { id: AgentInspectorSectionId; nonce: number } | null;
   onSelectAgent?: (agentId: number) => void;
   onOpenWorkspace?: () => void;
-  onOpenModalEditor?: (agent: Agent) => void;
   onOpenFiles?: () => void;
   onEnginesRefreshed?: (engines: Engine[]) => void;
   onChanged: () => void;
@@ -1109,17 +1108,6 @@ export function AgentSettingsSidePanel({
             className={ICON_BTN}
           >
             <Monitor size={15} aria-hidden="true" />
-          </button>
-        )}
-        {onOpenModalEditor && (
-          <button
-            type="button"
-            onClick={() => onOpenModalEditor(agent)}
-            title="Open full settings dialog"
-            aria-label="Open full settings dialog"
-            className={ICON_BTN}
-          >
-            <SlidersHorizontal size={15} aria-hidden="true" />
           </button>
         )}
         {inline ? (

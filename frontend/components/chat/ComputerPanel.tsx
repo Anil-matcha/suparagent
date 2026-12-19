@@ -26,6 +26,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import {
   api,
   ApiError,
+  subscribeRoutineEvents,
   type Agent,
   type Computer,
   type ComputerHealth,
@@ -33,9 +34,9 @@ import {
   type ComputerNetwork,
   type Routine,
 } from "@/lib/api";
+import { workspaceRoutineQuickSummary } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { isDesktopApp } from "@/lib/desktop-notifications";
-import { nextRunText } from "@/lib/routines";
 import {
   ACTION_LABEL,
   NETWORK_MODES,
@@ -174,27 +175,29 @@ function RoutinesQuickCard({ agentId, onOpen }: { agentId: number; onOpen: () =>
     let active = true;
     const load = () => {
       void api
-        .listRoutines()
+        .listRoutines({ agent_id: agentId })
         .then((all) => {
           if (active) setRoutines(all.filter((item) => item.agent_id === agentId));
         })
         .catch(() => {});
     };
     load();
+    const unsubscribe = subscribeRoutineEvents((ev) => {
+      if (ev.event === "hello") return;
+      if (active) load();
+    });
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") load();
     }, 15_000);
     return () => {
       active = false;
+      unsubscribe();
       clearInterval(timer);
     };
   }, [agentId]);
 
   const total = routines?.length ?? 0;
-  const nextRoutine = routines?.find((item) => !item.paused && item.next_run_at) ?? null;
-  const summary = nextRoutine
-    ? `${nextRoutine.name} · ${nextRunText(nextRoutine)}`
-    : "Opens schedules";
+  const quick = workspaceRoutineQuickSummary(routines ?? []);
 
   return (
     <button
@@ -207,7 +210,18 @@ function RoutinesQuickCard({ agentId, onOpen }: { agentId: number; onOpen: () =>
         <span className="block text-[13px] font-medium text-ink">
           Routines <span className="ml-1 text-[11px] text-muted">{total}</span>
         </span>
-        <span className="mt-0.5 block truncate text-[12px] text-muted">{summary}</span>
+        <span
+          className={cn(
+            "mt-0.5 block truncate text-[12px]",
+            quick.tone === "warning"
+              ? "text-warning"
+              : quick.tone === "accent"
+                ? "text-accent"
+                : "text-muted",
+          )}
+        >
+          {quick.text}
+        </span>
       </span>
       <ChevronRight size={14} className="shrink-0 text-muted" aria-hidden="true" />
     </button>
@@ -246,6 +260,8 @@ function DockerComputerView({
     boxd: null,
   });
   const [cloudKey, setCloudKey] = useState("");
+  const cloudStartRef = useRef<HTMLButtonElement>(null);
+  const [keySavedNote, setKeySavedNote] = useState<string | null>(null);
   const [muapiSize, setMuapiSize] = useState<number>(8192);
   const [busy, setBusy] = useState(false);
   const [savingPlace, setSavingPlace] = useState(false);
@@ -592,6 +608,15 @@ function DockerComputerView({
       await cloud.save(cloudKey.trim());
       setConfigured((current) => ({ ...current, [cloudProvider]: true }));
       setCloudKey("");
+      setKeySavedNote(cloudProvider);
+      // Re-read the computer and the server's state now, so the panel moves on without a page reload.
+      await load();
+      onChanged?.();
+      // Take the user to the next step: the Start button at the top of the panel.
+      setTimeout(() => {
+        cloudStartRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        cloudStartRef.current?.focus();
+      }, 50);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -741,6 +766,7 @@ function DockerComputerView({
             </span>
             {cloudConfigured ? (
               <button
+                ref={cloudStartRef}
                 type="button"
                 disabled={busy || !createGate.enabled || hasDockerComputer}
                 onClick={startCloudDesktopNow}
@@ -754,6 +780,10 @@ function DockerComputerView({
                 <KeyRound size={13} aria-hidden="true" />
                 Connect {cloud.label} key
               </button>
+            )}
+            {cloudConfigured && !createGate.enabled && <span className="text-[11px] text-warning">{createGate.reason}</span>}
+            {cloudConfigured && hasDockerComputer && (
+              <span className="text-[11px] text-warning">Remove the private desktop first, then start the cloud one.</span>
             )}
           </div>
         ) : (
@@ -1034,6 +1064,11 @@ function DockerComputerView({
                       Save key
                     </button>
                   </form>
+                  {keySavedNote === cloudProvider && cloudConfigured && (
+                    <p role="status" className="text-[11px] text-success">
+                      Key saved. Next: {cloudProvider === "muapi" ? "pick a size, then " : ""}press Start {cloud.label} computer below.
+                    </p>
+                  )}
                   {cloudConfigured && (
                     <button
                       type="button"

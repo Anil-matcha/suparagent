@@ -8,7 +8,7 @@ import {
   sourceNotice, splitApps, toolCounts, type AppFilter, type CardState, type CatalogApp, type CatalogPage,
 } from "@/lib/apps-catalog";
 import {
-  POLL_INTERVAL_MS, accountsOf, appLabel, outcomeFor, pollDeadline, reservePage, statusLabel,
+  POLL_INTERVAL_MS, accountName, accountsOf, appLabel, outcomeFor, pollDeadline, reservePage, statusLabel,
   type ComposioAccount, type TabWindow,
 } from "@/lib/connected-apps";
 import { Badge } from "@/components/ui/Badge";
@@ -43,7 +43,7 @@ const STATE_BADGE: Record<CardState, { tone: "neutral" | "success" | "warning" |
 // Composio key. Agent access is granted separately in each eligible agent's settings.
 export function AppsApp() {
   return <div className="min-h-dvh">
-    <header className="flex h-12 items-center gap-4 border-b border-line px-4"><Link href="/chat/" className="text-sm text-muted hover:underline">← Chat</Link><h1 className="text-sm font-semibold">Apps</h1><Link href="/marketplace/" className="ml-auto text-sm underline">MCP Marketplace</Link></header>
+    <header className="sticky top-0 z-20 flex h-12 items-center gap-4 border-b border-line bg-app/95 px-5 backdrop-blur-md"><Link href="/chat/" className="text-sm text-muted transition-colors hover:text-ink hover:underline">← Chat</Link><h1 className="text-sm font-semibold">Apps</h1><Link href="/marketplace/" className="ml-auto text-sm font-medium text-accent hover:underline">MCP Marketplace</Link></header>
     <main className="mx-auto max-w-3xl space-y-6 px-5 py-8">
       <div>
         <h2 className="text-xl font-semibold">Apps</h2>
@@ -225,12 +225,12 @@ function AppsBrowser() {
   const banner = first ? sourceNotice(first.page, configured) : null;
 
   const accountRow = (account: ComposioAccount) => <li key={account.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-    <span>{account.alias ?? account.id} <span className="text-xs text-muted">· {statusLabel(account.status)}</span></span>
+    <span>{accountName(account)} <span className="text-xs text-muted">· {statusLabel(account.status)}</span></span>
     {confirming === account.id
       ? <span className="flex items-center gap-2 text-xs">Disconnect this account?
           <Button type="button" disabled={busy !== null} onClick={() => void disconnect(account)}>{busy === `remove:${account.id}` ? "Working…" : "Disconnect"}</Button>
           <Button type="button" disabled={busy !== null} onClick={() => setConfirming(null)}>Keep</Button></span>
-      : <Button type="button" disabled={busy !== null} aria-label={`Disconnect ${account.alias ?? account.id}`} onClick={() => setConfirming(account.id)}>Disconnect</Button>}
+      : <Button type="button" disabled={busy !== null} aria-label={`Disconnect ${accountName(account)}`} onClick={() => setConfirming(account.id)}>Disconnect</Button>}
   </li>;
 
   const details = (app: CatalogApp, detailsId: string) => <div id={detailsId} className="mt-3 space-y-3">
@@ -265,7 +265,7 @@ function AppsBrowser() {
     const offered = canConnect(app);
     const note = connectionNote(app);
     const counts = app.agent_actions === "curated" ? toolCounts(app) : null;
-    return <li key={app.app} className="space-y-3 rounded-lg border border-line p-4">
+    return <li key={app.app} className="space-y-3 rounded-card border border-line bg-raised p-4 shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <Icon app={app} />
@@ -303,14 +303,14 @@ function AppsBrowser() {
     {notice && <Banner>{notice}</Banner>}
     {!status && !error && <SkeletonList rows={3} />}
 
-    {showKeyForm && <section aria-labelledby="composio-key-title" className="rounded-lg border border-line p-5">
+    {showKeyForm && <section aria-labelledby="composio-key-title" className="rounded-card border border-line bg-raised p-5 shadow-card">
       <form onSubmit={saveKey} className="space-y-2">
         <h3 id="composio-key-title" className="font-semibold">{configured ? "New Composio project key" : "Connect your Composio account"}</h3>
         {!configured && <p className="text-sm text-muted">Add your own Composio project key to browse all of Composio&apos;s apps and connect them. It is stored encrypted on this computer and never shown again.</p>}
         <label htmlFor="composio-key" className="sr-only">Composio project key</label>
         <Input id="composio-key" type="password" value={keyDraft} disabled={busy !== null} required minLength={11}
- onChange={(event) => setKeyDraft(event.target.value)} autoComplete="off" spellCheck={false} placeholder="ak_…" />
-        <p className="text-xs text-muted">Create a project key in your Composio dashboard (it starts with <code>ak_</code>). The key is checked with Composio before it is saved. A scoped key needs Connected accounts: Read, Session management: Write, Session tool execution: Write, and Toolkits: Read to list apps and their actions. Add Connected accounts: Write to disconnect accounts. Composio fixes scopes when you create a key, so make a new key after changing them.</p>
+ onChange={(event) => setKeyDraft(event.target.value)} autoComplete="off" spellCheck={false} placeholder="ak_ or ck_…" />
+        <p className="text-xs text-muted">Create a project key in your Composio dashboard (it starts with <code>ak_</code> or <code>ck_</code>). The key is checked with Composio before it is saved. A scoped key needs Connected accounts: Read, Session management: Write, Session tool execution: Write, and Toolkits: Read to list apps and their actions. Add Connected accounts: Write to disconnect accounts. Composio fixes scopes when you create a key, so make a new key after changing them.</p>
         <div className="flex gap-2">
           <Button type="submit" disabled={busy !== null || keyDraft.trim().length < 11}>{busy === "key" ? "Checking…" : "Save key"}</Button>
           {replacing && <Button type="button" disabled={busy !== null} onClick={() => { setReplacing(false); setKeyDraft(""); }}>Cancel</Button>}

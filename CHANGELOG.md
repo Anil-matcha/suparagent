@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 0.8.15 - 2026-12-19
+
+Desktop 0.8.15 adds the Chrome extension, an outward MCP server and Point and ask. Installed apps pick it up from Settings → App updates.
+
+### Added
+
+- Chrome extension side panel and shared tabs (`BL-184`): an MV3 Chrome extension under `extension/` paired via the new `chrome` scope (`Settings -> Devices -> Chrome extension`), reporting shared `http(s)` tabs (query strings and fragments stripped; off by default) over `POST /api/v1/chrome/presence`, `POST /api/v1/chrome/result`, and WebSocket `/api/v1/chrome/commands`, with allowlisted `chrome-extension://<id>` origins (`CHROME_EXTENSION_IDS`). Agents in person-started ordinary chats receive `chrome_*` tools (`chrome_tabs`, `chrome_open`, `chrome_snapshot`, `chrome_screenshot`, `chrome_navigate`, `chrome_click`, `chrome_type`, `chrome_press`, `chrome_scroll`, `chrome_wait_for`, `chrome_close_tab`) backed by per-action approval prompts for new sites, password fields, payment fields, downloads, and OAuth consent pages.
+- Outward MCP server (`BL-192`): stateless JSON-RPC 2.0 endpoint `POST /api/v1/mcp` scoped with `mcp` (read only, default) and `mcp_write` (read plus send messages), exposing `list_agents`, `list_threads`, `read_thread`, `search`, `get_status`, `create_thread`, `send_message`, `wait_for_thread`, and `stop_thread`, with credential redaction, size limits, per-token rate/daily turn caps, and OAuth 2.1 PKCE discovery/consent routes under `/.well-known/oauth-*` and `/api/v1/mcp/oauth/*`.
+- Point and ask (experimental, off by default): turn it on in Settings → General, then press the crosshair in the message box, choose a screen, window or tab, click or drag on the frozen picture, and optionally press Speak and say what you want. The picture with your mark drawn on it is attached, and the agent is also told where you pointed and which words you said while pointing it. The speech model (about 78 MB) is downloaded only after you agree, checked against pinned checksums, and runs on the computer where the app runs. Works in the browser; not in the desktop app yet.
+  The desktop app (Mac and Windows) takes the picture itself and adds a global shortcut (Ctrl/Cmd + Alt + Shift + P) while the setting is on; the app window may now use the microphone (audio only). Not tried on a Mac yet.
+
+### Fixed
+
+- Local dictation no longer fails on a computer with an NVIDIA graphics card but no CUDA libraries: it falls back to the CPU.
+
+### Changed
+
+- Hosted workspaces: when your workspace stops answering, an open chat's header now says "Your workspace is offline. Reconnecting…" instead of only "Reconnecting…", and every other page shows "Your workspace is offline. Try again in a moment." instead of a bare "Service Unavailable". A plain dropped connection still says "Reconnecting…".
+
+## 0.8.14 - 2026-12-07
+
+Desktop 0.8.14 fixes new chats starting on the wrong engine. Installed apps pick it up from Settings → App updates.
+
+### Fixed
+
+- A new chat with an agent now starts on that agent's own engine, model and effort. It used to start on the engine you last picked, so an agent set to Codex could open a chat on Claude. An engine you choose in the chat itself still wins. Chats already started keep the engine they began with.
+
+## 0.8.13 - 2026-12-07
+
+Desktop 0.8.13 smooths first-run setup and makes new agents follow the engine you have connected. Installed apps pick it up from Settings → App updates.
+
+### Fixed
+
+- Onboarding: Continue now adds the workers you ticked, and the business questions are their own prefilled step.
+- New agents and hired helpers start on the first ready engine (Claude, Codex, Cursor order) instead of always Claude, including the New agent form. Existing agents keep the engine they have.
+- A Connect Gmail row on the Customer support worker's Overview tab.
+- A new chat starts with an empty composer; each conversation keeps its own draft.
+- The team lead is told when a routine run fails before a turn starts.
+- Polish: chat bubbles, Inter font, viewport overflow, agent panel links, workspace routines and the Settings two-pane layout.
+
+## 0.8.12 - 2026-12-07
+
+Desktop 0.8.12 fixes a start-up loop and smooths first-run setup. Installed apps pick it up from Settings → App updates.
+
+### Fixed
+
+- A desktop app that had been signed out of its account could flicker between its loading screen and `/login/` and never finish opening. It now shows the account sign-in screen. Checked by watching the request loop in the installed app; the fixed page was started in the app, not run through a full sign-in.
+- After saving a Muapi, Boat or boxd key in the Computer panel, the panel now refreshes, takes you to the Start button and says what to do next, and a disabled Start shows why, so you no longer have to reopen the app.
+- First-run setup and the engine picker now list and default to Claude and Codex before Cursor. Onboarding moves to the first ready engine once a key is saved, and says when Continue is off.
+
 ## 0.8.11 - 2026-12-04
 
 Desktop 0.8.11 adds Team Map and department planning, a unified Approval Inbox and Automations workspace, the DuckDB Data workspace, cloud-home and native desktop control, plus check-backs, continuation and experimental engines. It also refreshes model availability live and improves navigation and workflow layouts. Installed apps pick it up from Settings → App updates.

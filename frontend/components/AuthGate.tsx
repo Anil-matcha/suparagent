@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, isSignedOutError, request, setSignedOutHandler } from "@/lib/api";
 import { auth } from "@/lib/auth";
 import { SIGN_IN_URL } from "@/lib/paths";
@@ -38,6 +38,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [continueWithoutSetup, setContinueWithoutSetup] = useState(false);
+  const lastDesktopRetry = useRef(0);
   const pathname = usePathname();
   const router = useRouter();
 
@@ -45,6 +46,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     let cancelled = false;
     setSignedOutHandler(() => {
       const next = `${window.location.pathname}${window.location.search}`;
+      // The desktop app has no /login page of its own: its sign-in is the account screen below. Sending it to /login
+      // bounced straight back to the app (which then failed the same way), so the window flickered and never finished.
+      if (!SIGN_IN_URL) {
+        void auth.status().then((status) => {
+          if (cancelled) return;
+          if (status.desktop) {
+            if (lastDesktopRetry.current + 5000 > Date.now()) return;
+            lastDesktopRetry.current = Date.now();
+            setReady(false); setRetry((value) => value + 1);
+          }
+          else router.replace(`/login/?next=${encodeURIComponent(next)}`);
+        }).catch(() => router.replace(`/login/?next=${encodeURIComponent(next)}`));
+        return;
+      }
       if (SIGN_IN_URL) window.location.replace(`${SIGN_IN_URL}?next=${encodeURIComponent(next)}`);
       else router.replace(`/login/?next=${encodeURIComponent(next)}`);
     });
