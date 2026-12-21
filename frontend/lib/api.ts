@@ -11,6 +11,8 @@ import type { AppEventConfig, AppEventStatus, GenericAppEventConfig } from "./ap
 import type { ShadowReport } from "./shadow-report";
 import type { FeedbackBody, FeedbackResult, ShareSuggestion } from "./shadow-feedback";
 import type { UndoResult, WorkerLabels } from "./worker-labels";
+import type { Ticket, TicketChat, TicketList, TicketStatus, TicketSyncResult } from "./support-tickets";
+import type { KnowledgeDraft, KnowledgeEntry, KnowledgeList } from "./knowledge-base";
 import type { AccountUpdate, ForgetResult, HistoryAccount, HistoryLearning, Lesson, Lessons } from "./history-learning";
 import type { MarketplaceCatalog, MarketplaceConnection, MarketplaceSection, MarketplaceTool } from "./marketplace";
 import type { CustomMcpConnection, CustomMcpDraft, CustomMcpTool } from "./custom-mcp";
@@ -162,6 +164,10 @@ export type ShadowFeedbackResult = FeedbackResult;
 export type ShareSuggestionResponse = ShareSuggestion;
 export type WorkerLabelsResponse = WorkerLabels;
 export type WorkerLabelsUndoResponse = UndoResult;
+export type TicketListResponse = TicketList;
+export type TicketSyncResponse = TicketSyncResult;
+export type TicketChatResponse = TicketChat;
+export type TicketResponse = Ticket;
 export type HistoryLearningResponse = HistoryLearning;
 export type HistoryAccountResponse = HistoryAccount;
 export type LessonsResponse = Lessons;
@@ -1569,6 +1575,13 @@ export const api = {
   // The labels a support worker added under Worker/ (counts and names only), and the one-click removal of exactly those.
   getWorkerLabels: (agentId: number) => request<WorkerLabelsResponse>(`/agents/${agentId}/worker-labels`),
   undoWorkerLabels: (agentId: number) => request<WorkerLabelsUndoResponse>(`/agents/${agentId}/worker-labels/undo`, { method: "POST" }),
+  // Support tickets (BL-196): Gmail threads with a status kept in Open Dots only, and a chat about each one.
+  getTickets: (agentId: number) => request<TicketListResponse>(`/agents/${agentId}/tickets`),
+  syncTickets: (agentId: number) => request<TicketSyncResponse>(`/agents/${agentId}/tickets/sync`, { method: "POST" }),
+  setTicketStatus: (agentId: number, ticketId: number, status: TicketStatus, summary?: string) =>
+    request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/status`, { method: "PUT", body: JSON.stringify(summary === undefined ? { status } : { status, summary }) }),
+  openTicketChat: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/chat`, { method: "POST" }),
+  resolveTicket: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/resolve`, { method: "POST" }),
   // Learning from the owner's past replies (BL-174): the opt-in per Gmail account, and the lessons to review.
   getHistoryLearning: (agentId: number) => request<HistoryLearningResponse>(`/agents/${agentId}/history-learning`),
   updateHistoryLearning: (agentId: number, accountId: string, body: AccountUpdate) =>
@@ -1966,6 +1979,14 @@ export const api = {
 
   saveMemorySettings: (change: Partial<MemorySettings>) =>
     request<MemorySettings>("/memory/settings", { method: "PUT", body: JSON.stringify(change) }),
+
+  // The shared knowledge base: entries the owner writes and chooses which agents may read (BL-197).
+  knowledgeBase: () => request<KnowledgeList>("/knowledge-base"),
+  addKnowledgeEntry: (draft: KnowledgeDraft) =>
+    request<KnowledgeEntry>("/knowledge-base", { method: "POST", body: JSON.stringify(draft) }),
+  saveKnowledgeEntry: (id: number, draft: KnowledgeDraft) =>
+    request<KnowledgeEntry>(`/knowledge-base/${id}`, { method: "PUT", body: JSON.stringify(draft) }),
+  deleteKnowledgeEntry: (id: number) => request<void>(`/knowledge-base/${id}`, { method: "DELETE" }),
 
   businessProfile: () => request<BusinessProfile>("/business-profile"),
 

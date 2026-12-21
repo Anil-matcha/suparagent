@@ -1,0 +1,50 @@
+from datetime import datetime
+
+from sqlalchemy import BigInteger, ForeignKey, Identity, Index, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+from app.db.types import BigIntPK, UTCDateTime
+
+TICKET_STATUSES = ("open", "waiting", "resolved")
+
+
+class SupportTicket(Base):
+    """One support mail thread seen as a ticket (BL-196).
+
+    A ticket is a view over a Gmail thread plus this small local record. Nothing here is ever written back to
+    Gmail: the status lives only in Open Dots, so the owner's mailbox is unchanged. `status` is one of
+    TICKET_STATUSES (checked in the service, not the database): `open` needs an answer, `waiting` is waiting
+    on the customer, `resolved` is closed. `last_customer_at` is the time of the newest customer message the app
+    has seen; a customer message newer than that, and newer than `status_changed_at`, reopens the ticket.
+    `summary` is the short close-out note, written by the agent (or by the owner) when the ticket is resolved.
+    `chat_thread_id` names the app conversation about this ticket and carries no foreign key, so deleting that
+    conversation never deletes the ticket."""
+
+    __tablename__ = "support_ticket"
+    __table_args__ = (
+        Index("uq_support_ticket_thread", "agent_id", "account_id", "thread_id", unique=True),
+        Index("ix_support_ticket_agent_status", "agent_id", "status", "last_message_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(BigIntPK, Identity(always=True), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String, nullable=False)
+    agent_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("agent.id", name="fk_support_ticket_agent_id", ondelete="CASCADE"), nullable=False
+    )
+    account_id: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    subject: Mapped[str | None] = mapped_column(String, nullable=True)
+    customer: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="open", server_default="open")
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_message_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_customer_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    status_changed_at: Mapped[datetime] = mapped_column(UTCDateTime, server_default=func.now(), nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    reopened_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    chat_thread_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, server_default=func.now(), onupdate=func.now(), nullable=False)

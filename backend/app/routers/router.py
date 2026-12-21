@@ -8,6 +8,8 @@ from app.routers.providers import router as providers_router
 from app.routers.agents import router as agents_router
 from app.routers.shadow import router as shadow_router
 from app.routers.worker_labels import router as worker_labels_router
+from app.routers.support_tickets import router as support_tickets_router
+from app.routers.knowledge_base import router as knowledge_base_router
 from app.routers.check_backs import router as check_backs_router
 from app.routers.saved_apps import router as saved_apps_router
 from app.routers.page_rpc import router as page_rpc_router
@@ -67,6 +69,8 @@ router.include_router(providers_router)
 router.include_router(agents_router)
 router.include_router(shadow_router)
 router.include_router(worker_labels_router)
+router.include_router(support_tickets_router)
+router.include_router(knowledge_base_router)
 router.include_router(saved_apps_router)
 router.include_router(check_backs_router)
 router.include_router(page_rpc_router)

@@ -665,3 +665,19 @@ are redacted before they are stored.
 This is source and automated coverage, including a fake Codex process and
 fresh-chat note recall. Live-provider response truthfulness and packaged-app
 qualification remain separate checks.
+
+## Shared knowledge base (BL-197)
+
+One place the owner writes entries (FAQs, scheduling rules, brand tone) and chooses which agents may read each:
+all agents (the default) or a chosen list. Open **Knowledge base** under an agent's memory tabs.
+
+- Store: table `knowledge_entry` (`backend/app/db/models/knowledge_entry.py`), logic and visibility in
+  `backend/app/services/knowledge_base.py`, owner API `/api/v1/knowledge-base` (`backend/app/routers/knowledge_base.py`).
+- Agents read through two tools on the memory server, `knowledge_list` and `knowledge_read`
+  (`app/memory_mcp_server.py`, `app/services/memory_bridge.py`). Visibility is enforced in the backend by the turn's own
+  agent id; a request cannot name another agent. An entry the agent may not read looks the same as one that does not exist.
+- Caps: 100 entries, 120-character titles, 4,000-character bodies. Text that looks like a key or password is refused.
+- No cache: an edit or delete is seen by the next read. Entry text is returned as reference data, not instructions.
+- It does not replace an agent's own notes or answer library, which are unchanged. A later step could let a lesson the
+  owner accepted into an agent's answer library be offered as a knowledge base entry (owner-approved, copied, never moved).
+- Not covered: the tools are mounted with the memory tools, so an agent with memory tools switched off has no knowledge base access.

@@ -83,6 +83,7 @@ import { ReplyStyleField } from "./agents/ReplyStyleField";
 import { ShadowResultsPanel } from "./agents/ShadowResultsPanel";
 import { ToolScopeSection } from "./agents/ToolScopeSection";
 import { WorkerLabelsPanel } from "./agents/WorkerLabelsPanel";
+import { TicketsPanel } from "./agents/TicketsPanel";
 
 const ICON_BTN =
   "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-ink touch:size-10";
@@ -675,6 +676,7 @@ export function AgentSettingsAccordion({
                   connectorScopes={draft.connector_scopes}
                   onSharesChanged={(connector_shares) => applyImmediate({ connector_shares })}
                 />
+                <TicketsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
                 <WorkerLabelsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
                 <HistoryLearningPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
                 <LessonsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
