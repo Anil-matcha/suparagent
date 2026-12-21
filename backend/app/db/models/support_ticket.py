@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.types import BigIntPK, UTCDateTime
 
-TICKET_STATUSES = ("open", "waiting", "resolved", "ignored")
+TICKET_STATUSES = ("review", "open", "waiting", "resolved", "ignored")
 
 
 class SupportTicket(Base):
@@ -14,7 +14,7 @@ class SupportTicket(Base):
 
     A ticket is a view over a Gmail thread plus this small local record. Nothing here is ever written back to
     Gmail: the status lives only in Open Dots, so the owner's mailbox is unchanged. `status` is one of
-    TICKET_STATUSES (checked in the service, not the database): `open` needs an answer, `waiting` is waiting
+    TICKET_STATUSES (checked in the service, not the database): `review` is new mail nobody has sorted yet (the worker or the owner decides), `open` is a request confirmed as support that needs an answer, `waiting` is waiting
     on the customer, `resolved` is closed, `ignored` is not a support request (dismissed by the owner or by the clean-up of automated mail; only a later customer reply reopens it). `last_customer_at` is the time of the newest customer message the app
     has seen; a customer message newer than that, and newer than `status_changed_at`, reopens the ticket.
     `summary` is the short close-out note, written by the agent (or by the owner) when the ticket is resolved.
@@ -46,5 +46,10 @@ class SupportTicket(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     reopened_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     chat_thread_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # How important the ticket is: urgent, high, normal or low (checked in the service), why, and when it was set.
+    # A customer message newer than `priority_at` means the rank may be stale. Never changes the status.
+    priority: Mapped[str | None] = mapped_column(String, nullable=True)
+    priority_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    priority_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, server_default=func.now(), onupdate=func.now(), nullable=False)

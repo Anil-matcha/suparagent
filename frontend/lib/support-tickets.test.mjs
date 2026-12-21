@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanupText, errorText, inState, refreshedText, searchTickets, ticketAgents, visibleTickets, parseTicketChat, parseTicketList, parseTicketSync, plural, syncText, titleOf } from './support-tickets.ts';
+import {
+  accountChoices, accountLabel, autoSortText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortConfirmText, sortTickets, STATUS_LABEL, syncText,
+  ticketAgents, titleOf, visibleTickets,
+} from './support-tickets.ts';
 
 const ticket = (over = {}) => ({
   id: 1, agent_id: 4, account_id: 'ca_1', thread_id: 't1', subject: 'Where is my order?', customer: 'Ada <ada@example.com>', status: 'open',
@@ -13,7 +17,7 @@ test('a good list is kept and unknown fields are dropped', () => {
   const parsed = parseTicketList(list([ticket({ body: 'SECRET' })]));
   assert.equal(parsed.tickets.length, 1);
   assert.equal(JSON.stringify(parsed).includes('SECRET'), false);
-  assert.equal('account_id' in parsed.tickets[0], false);
+  assert.equal(parsed.tickets[0].account_id, 'ca_1');
 });
 
 test('anything off-shape is refused, not drawn half-way', () => {
@@ -80,4 +84,91 @@ test('refresh and clean-up texts', () => {
   assert.equal(refreshedText(now - 3 * 3_600_000, now), 'Last refreshed 3 hours ago');
   assert.match(cleanupText(0), /Nothing to clean up/);
   assert.equal(cleanupText(1), '1 ticket from automated senders moved to Not support.');
+});
+
+const ranked = (id, priority, at, over = {}) => ticket({ id, priority, last_message_at: at, ...over });
+
+test('priority order: urgent first, then the customer who waited longest, unranked last', () => {
+  const rows = [
+    ranked(1, 'normal', '2026-12-01T09:00:00+00:00'), ranked(2, 'urgent', '2026-12-03T09:00:00+00:00'), ranked(3, 'urgent', '2026-12-02T09:00:00+00:00'),
+    ranked(4, null, '2026-11-01T09:00:00+00:00'), ranked(5, 'low', '2026-10-01T09:00:00+00:00'), ranked(6, 'high', '2026-12-05T09:00:00+00:00'),
+  ];
+  assert.deepEqual(sortTickets(rows, 'priority').map((t) => t.id), [3, 2, 6, 1, 5, 4]);
+  assert.deepEqual(sortTickets(rows, 'newest').map((t) => t.id), [6, 2, 3, 1, 4, 5]);
+  assert.deepEqual(sortTickets(rows, 'waiting').map((t) => t.id), [5, 4, 1, 3, 2, 6]);
+  assert.deepEqual(rows.map((t) => t.id), [1, 2, 3, 4, 5, 6]); // the input is not reordered
+  assert.deepEqual(visibleTickets(rows, 'open', '', null, 'priority').map((t) => t.id), [3, 2, 6, 1, 5, 4]);
+});
+
+test('every status is always offered, review and Not support included, with neutral names', () => {
+  assert.deepEqual(FILTERS, ['review', 'open', 'waiting', 'resolved', 'ignored']);
+  assert.equal(STATUS_LABEL.review, 'To review');
+  assert.equal(STATUS_LABEL.ignored, 'Not support');
+  const parsed = parseTicketList({ agent_id: 4, counts: { review: 3, open: 0, waiting: 0, resolved: 0, ignored: 1 }, tickets: [ticket({ status: 'review', priority: 'urgent', priority_reason: 'Locked out', priority_stale: true })] });
+  assert.equal(parsed.counts.review, 3);
+  assert.deepEqual([parsed.tickets[0].priority, parsed.tickets[0].priority_reason, parsed.tickets[0].priority_stale], ['urgent', 'Locked out', true]);
+  assert.equal(parseTicketList(list([ticket({ priority: 'asap' })])).tickets[0].priority, null);
+  assert.equal(countsFor([ticket({ status: 'review' })], null).open, 0); // a review ticket is never counted as open
+});
+
+test('counts and lists follow the selected account, and the account filter shows only for more than one account', () => {
+  const rows = [ticket({ id: 1, account_id: 'ca_a' }), ticket({ id: 2, account_id: 'ca_b' }), ticket({ id: 3, account_id: 'ca_b', status: 'ignored' })];
+  assert.deepEqual(countsFor(rows, 'ca_b'), { review: 0, open: 1, waiting: 0, resolved: 0, ignored: 1 });
+  assert.equal(countsFor(rows, null).open, 2);
+  assert.deepEqual(visibleTickets(rows, 'open', '', 'ca_a').map((t) => t.id), [1]);
+  const accounts = [{ id: 'ca_a', label: 'a@x.example', alias: null }, { id: 'ca_b', label: null, alias: 'work' }];
+  assert.deepEqual(accountChoices(rows, accounts), [{ id: 'ca_a', label: 'a@x.example' }, { id: 'ca_b', label: 'work' }]);
+  assert.deepEqual(accountChoices([rows[0]], accounts), []);
+  assert.equal(accountLabel(accounts, 'ca_a'), 'a@x.example');
+  assert.equal(accountLabel(accounts, 'ca_zzz'), 'ca_zzz');
+});
+
+test('the Tickets tab shows only for a support worker with Gmail on', () => {
+  const gmail = { gmail: 'read' };
+  assert.equal(showTicketsTab({ is_support_worker: true, connector_scopes: gmail }), true);
+  assert.equal(showTicketsTab({ is_support_worker: false, connector_scopes: gmail }), false);
+  assert.equal(showTicketsTab({ connector_scopes: gmail }), false);
+  assert.equal(showTicketsTab({ is_support_worker: true, connector_scopes: { gmail: 'off' } }), false);
+  assert.equal(showTicketsTab({ is_support_worker: true, connector_scopes: null }), false);
+  assert.equal(showTicketsTab({ is_support_worker: true, connector_scopes: gmail, archived_at: '2026-01-01' }), false);
+});
+
+test('thread, settings and sort answers are checked', () => {
+  const msg = { sender: 'Ada <a@x.example>', at: '2026-12-01T09:00:00+00:00', from_owner: false, text: 'Hello', truncated: false };
+  assert.deepEqual(parseTicketThread({ ticket_id: 1, messages: [msg], older_not_shown: true }), { ticket_id: 1, messages: [msg], older_not_shown: true });
+  assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
+  assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
+  assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null });
+  assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
+  assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
+  assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
+});
+
+test('the sort question says how many threads one click sends', () => {
+  assert.match(sortConfirmText(63), /^Sort 63 threads with the worker\?/);
+  assert.match(sortConfirmText(250), /^Sort 100 threads with the worker\?.*150 more/);
+  assert.match(sortConfirmText(1), /^Sort 1 thread with/);
+});
+
+test('automatic sorting is off unless the server says it is on, with a cap and a last-synced time', () => {
+  const off = parseTicketSettings({ filter: '', ignored_senders: [] });
+  assert.equal(off.auto_sort, false);
+  const on = parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: true, auto_sort_cap: 20, auto_sort_used: 5, last_synced_at: '2026-12-22T10:00:00+00:00' });
+  assert.deepEqual([on.auto_sort, on.auto_sort_cap, on.auto_sort_used, on.last_synced_at], [true, 20, 5, Date.parse('2026-12-22T10:00:00+00:00')]);
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: 'yes', auto_sort_cap: 9999 }).auto_sort, false);
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort_cap: 9999 }).auto_sort_cap, 50);
+  assert.match(autoSortText(off, 3), /off\. 3 tickets waiting in To review/);
+  assert.match(autoSortText(on, 0), /on: 5 of 20 threads sorted today\.$/);
+  assert.match(autoSortText({ ...on, auto_sort_used: 20 }, 0), /until tomorrow/);
+});
+
+test('last synced uses the newest of the server time and this screen', () => {
+  const now = Date.parse('2026-12-22T10:10:00Z');
+  const server = Date.parse('2026-12-22T10:00:00Z');
+  assert.equal(lastSyncedAt(null, null), null);
+  assert.equal(lastSyncedAt({ last_synced_at: server }, now - 60_000), now - 60_000);
+  assert.equal(lastSyncedAt({ last_synced_at: server }, null), server);
+  assert.equal(lastSyncedText(null, now), 'Not synced yet');
+  assert.equal(lastSyncedText(server, now), 'Last synced 10 minutes ago');
 });

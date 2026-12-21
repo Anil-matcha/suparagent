@@ -13,7 +13,8 @@ from tests.routers.test_agents_manage_api import made
 from tests.services.thread_harness import cleanup, cli, owner, rt, sessions  # noqa: F401
 
 SHAPE = {"id", "agent_id", "account_id", "thread_id", "subject", "customer", "status", "summary", "summary_by",
-         "last_message_at", "last_customer_at", "status_changed_at", "resolved_at", "reopened_count", "chat_thread_id"}
+         "last_message_at", "last_customer_at", "status_changed_at", "resolved_at", "reopened_count", "chat_thread_id",
+         "priority", "priority_reason", "priority_at", "priority_stale"}
 
 
 @pytest.fixture
@@ -44,7 +45,7 @@ async def test_an_empty_list_has_the_exact_shape(client):
     agent = await made(client)
     response = await client.get(f"/api/v1/agents/{agent['id']}/tickets")
     assert response.status_code == 200
-    assert response.json() == {"agent_id": agent["id"], "counts": {"open": 0, "waiting": 0, "resolved": 0, "ignored": 0}, "tickets": []}
+    assert response.json() == {"agent_id": agent["id"], "counts": {"review": 0, "open": 0, "waiting": 0, "resolved": 0, "ignored": 0}, "tickets": []}
 
 
 async def test_unknown_agent_and_ticket_are_404(client):
@@ -63,7 +64,7 @@ async def test_list_filter_status_change_and_the_summary_rule(client, sessions, 
     first = await seed(sessions, agent["id"], owner, "t1")
     await seed(sessions, agent["id"], owner, "t2", "waiting")
     listed = (await client.get(f"/api/v1/agents/{agent['id']}/tickets")).json()
-    assert listed["counts"] == {"open": 1, "waiting": 1, "resolved": 0, "ignored": 0} and set(listed["tickets"][0]) == SHAPE
+    assert listed["counts"] == {"review": 0, "open": 1, "waiting": 1, "resolved": 0, "ignored": 0} and set(listed["tickets"][0]) == SHAPE
     only = (await client.get(f"/api/v1/agents/{agent['id']}/tickets?status=waiting")).json()
     assert [t["thread_id"] for t in only["tickets"]] == ["t2"]
     assert (await client.get(f"/api/v1/agents/{agent['id']}/tickets?status=nope")).status_code == 422

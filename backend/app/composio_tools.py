@@ -30,6 +30,9 @@ SETTING = "request_setting_change"
 TRIAGE_MARK = "gmail_triage_mark"
 # Closing a support ticket with a short summary (BL-196; services/support_tickets.py). The status lives in this app only.
 TICKET_CLOSE = "support_ticket_close"
+# Sorting support mail: the worker says which review tickets need a reply (BL-196). Same local-only rules as TICKET_CLOSE.
+TICKET_CLASSIFY = "support_ticket_classify"
+CLASSIFY_MAX_ITEMS = 25
 # Learning from the owner's past replies (BL-174; services/history_reader.py and services/history_learning.py). Neither
 # tool is a plain Composio call, and both are refused unless the owner turned the learning on for the account.
 SENT_REPLIES = "gmail_read_sent_replies"
@@ -328,6 +331,26 @@ TOOLS: tuple[Tool, ...] = (
               {"thread_id": MESSAGE_ID,
                "summary": _text(600, "Two or three sentences: what the customer asked, what was done, anything left open. No names, addresses or order numbers.")},
               ("thread_id", "summary"), special="ticket_close"),
+    # Not a Composio tool either: it records the worker's verdict on tickets that are waiting for review. Local only.
+    _app_read(TICKET_CLASSIFY, "gmail", "GMAIL_SUPPORT_TICKET_CLASSIFY",
+              "Sort support tickets that are waiting for review, in this app only; it does not touch Gmail. For each thread give a "
+              "verdict: needs_reply (a real person asking for help, reporting a problem, asking about the product or service, or a "
+              "complaint or refund request), waiting_on_customer (the owner already replied and the customer owes an answer) or "
+              "not_support (receipts, invoices, payment or bank alerts, security notices, newsletters, notifications, marketing, "
+              "personal chat) and a short reason. For needs_reply also give a priority: urgent = an angry or at-risk customer, an outage, "
+              "money, a legal, chargeback or data-deletion request, a blocked customer, or a long wait; high = a clear problem or a "
+              "paying customer waiting; normal = an ordinary question; low = minor or nice to have. Call it once per batch of at most 25 threads. Threads outside the share of mail "
+              "you were given, or not waiting for review, are skipped.",
+              {"items": {"type": "array", "maxItems": CLASSIFY_MAX_ITEMS, "description": "One entry per thread.",
+                         "items": {"type": "object", "additionalProperties": False,
+                                   "required": ["thread_id", "verdict", "reason"],
+                                   "properties": {"thread_id": MESSAGE_ID,
+                                                  "verdict": {"type": "string", "enum": ["needs_reply", "waiting_on_customer", "not_support"], "minLength": 1, "maxLength": 30},
+                                                  "reason": _text(200, "One short sentence on why. No names, addresses or order numbers."),
+                                                  "priority": {"type": "string", "enum": ["urgent", "high", "normal", "low"], "minLength": 1, "maxLength": 10,
+                                                               "description": "Required for needs_reply."},
+                                                  "priority_reason": _text(200, "One short line on why this priority. No names, addresses or order numbers.")}}}},
+              ("items",), special="ticket_classify"),
     # Reads, on the server, the next batch of the owner's past replies in their support mail: short redacted pairs, no ids.
     _app_read(SENT_REPLIES, "gmail", "GMAIL_READ_SENT_REPLIES",
               "Read the next batch (at most 30 threads) of the owner's past replies in their support mail, as short redacted pairs "
@@ -599,7 +622,7 @@ def tool_note(levels: dict, connect: bool = False) -> str:
     names = ", ".join(sorted(levels))
     hints = {
         "github": "GitHub profile, repositories, issues, pull requests, commits and files",
-        "gmail": "Gmail search, messages, threads and profile, and recording how you ranked a thread (gmail_triage_mark) and closing a support ticket with a summary (support_ticket_close), both kept in this app only; when the owner has turned it on, reading their past replies a batch at a time (gmail_read_sent_replies) and giving them what you learned to review (lessons_propose)",
+        "gmail": "Gmail search, messages, threads and profile, and recording how you ranked a thread (gmail_triage_mark) and closing a support ticket with a summary (support_ticket_close) and sorting support tickets (support_ticket_classify), all kept in this app only; when the owner has turned it on, reading their past replies a batch at a time (gmail_read_sent_replies) and giving them what you learned to review (lessons_propose)",
         "googlecalendar": "Google Calendar lists, bounded event searches and finding events by words",
         "googleads": "Google Ads reports by read-only GAQL query (each ends in LIMIT 100 or less)",
         "metaads": "Meta Ads accounts, campaigns and performance insights",
@@ -679,6 +702,17 @@ def _check(name: str, spec: dict, value: object):
             cleaned[_check(f"{name} name", {"type": "string", "minLength": 1, "maxLength": 100, "format": "name"}, key)] = \
                 _check(label, {"type": "string", "minLength": 0, "maxLength": 500, "format": "line"}, item)
         return cleaned
+    if kind == "array" and spec["items"].get("type") == "object":
+        if not isinstance(value, list) or not value or len(value) > spec["maxItems"]:
+            raise BadArguments(f"{name} must be a list of 1 to {spec['maxItems']} entries.")
+        fields = spec["items"]["properties"]
+        rows = []
+        for item in value:
+            need = set(spec["items"].get("required", fields))
+            if not isinstance(item, dict) or set(item) - set(fields) or need - set(item):
+                raise BadArguments(f"Each entry of {name} needs: " + ", ".join(sorted(need)) + "; it may also have: " + ", ".join(k for k in fields if k not in need) + ".")
+            rows.append({key: _check(f"{name}.{key}", fields[key], item[key]) for key in fields if key in item})
+        return rows
     if kind == "array":
         if not isinstance(value, list) or len(value) > spec["maxItems"]:
             raise BadArguments(f"{name} must be a list of at most {spec['maxItems']} texts.")

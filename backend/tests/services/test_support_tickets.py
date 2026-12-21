@@ -75,9 +75,14 @@ def test_a_thread_with_no_customer_message_is_never_a_ticket():
     assert decide(None, look(5, owner_last=True)) is None
 
 
-def test_a_new_ticket_is_open_when_the_customer_wrote_last_and_waiting_when_the_owner_did():
-    assert decide(None, look(5, customer=5)) == ("open", False)
-    assert decide(None, look(6, owner_last=True, customer=5)) == ("waiting", False)
+def test_a_new_ticket_always_starts_in_review():
+    assert decide(None, look(5, customer=5)) == ("review", False)
+    assert decide(None, look(6, owner_last=True, customer=5)) == ("review", False)
+
+
+def test_a_review_ticket_stays_in_review_and_a_reply_on_a_not_support_ticket_returns_to_review():
+    assert decide(ticket("review"), look(5, customer=5)) == ("review", False)
+    assert decide(ticket("ignored", seen=1, changed=2), look(9, customer=9)) == ("review", False)
 
 
 @pytest.mark.parametrize("status", ["waiting", "resolved"])
@@ -123,7 +128,7 @@ async def test_sync_makes_tickets_and_reads_gmail_only(world, mail, sessions):
     assert (out["created"], out["accounts"], out["error"]) == (2, 1, None)
     found = await tickets(sessions)
     assert set(found) == {"t1", "t2"}  # t3 has only the owner's own mail
-    assert (found["t1"].status, found["t2"].status) == ("open", "waiting")
+    assert (found["t1"].status, found["t2"].status) == ("review", "review")
     assert {e["slug"] for e in mail.executes} <= {"GMAIL_GET_PROFILE", "GMAIL_FETCH_EMAILS"}  # no write, no label, no archive
 
 
@@ -153,6 +158,7 @@ async def test_a_waiting_ticket_reopens_on_a_customer_reply(world, mail, session
     await grant(sessions, agent, {})
     mail.rows = [message("t1", 1), message("t1", 2, sender=OWNER)]
     await support_tickets.sync(runtime, agent.id)
+    await support_tickets.set_status(runtime, agent.id, (await tickets(sessions))["t1"].id, "waiting", None)
     assert (await tickets(sessions))["t1"].status == "waiting"
     mail.rows += [message("t1", 6)]
     await support_tickets.sync(runtime, agent.id)
@@ -168,7 +174,7 @@ async def test_only_threads_inside_the_share_become_tickets_and_are_listed(world
     await support_tickets.sync(runtime, agent.id)
     assert set(await tickets(sessions)) == {inside}
     listed = await support_tickets.list_tickets(runtime, agent.id)
-    assert [t["thread_id"] for t in listed["tickets"]] == [inside] and listed["counts"]["open"] == 1
+    assert [t["thread_id"] for t in listed["tickets"]] == [inside] and listed["counts"]["review"] == 1 and listed["counts"]["open"] == 0
 
 
 async def test_lowering_the_share_hides_tickets_at_once_and_a_damaged_rule_hides_all(world, mail, sessions):
@@ -219,7 +225,7 @@ async def test_the_owner_needs_a_summary_to_resolve_and_secrets_are_removed(worl
     await support_tickets.sync(runtime, agent.id)
     row = (await tickets(sessions))["t1"]
     refused = await support_tickets.set_status(runtime, agent.id, row.id, "resolved", "  ")
-    assert refused["code"] == "summary_required" and (await tickets(sessions))["t1"].status == "open"
+    assert refused["code"] == "summary_required" and (await tickets(sessions))["t1"].status == "review"
     assert (await support_tickets.set_status(runtime, agent.id, row.id, "bogus", None))["code"] == "bad_status"
     done = await support_tickets.set_status(runtime, agent.id, row.id, "resolved", "Refunded. key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")
     assert done["status"] == "resolved" and done["summary_by"] == "owner" and done["resolved_at"]
@@ -368,7 +374,7 @@ async def test_an_ignored_ticket_stays_ignored_until_the_customer_replies(world,
     assert listed["counts"]["ignored"] == 1 and listed["counts"]["open"] == 0
     mail.rows = [message("t1", 1), message("t1", 9)]
     await support_tickets.sync(runtime, agent.id)
-    assert (await tickets(sessions))["t1"].status == "open"
+    assert (await tickets(sessions))["t1"].status == "review"  # a reply returns it to review, never straight to open
 
 
 async def test_sync_creates_no_ticket_for_bank_alerts_and_cleanup_ignores_old_ones(world, mail, sessions):
@@ -384,4 +390,4 @@ async def test_sync_creates_no_ticket_for_bank_alerts_and_cleanup_ignores_old_on
     out = await support_tickets.cleanup(runtime, agent.id)
     assert out == {"ignored": 1}
     found = await tickets(sessions)
-    assert (found["old"].status, found["t1"].status) == ("ignored", "open")
+    assert (found["old"].status, found["t1"].status) == ("ignored", "review")
