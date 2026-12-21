@@ -354,9 +354,10 @@ def test_a_worker_opens_by_asking_its_setup_questions_before_the_shared_rules():
         assert text.endswith(t.run_rules.rstrip()), t.id
 
 
-def test_the_support_setup_asks_only_two_plain_questions_and_defers_the_rest():
+def test_the_support_setup_asks_only_three_plain_questions_and_defers_the_rest():
     text = catalog.get("support-customer-satisfaction").setup_text
     assert "Is this your customer support mail?" in text and "refund or a replacement" in text
+    assert "Where are the true answers kept" in text and "request_app_connection" in text and "paste" in text
     assert text.count("Ask") + text.count("ask one") <= 3
     assert "only when a task needs it" in text
 
@@ -444,7 +445,7 @@ def test_suggested_apps_are_known_connected_apps_and_only_where_a_skill_names_th
             assert key in APPS, (t.id, key)
     assert by_id["marketing-seo"].suggested_apps == ("google_search_console", "google_analytics")
     assert by_id["marketing-ad-manager"].suggested_apps == ("googleads", "metaads")
-    assert by_id["support-customer-satisfaction"].suggested_apps == ("gmail",)
+    assert by_id["support-customer-satisfaction"].suggested_apps == ("gmail", "github")
     assert by_id["marketing-social-media"].suggested_apps == ()
     # Structured data: it never adds to the worker's instructions.
     assert all(len(t.full_instructions) <= catalog.INSTRUCTIONS_MAX for t in catalog.TEMPLATES)
