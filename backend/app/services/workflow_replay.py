@@ -66,6 +66,13 @@ def check_values(declared: list[dict], given: dict | None) -> dict[str, str]:
     return values
 
 
+def _family(os_name: str) -> str | None:
+    """`windows` or `posix` (macOS and Linux share path rules); None when the recording did not say."""
+    if not os_name:
+        return None
+    return "windows" if os_name.startswith("win") else "posix"
+
+
 def shell_safe(value: str) -> bool:
     return bool(SHELL_SAFE.fullmatch(value))
 
@@ -123,6 +130,14 @@ def plan(
             mode, note = "agent", f"Recorded with {recorded_provider or 'another engine'}, so the tool names may differ."
         if mode == "exact" and step.get("dialect") == "powershell" and host_os != "win32":
             mode, note = "agent", "Written for PowerShell, which this computer does not use."
+        # A recorded path keeps the separator of the computer it came from (`C:\\ws\\a.md`), so a file write or a
+        # command using the workspace folder cannot be repeated exactly where the path rules differ.
+        recorded_family, host_family = _family(recorded_os), _family(host_os)
+        if (
+            mode == "exact" and recorded_family and recorded_family != host_family
+            and (step.get("kind") == "file_write" or "workspace" in tokens_in(step.get("input")))
+        ):
+            mode, note = "agent", "Recorded on a computer with different file path rules, so the agent redoes it for this one."
         if mode == "exact" and step.get("kind") == "shell":
             used = tokens_in(step.get("input")) - {"workspace"}
             if any(not shell_safe(values.get(name, "")) for name in used):

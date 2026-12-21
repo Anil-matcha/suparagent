@@ -147,3 +147,24 @@ def test_agent_steps_are_not_verified_and_their_own_work_is_not_counted_against_
     assert [r["result"] for r in got["steps"]] == ["matched", "agent"] and got["verdict"] == "followed"
     only_agent = wr.compare(wr.plan([step(0, replay="ai")], {}, **BASE), [run("Bash", {"command": "x"})])
     assert only_agent["verdict"] == "unverified"
+
+
+def test_a_file_write_or_workspace_path_recorded_where_path_rules_differ_is_agent_work():
+    write = step(0, name="Write", kind="file_write", inp={"file_path": "{{workspace}}\\{{doc}}", "content": "x"}, dialect=None)
+    cd = step(1, inp={"command": "cd {{workspace}} && make"})
+    plain = step(2, inp={"command": "make build"})
+    on_mac = {**BASE, "workspace": "/Users/a/ws", "host_os": "darwin", "recorded_os": "win32"}
+    got = {p["index"]: p["mode"] for p in wr.plan([write, cd, plain], {"doc": "a.md"}, **on_mac)}
+    assert got == {0: "agent", 1: "agent", 2: "exact"}  # a command with no path in it is unaffected
+    assert "path rules" in wr.plan([write], {"doc": "a.md"}, **on_mac)[0]["note"]
+
+
+def test_macos_and_linux_share_path_rules_and_an_unknown_recording_os_is_not_held_back():
+    write = step(0, name="Write", kind="file_write", inp={"file_path": "{{workspace}}/{{doc}}", "content": "x"}, dialect=None)
+    values = {"doc": "a.md"}
+    assert wr.plan([write], values, **{**BASE, "workspace": "/ws", "host_os": "linux", "recorded_os": "darwin"})[0]["mode"] == "exact"
+    assert wr.plan([write], values, **{**BASE, "host_os": "win32", "recorded_os": "win32"})[0]["mode"] == "exact"
+    assert wr.plan([write], values, **{**BASE, "host_os": "linux", "recorded_os": ""})[0]["mode"] == "exact"
+    assert wr.plan([write], values, **{**BASE, "host_os": "darwin", "recorded_os": "linux"})[0]["mode"] == "exact"
+    assert wr.plan([write], values, **{**BASE, "workspace": "/ws", "host_os": "linux", "recorded_os": "win32"})[0]["mode"] == "agent"
+    assert wr.plan([write], values, **{**BASE, "host_os": "win32", "recorded_os": "linux"})[0]["mode"] == "agent"
