@@ -1594,6 +1594,7 @@ export const api = {
   setTicketPriority: (agentId: number, ticketId: number, priority: TicketPriority | null) =>
     request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/priority`, { method: "PUT", body: JSON.stringify({ priority }) }),
   sendTicketsToReview: (agentId: number) => request<{ moved: number }>(`/agents/${agentId}/tickets/send-to-review`, { method: "POST" }),
+  mergeTicketDuplicates: (agentId: number) => request<{ merged: number }>(`/agents/${agentId}/tickets/merge-duplicates`, { method: "POST" }),
   sortTickets: (agentId: number) => request<TicketSort>(`/agents/${agentId}/tickets/sort`, { method: "POST" }),
   resolveTicket: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/resolve`, { method: "POST" }),
   // Learning from the owner's past replies (BL-174): the opt-in per Gmail account, and the lessons to review.

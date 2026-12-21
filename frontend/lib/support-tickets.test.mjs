@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   accountChoices, accountLabel, autoSortText, sortResultText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
   parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortConfirmText, sortTickets, STATUS_LABEL, syncText,
-  ticketAgents, titleOf, visibleTickets,
+  STATUS_HINT, mergeText, ticketAgents, titleOf, visibleTickets,
 } from './support-tickets.ts';
 
 const ticket = (over = {}) => ({
@@ -101,7 +101,7 @@ test('priority order: urgent first, then the customer who waited longest, unrank
 });
 
 test('every status is always offered, review and Not support included, with neutral names', () => {
-  assert.deepEqual(FILTERS, ['review', 'open', 'waiting', 'resolved', 'ignored']);
+  assert.deepEqual(FILTERS, ['review', 'open', 'attention', 'waiting', 'resolved', 'ignored']);
   assert.equal(STATUS_LABEL.review, 'To review');
   assert.equal(STATUS_LABEL.ignored, 'Not support');
   const parsed = parseTicketList({ agent_id: 4, counts: { review: 3, open: 0, waiting: 0, resolved: 0, ignored: 1 }, tickets: [ticket({ status: 'review', priority: 'urgent', priority_reason: 'Locked out', priority_stale: true })] });
@@ -113,7 +113,7 @@ test('every status is always offered, review and Not support included, with neut
 
 test('counts and lists follow the selected account, and the account filter shows only for more than one account', () => {
   const rows = [ticket({ id: 1, account_id: 'ca_a' }), ticket({ id: 2, account_id: 'ca_b' }), ticket({ id: 3, account_id: 'ca_b', status: 'ignored' })];
-  assert.deepEqual(countsFor(rows, 'ca_b'), { review: 0, open: 1, waiting: 0, resolved: 0, ignored: 1 });
+  assert.deepEqual(countsFor(rows, 'ca_b'), { review: 0, open: 1, attention: 0, waiting: 0, resolved: 0, ignored: 1 });
   assert.equal(countsFor(rows, null).open, 2);
   assert.deepEqual(visibleTickets(rows, 'open', '', 'ca_a').map((t) => t.id), [1]);
   const accounts = [{ id: 'ca_a', label: 'a@x.example', alias: null }, { id: 'ca_b', label: null, alias: 'work' }];
@@ -188,4 +188,23 @@ test('the result of a sort is always said: how many were sorted, or that nothing
   assert.equal(read({ at: 'nonsense' }), null);   // a result this tab cannot read is no result
   assert.equal(read({ sorted: 200 }), null);
   assert.equal(read({ state: 'finished' }), null);
+});
+
+test('the Needs your attention state is a tab with a count, a hint and its own list', () => {
+  assert.ok(FILTERS.includes('attention') && STATUS_LABEL.attention === 'Needs your attention');
+  assert.ok(STATUS_HINT.attention.length > 0 && STATUS_HINT.attention.length < 200);
+  const parsed = parseTicketList({ agent_id: 4, counts: { review: 0, open: 1, attention: 2, waiting: 0, resolved: 0, ignored: 0 }, tickets: [ticket({ id: 7, status: 'attention', summary: 'API usage paused', priority: 'urgent' })] });
+  assert.equal(parsed.counts.attention, 2);
+  assert.equal(parseTicketList(list([])).counts.attention, 0); // an older server sends no attention count
+  assert.equal(parseTicketList({ agent_id: 4, counts: { open: 0, waiting: 0, resolved: 0, attention: -1 }, tickets: [] }), null);
+  const rows = [ticket({ id: 1 }), ticket({ id: 2, status: 'attention' })];
+  assert.equal(countsFor(rows, null).attention, 1);
+  assert.deepEqual(visibleTickets(rows, 'attention', '').map((t) => t.id), [2]);
+  assert.deepEqual(visibleTickets(rows, 'open', '').map((t) => t.id), [1]);
+});
+
+test('the merge result is told in plain words', () => {
+  assert.match(mergeText(0), /No duplicates/);
+  assert.match(mergeText(1), /1 duplicate ticket merged/);
+  assert.match(mergeText(8), /8 duplicate tickets merged/);
 });
