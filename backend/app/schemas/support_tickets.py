@@ -82,6 +82,15 @@ class TicketThread(BaseModel):
 class TicketSettings(BaseModel):
     filter: str
     ignored_senders: list[str]
+    auto_sort: bool = False
+    auto_sort_cap: int = 50
+    auto_sort_used: int = 0
+    last_synced_at: str | None = None
+
+
+class TicketAutoSortRequest(BaseModel):
+    enabled: bool
+    daily_cap: int | None = Field(default=None, ge=1, le=500)
 
 
 class TicketFilterRequest(BaseModel):

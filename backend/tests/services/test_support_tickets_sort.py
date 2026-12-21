@@ -267,7 +267,8 @@ async def test_the_filter_reaches_the_search_and_the_share_still_applies(world, 
     r = rule(50)
     inside, outside = thread_in(r), thread_in(r, False)
     await grant(sessions, agent, {"gmail": {ACCOUNT: entry(50)}})
-    assert await support_tickets.set_filter(runtime, agent.id, "label:support")  == {"filter": "label:support", "ignored_senders": []}
+    found = await support_tickets.set_filter(runtime, agent.id, "label:support")
+    assert (found["filter"], found["ignored_senders"], found["auto_sort"]) == ("label:support", [], False)
     assert (await support_tickets.set_filter(runtime, agent.id, "a) OR (b"))["code"] == "bad_filter"
     mail.rows = [message(inside, 1), message(outside, 2)]
     await support_tickets.sync(runtime, agent.id)

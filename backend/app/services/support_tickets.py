@@ -313,6 +313,11 @@ async def sync(rt, agent_id: int) -> dict | None:
                 result["partial"] = True
             result["accounts"] += 1
             await _apply(db, agent, account, thread_views(rows, owner_address, ignored), result)
+    if result["accounts"]:
+        try:
+            support_settings.mark_synced(agent_id)   # shown as "Last synced"; a settings file problem never fails a sync
+        except OSError:
+            pass
     return result
 
 
@@ -690,20 +695,41 @@ def sort_prompt(tickets: list[SupportTicket]) -> str:
     )
 
 
-async def sort_with_worker(rt, agent_id: int, *, send_turn=None) -> dict | None:
+_SORT_THREADS: dict[int, int | None] = {}   # agent id -> the thread of its latest sort run (None while it is being started)
+
+
+def sort_busy(rt, agent_id: int) -> bool:
+    """True while a sort run for this agent is starting or its turn is still running."""
+    if agent_id not in _SORT_THREADS:
+        return False
+    thread_id = _SORT_THREADS[agent_id]
+    return thread_id is None or rt.is_running(thread_id)
+
+
+async def sort_with_worker(rt, agent_id: int, *, send_turn=None, limit: int | None = None, only_if_idle: bool = False) -> dict | None:
     """Start one headless turn for the worker over up to SORT_CAP tickets waiting for review (newest first).
-    Returns {"thread_id", "count", "batches", "started"}; count 0 starts nothing. None: agent not this owner's."""
+    `limit` lowers that number (the automatic daily cap); `only_if_idle` starts nothing while another sort run for this
+    agent is in progress and answers `busy`. Returns {"thread_id", "count", "batches", "started"}; count 0 starts
+    nothing. None: agent not this owner's."""
     async with rt.session() as db:
         agent = await _agent(db, rt, agent_id)
         if agent is None:
             return None
         rows = list((await db.execute(select(SupportTicket).where(SupportTicket.agent_id == agent_id, SupportTicket.status == "review")
             .order_by(SupportTicket.last_message_at.desc(), SupportTicket.id.desc()).limit(500))).scalars())
-        picked = [t for t in rows if visible(agent, t)][:SORT_CAP]
+        picked = [t for t in rows if visible(agent, t)][:max(0, min(SORT_CAP, limit) if limit is not None else SORT_CAP)]
         prompt = sort_prompt(picked) if picked else ""
     if not picked:
         return {"thread_id": None, "count": 0, "batches": 0, "started": False}
-    thread = await rt.create_thread(agent_id=agent_id, title="Sorting support mail"[:120])
+    if only_if_idle and sort_busy(rt, agent_id):   # no await between this check and the claim below
+        return {"thread_id": None, "count": 0, "batches": 0, "started": False, "busy": True}
+    _SORT_THREADS[agent_id] = None
+    try:
+        thread = await rt.create_thread(agent_id=agent_id, title="Sorting support mail"[:120])
+    except Exception:
+        _SORT_THREADS.pop(agent_id, None)
+        raise
+    _SORT_THREADS[agent_id] = thread.id
     started = False
     try:
         await (send_turn or rt.send_turn)(thread.id, prompt, setup_allowed=False, configuration_allowed=False)
@@ -731,6 +757,14 @@ async def set_filter(rt, agent_id: int, text: str) -> dict | None:
     if cleaned is None:
         return {"error": "That filter is not valid: use one line of at most 200 characters with matching brackets.", "code": "bad_filter"}
     return support_settings.save(agent_id, filter=cleaned)
+
+
+async def set_auto_sort(rt, agent_id: int, enabled: bool, cap: int | None = None) -> dict | None:
+    """The owner's switch 'Sort new mail automatically' (off by default) and its daily cap. Local settings only."""
+    async with rt.session() as db:
+        if await _agent(db, rt, agent_id) is None:
+            return None
+    return support_settings.set_auto_sort(agent_id, enabled, cap)
 
 
 async def ignore_sender(rt, agent_id: int, ticket_id: int) -> dict | None:

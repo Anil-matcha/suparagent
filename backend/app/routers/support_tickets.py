@@ -12,6 +12,7 @@ GET/PUT /api/v1/agents/{id}/tickets/settings             the support mail filter
 POST /api/v1/agents/{id}/tickets/{ticket}/ignore-sender  move this sender's tickets to Not support (local only)
 DELETE /api/v1/agents/{id}/tickets/ignored-senders?sender=  stop ignoring a sender
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
+PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new mail automatically' (off by default) and its daily cap
 POST /api/v1/agents/{id}/tickets/send-to-review          move open tickets back to review
 POST /api/v1/agents/{id}/tickets/sort                    ask the worker to sort the tickets waiting for review
 
@@ -21,7 +22,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMoved, TicketPriorityRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
+from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
 from app.services import support_tickets
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
@@ -107,6 +108,14 @@ async def ticket_thread(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depen
 @router.get("/{agent_id}/tickets/settings", response_model=TicketSettings)
 async def get_ticket_settings(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
     found = await support_tickets.get_settings(rt, agent_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.put("/{agent_id}/tickets/auto-sort", response_model=TicketSettings)
+async def put_auto_sort(agent_id: int, body: TicketAutoSortRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.set_auto_sort(rt, agent_id, body.enabled, body.daily_cap)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return found
