@@ -4,8 +4,10 @@ import {
   BarChart3,
   Bot,
   CalendarCheck2,
+  BookOpen,
   CalendarClock,
   HelpCircle,
+  LifeBuoy,
   LayoutGrid,
   MoreHorizontal,
   Search,
@@ -22,7 +24,9 @@ import { openCommandPalette } from "@/components/shell/CommandPalette";
 import { Menu, MenuItem, MenuSeparator } from "@/components/ui/Menu";
 import { ThemeCycleButton } from "@/components/ui/ThemeToggle";
 import { Tooltip } from "@/components/ui/Tooltip";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { ticketAgents } from "@/lib/support-tickets";
 import { useT } from "@/lib/use-i18n";
 import { useVersionUpdate } from "@/lib/use-version-update";
 
@@ -66,12 +70,25 @@ export function NavRail() {
     return () => window.removeEventListener(ATTENTION_EVENT, handler);
   }, []);
 
+  // Tickets are offered only while at least one agent has Gmail on; checked again when the page changes.
+  const [hasTickets, setHasTickets] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.listAgents(false).then(
+      (list) => { if (alive) setHasTickets(ticketAgents(list).length > 0); },
+      () => { if (alive) setHasTickets(false); },
+    );
+    return () => { alive = false; };
+  }, [pathname]);
+
   const view = searchParams.get("view");
   const isTeamMap = pathname.startsWith("/team-map") || view === "team-map";
   const isWorkflows = view === "workflows";
   const isTasks = pathname.startsWith("/tasks") || view === "planner";
   const isAutomations =
     pathname.startsWith("/automations") || view === "routines" || view === "automations";
+  const isTickets = pathname.startsWith("/tickets");
+  const isKnowledge = pathname.startsWith("/knowledge-base");
   const isApps = pathname.startsWith("/apps");
   const isMarketplace = pathname.startsWith("/marketplace");
   const isDocs = pathname.startsWith("/docs");
@@ -173,6 +190,38 @@ export function NavRail() {
             {automationsAttention > 0 && (
               <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger ring-2 ring-surface" />
             )}
+          </Link>
+        </Tooltip>
+
+        {(hasTickets || isTickets) && (
+          <Tooltip
+            side="right"
+            content="Tickets"
+            description="Support mail as tickets: open, waiting and resolved"
+          >
+            <Link
+              href="/tickets/"
+              aria-label="Tickets"
+              aria-current={isTickets ? "page" : undefined}
+              className={cn(RAIL_ITEM, isTickets && RAIL_ITEM_ACTIVE)}
+            >
+              <LifeBuoy size={17} aria-hidden="true" />
+            </Link>
+          </Tooltip>
+        )}
+
+        <Tooltip
+          side="right"
+          content="Knowledge base"
+          description="What your agents know, and who can read each entry"
+        >
+          <Link
+            href="/knowledge-base/"
+            aria-label="Knowledge base"
+            aria-current={isKnowledge ? "page" : undefined}
+            className={cn(RAIL_ITEM, isKnowledge && RAIL_ITEM_ACTIVE)}
+          >
+            <BookOpen size={17} aria-hidden="true" />
           </Link>
         </Tooltip>
 

@@ -2,6 +2,7 @@
 
 // Below an agent's MEMORY.md editor: its topic notes, the notes proposed from
 // quiet conversations, and the history of changes with Undo (docs/MEMORY.md).
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Agent, type MemoryJournalRow, type MemoryProposal, type TopicDoc, type TopicList } from "@/lib/api";
 import { useT } from "@/lib/use-i18n";
@@ -107,7 +108,12 @@ export function MemoryPanel({
           <BusinessProfileForm key={profileKey} />
         </div>
       )}
-      {tab === "knowledge" && <KnowledgeBasePanel />}
+      {tab === "knowledge" && (
+        <>
+          <Link href="/knowledge-base/" className="text-xs font-medium underline">Open the Knowledge base page</Link>
+          <KnowledgeBasePanel />
+        </>
+      )}
       {tab === "history" && <History agentId={agentId} onError={setError} onUndone={onNotesChanged} />}
     </section>
   );
