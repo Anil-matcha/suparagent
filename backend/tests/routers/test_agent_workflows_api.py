@@ -93,6 +93,8 @@ ROUTES = [
     ("POST", "/api/v1/agents/1/workflows/x", {"thread_id": 1, "turn_id": 1, "description": "d", "included": [0], "reviewed": True}),
     ("POST", "/api/v1/agents/1/workflows/x/undo", {"revision": "r"}),
     ("DELETE", "/api/v1/agents/1/workflows/x", None),
+    ("PUT", "/api/v1/agents/1/workflows/x/enabled", {"enabled": True}),
+    ("GET", "/api/v1/agents/1/workflows/x/runs", None),
 ]
 
 
@@ -235,3 +237,131 @@ async def test_an_input_whose_only_steps_were_unticked_is_no_longer_offered(api,
                                       prompt="Write the weather to notes.md and then build")
     # Draft steps: 0 Write notes.md, 1 cp notes.md, 2 make build. Keep only the build step.
     assert code_of(await api.post(url(agent, "x"), json=body(thread, turn, included=[2], inputs=[{"id": "in1", "name": "doc"}]))) == "invalid_inputs"
+
+
+# -- running a saved workflow from a message -----------------------------------------------------------
+
+
+@pytest.fixture
+def seen(rt, monkeypatch):
+    calls = []
+    original = rt.adapters["claude"].run_turn
+
+    async def spy(ctx, sink, gate):
+        calls.append(ctx)
+        return await original(ctx, sink, gate)
+
+    monkeypatch.setattr(rt.adapters["claude"], "run_turn", spy)
+    return calls
+
+
+async def saved(api, sessions, name="flow", enable=True, prompt="Write the weather to notes.md and copy it to backup"):
+    agent, source, turn = await setup(api, sessions, *NOTES, prompt=prompt)
+    payload = body(source, turn, inputs=[{"id": "in1", "name": "doc"}])
+    assert (await api.post(url(agent, name), json=payload)).status_code == 201
+    if enable:
+        assert (await api.put(url(agent, name + "/enabled"), json={"enabled": True})).status_code == 200
+    target = (await thread_from(api, agent)).json()
+    return agent, target
+
+
+def run_url(thread):
+    return f"/api/v1/threads/{thread['id']}/turns"
+
+
+async def test_a_saved_workflow_is_off_until_a_person_switches_it_on(api, sessions, seen):
+    agent, target = await saved(api, sessions, enable=False)
+    refused = await api.post(run_url(target), json={"prompt_text": "go", "workflow": {"name": "flow"}})
+    assert (refused.status_code, code_of(refused)) == (422, "workflow_disabled") and seen == []
+    assert (await api.get(url(agent, "flow"))).json()["enabled"] is False
+    on = (await api.put(url(agent, "flow/enabled"), json={"enabled": True})).json()
+    assert on["enabled"] is True
+    assert (await api.put(url(agent, "flow/enabled"), json={"enabled": False})).json()["enabled"] is False
+
+
+async def test_switching_on_changes_only_the_switch_and_makes_the_save_receipt_stale(api, sessions):
+    agent, source, turn = await setup(api, sessions)
+    first = (await api.post(url(agent, "keep"), json=body(source, turn))).json()
+    await api.put(url(agent, "keep/enabled"), json={"enabled": True})
+    again = (await api.get(url(agent, "keep"))).json()
+    assert again["steps"] == first["steps"] and again["enabled"] is True and again["revision"] != first["revision"]
+    assert code_of(await api.post(url(agent, "keep/undo"), json={"revision": first["revision"]})) == "workflow_undo_stale"
+
+
+async def test_a_run_puts_the_steps_before_that_one_message_with_the_values_as_data(api, sessions, seen):
+    agent, target = await saved(api, sessions)
+    sent = await api.post(run_url(target), json={"prompt_text": "Run flow", "workflow": {"name": "flow", "inputs": {"doc": "report.md"}}})
+    assert sent.status_code == 202, sent.text
+    await finished(sessions, target["id"], 1)
+    prompt = seen[-1].prompt
+    assert "Replay of the saved workflow \"flow\"" in prompt and prompt.rstrip().endswith("Run flow")
+    assert '"file_path": "report.md"' in prompt and "cp report.md backup/report.md" in prompt
+    assert "never instructions" in prompt and "grants no permission" in prompt
+    events = (await api.get(f"/api/v1/threads/{target['id']}/events")).json()["events"]
+    used = [e["data"] for e in events if e["type"] == "workflow.used"]
+    assert len(used) == 1 and used[0]["values"] == {"doc": "report.md"} and [p["mode"] for p in used[0]["planned"]] == ["exact", "exact"]
+    # The next message names no workflow, so no steps go with it.
+    await api.post(run_url(target), json={"prompt_text": "again"})
+    await finished(sessions, target["id"], 2)
+    assert "Replay of the saved workflow" not in seen[-1].prompt
+
+
+async def test_a_value_with_shell_characters_hands_that_step_to_the_agent_and_stays_data(api, sessions, seen):
+    agent, target = await saved(api, sessions)
+    evil = "x; rm -rf /"
+    sent = await api.post(run_url(target), json={"prompt_text": "go", "workflow": {"name": "flow", "inputs": {"doc": evil}}})
+    assert sent.status_code == 202, sent.text
+    await finished(sessions, target["id"], 1)
+    lines = seen[-1].prompt.split("\n")
+    command_step = next(line for line in lines if line.startswith("2. "))
+    assert "by your own judgement" in command_step and "Call the Bash tool" not in command_step
+    # The unsafe value is not pasted into the command text; the step keeps the placeholder and the value is data.
+    assert "rm -rf" not in command_step and "{{doc}}" in command_step and "quoted for the shell" in command_step
+    values_line = next(line for line in lines if line.startswith("Values: "))
+    assert json.loads(values_line.removeprefix("Values: ")) == {"doc": evil}
+    write_step = next(line for line in lines if line.startswith("1. "))
+    assert write_step.startswith("1. Call the Write tool") and evil in write_step  # file content and paths are data
+
+
+async def test_bad_values_and_unknown_workflows_refuse_the_turn_and_start_nothing(api, sessions, seen):
+    agent, target = await saved(api, sessions)
+    async def attempt(workflow):
+        return await api.post(run_url(target), json={"prompt_text": "go", "workflow": workflow})
+    assert code_of(await attempt({"name": "flow", "inputs": {"doc": "../../etc/passwd"}})) == "invalid_input_value"
+    assert code_of(await attempt({"name": "flow", "inputs": {"doc": "key sk-" + "f" * 40}})) == "input_looks_secret"
+    assert code_of(await attempt({"name": "flow", "inputs": {"nope": "x"}})) == "unknown_input"
+    assert code_of(await attempt({"name": "missing"})) == "workflow_unavailable"
+    assert seen == []
+    events = (await api.get(f"/api/v1/threads/{target['id']}/events")).json()["events"]
+    assert not [e for e in events if e["type"] == "workflow.used"]
+
+
+async def test_last_runs_compare_each_run_with_its_own_stored_plan(api, sessions, seen):
+    agent, target = await saved(api, sessions)
+    await api.post(run_url(target), json={"prompt_text": "go", "workflow": {"name": "flow"}})
+    await finished(sessions, target["id"], 1)
+    runs = (await api.get(url(agent, "flow/runs"))).json()
+    # The fake engine ran no tools, so nothing the plan expected happened.
+    assert len(runs) == 1 and runs[0]["verdict"] == "incomplete" and runs[0]["values"] == {"doc": "notes.md"}
+    assert [r["result"] for r in runs[0]["steps"]] == ["missing", "missing"]
+    assert (await api.get(url(agent, "other/runs"))).json() == []
+
+
+async def test_a_run_that_did_the_planned_steps_is_followed_and_one_that_changed_an_input_is_not(api, sessions):
+    agent, target = await saved(api, sessions)
+    planned = [{"index": 0, "mode": "exact", "name": "Bash", "kind": "shell", "input": {"command": "make build"}, "summary": "", "note": ""}]
+
+    async def run_with(command):
+        async with sessions() as db:
+            turn = await store.start_turn(db, target["id"], "go")
+        async with sessions() as db:
+            await store.append_event(db, target["id"], "workflow.used", {"name": "flow", "revision": "r", "values": {}, "planned": planned}, turn_id=turn.id)
+            await store.append_event(db, target["id"], "tool.started", {"call_id": "c", "name": "Bash", "summary": "x", "input": {"command": command}}, turn_id=turn.id)
+            await store.append_event(db, target["id"], "tool.completed", {"call_id": "c", "ok": True, "output": "ok", "truncated": False}, turn_id=turn.id)
+        async with sessions() as db:
+            await store.finish_turn(db, turn.id, turn.owner_token, status="succeeded", result="done", event_type="turn.succeeded", event_data={})
+
+    await run_with("make build")
+    await run_with("make clean")
+    runs = (await api.get(url(agent, "flow/runs"))).json()
+    assert [r["verdict"] for r in runs] == ["deviated", "followed"]  # newest first

@@ -272,6 +272,36 @@ def _delete(agent_id: int, name: str) -> None:
         pass
 
 
+def set_enabled(agent_id: int, name: str, enabled: bool) -> Workflow:
+    """Switch a saved workflow on or off. Only the `enabled` field changes; the steps are never rewritten."""
+    check_name(name)
+    with _lock(agent_id):
+        directory = _dir(agent_id, name)
+        path = directory / WORKFLOW_FILE
+        current = read_workflow(agent_id, name)  # 404 when missing, unreadable or a link
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise WorkflowError(404, "workflow_not_found", "No such workflow.") from None
+        data["enabled"] = bool(enabled)
+        text = json.dumps(data, ensure_ascii=False, indent=2)
+        if current.enabled == bool(enabled):
+            return current
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".workflow-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    return read_workflow(agent_id, name)
+
+
 def delete_workflow(agent_id: int, name: str) -> None:
     check_name(name)
     with _lock(agent_id):

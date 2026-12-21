@@ -142,6 +142,8 @@ def test_route_policy_is_default_deny():
     # Saved workflows hold recorded tool input: owner only too.
     assert required_scope("GET", "/api/v1/agents/3/workflows") == "admin"
     assert required_scope("POST", "/api/v1/agents/3/workflows/x") == "admin"
+    assert required_scope("PUT", "/api/v1/agents/3/workflows/x/enabled") == "admin"
+    assert required_scope("GET", "/api/v1/agents/3/workflows/x/runs") == "admin"
     assert required_scope("POST", "/api/v1/auth/pairing-codes") == "admin"
     assert required_scope("PUT", "/api/v1/engines/claude/config") == "admin"
     assert required_scope("GET", "/api/v1/some-future-route") == "admin"

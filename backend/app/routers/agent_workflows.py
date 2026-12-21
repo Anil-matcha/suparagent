@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from app.routers.agents import _agent_or_404, get_runtime
 from app.schemas.trace import DraftStep
 from app.services import agent_workflows as workflows
-from app.services import local_claude_runner, workflow_draft
+from app.services import local_claude_runner, workflow_draft, workflow_runs
 from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
@@ -74,6 +74,28 @@ class WorkflowSaveRequest(BaseModel):
     # The offered inputs the person ticked. Nothing becomes an input unless it is listed here.
     inputs: list[InputChoice] = Field(default_factory=list, max_length=32)
     reviewed: bool
+
+
+class WorkflowEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class RunStepResult(BaseModel):
+    index: int
+    result: str
+
+
+class WorkflowRunSummary(BaseModel):
+    thread_id: int
+    turn_id: int | None
+    status: str
+    started_at: datetime | None
+    values: dict
+    revision: str | None
+    # followed | deviated | incomplete | unverified | running: how the run compares with the recording.
+    verdict: str
+    steps: list[RunStepResult]
+    extra: int
 
 
 class WorkflowUndoRequest(BaseModel):
@@ -138,6 +160,34 @@ async def save_workflow(
         return _response(saved)
     except workflows.WorkflowError as exc:
         raise _http(exc) from None
+
+
+@router.put("/{name}/enabled", response_model=WorkflowSummary)
+async def set_enabled(
+    agent_id: int, name: str, payload: WorkflowEnabledRequest, rt: ThreadRuntime = Depends(get_runtime)
+):
+    """Switch a workflow on or off. It is saved off and cannot run until a person switches it on."""
+    await _agent_or_404(rt, agent_id)
+    try:
+        w = workflows.set_enabled(agent_id, name, payload.enabled)
+    except workflows.WorkflowError as exc:
+        raise _http(exc) from None
+    return WorkflowSummary(
+        name=w.name, description=w.description, enabled=w.enabled, source=w.source, quality=w.quality,
+        quality_label=w.quality_label, steps=len(w.steps), bytes=w.bytes, updated_at=w.updated_at,
+    )
+
+
+@router.get("/{name}/runs", response_model=list[WorkflowRunSummary])
+async def list_runs(agent_id: int, name: str, rt: ThreadRuntime = Depends(get_runtime)):
+    """The latest runs of this workflow, newest first, each compared with the recording."""
+    await _agent_or_404(rt, agent_id)
+    try:
+        workflows.check_name(name)
+    except workflows.WorkflowError as exc:
+        raise _http(exc) from None
+    async with rt.session() as db:
+        return await workflow_runs.list_runs(db, owner_id=rt.owner_id, agent_id=agent_id, name=name)
 
 
 @router.post("/{name}/undo", status_code=204)

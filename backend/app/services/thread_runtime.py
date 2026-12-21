@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.core import app_settings
 from app.core.logging import get_logger
 from app.schemas.screen_pick import ScreenPick
+from app.services import workflow_runs
 from app.services import agent_memory, agent_skills, agent_store, attachments, context_compaction, memory_entries, memory_explicit, memory_journal, memory_log, memory_recall, recent_work
 from app.db.models import Room
 from app.db.transactions import begin_write
@@ -763,6 +764,7 @@ class ThreadRuntime:
         approval_timeout: float | None = None,
         attachment_ids: list[str] | None = None,
         skills: list[str] | None = None,
+        workflow: dict | None = None,
         screen_pick: ScreenPick | None = None,
         team_origin: str = "person",
         routine_run_id: int | None = None,
@@ -821,6 +823,9 @@ class ThreadRuntime:
         # Skills the person chose for this message; SkillError (422) when one
         # is unknown or off. They add background to this message only.
         chosen_skills = agent_skills.resolve(thread.agent_id, skills or [])
+        # A saved workflow the person chose to run: WorkflowError (422) when it is unknown or off, ReplayError (422)
+        # for a value that cannot be used. It adds a block of steps to this message and grants no permission.
+        replay_run = workflow_runs.prepare(thread, workflow["name"], workflow.get("inputs")) if workflow is not None else None
         if any(a.kind == "image" for a, _ in attached) and not capabilities_of(adapter).images:
             raise ImagesUnsupported(getattr(adapter, "label", None) or thread.provider)
         if not thread.workspace_path:
@@ -883,6 +888,9 @@ class ThreadRuntime:
                 await store.append_turn_event(
                     db, turn.id, turn.owner_token, "skill.used", {"skills": [s.name for s in chosen_skills]}
                 )
+        if replay_run is not None:
+            async with self.session() as db:
+                await store.append_turn_event(db, turn.id, turn.owner_token, workflow_runs.EVENT, workflow_runs.event_data(replay_run))
         if recall is not None:
             # Shown as the "Recalled" chip; never hidden (docs/MEMORY.md).
             async with self.session() as db:
@@ -948,7 +956,7 @@ class ThreadRuntime:
         ctx = TurnContext(
             thread_id=thread_id,
             turn_id=turn.id,
-            prompt=handoff + agent_skills.prompt_block(chosen_skills) + memory_recall.with_recall(recall, attachments.prompt_with_text_files(speaker_note + prompt_text + screen_text, attached)),
+            prompt=handoff + agent_skills.prompt_block(chosen_skills) + (replay_run.block if replay_run else "") + memory_recall.with_recall(recall, attachments.prompt_with_text_files(speaker_note + prompt_text + screen_text, attached)),
             images=[] if "images" in agent_tools_off else [
                 {"path": str(path), "mime": a.mime, "name": a.name}
                 for a, path in attached

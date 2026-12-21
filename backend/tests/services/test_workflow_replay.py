@@ -56,6 +56,7 @@ def test_a_value_with_shell_characters_never_reaches_a_command_it_hands_the_step
     for value in evil:
         got = wr.plan([step(0, inp={"command": "cat {{doc}}"})], {"doc": value}, **BASE)[0]
         assert got["mode"] == "agent" and "not safe" in got["note"], value
+        assert "{{doc}}" in got["input"]["command"] and value not in got["input"]["command"], value  # never pasted in
     ok = wr.plan([step(0, inp={"command": "cat {{doc}}"})], {"doc": "out/b-2.md"}, **BASE)[0]
     assert ok["mode"] == "exact" and ok["input"] == {"command": "cat out/b-2.md"}
 

@@ -36,6 +36,8 @@ from app.schemas.thread import (
 from app.schemas.trace import TraceResponse, TraceTurn, WorkflowDraft
 from app.services import approval_allowlist, attachments, local_claude_runner, run_trace, workflow_draft
 from app.services.agent_skills import SkillError
+from app.services.agent_workflows import WorkflowError
+from app.services.workflow_replay import ReplayError
 from app.services.attachments import AttachmentError
 from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
@@ -355,6 +357,7 @@ async def send_turn(
         principal = principal_of(request.scope)
         return await rt.send_turn(
             thread_id, payload.prompt_text, attachment_ids=payload.attachment_ids, skills=payload.skills,
+            workflow=payload.workflow.model_dump() if payload.workflow else None,
             screen_pick=payload.screen_pick,
             configuration_allowed=principal is None or principal.is_admin,
             setup_allowed=_setup_allowed(principal),
@@ -363,6 +366,8 @@ async def send_turn(
             person_is_owner=principal is None or principal.person_id is None or principal.role == "owner",
         )
     except SkillError as error:
+        raise _error(error.status, error.code, error.message)
+    except (WorkflowError, ReplayError) as error:
         raise _error(error.status, error.code, error.message)
     except AttachmentError as error:
         raise _error(error.status, error.code, error.message)

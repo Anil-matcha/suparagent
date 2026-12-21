@@ -129,10 +129,14 @@ def plan(
                 mode, note = "agent", "A value has characters that are not safe to put into a command, so the agent writes the command."
         if mode == "exact" and workspace == "" and "workspace" in tokens_in(step.get("input")):
             mode, note = "agent", "This conversation has no workspace folder to put in the command."
+        # An exact step carries the filled-in input. An agent step keeps `{{name}}` where a value goes, so a
+        # value that is not safe in a command is never pasted into command text the agent might run as it is;
+        # the value is only in the Values line, as data.
+        fill = mapping if mode == "exact" else ({"workspace": workspace} if workspace else {})
         out.append({
             "index": step["index"], "mode": mode, "name": step.get("name"), "kind": step.get("kind"),
-            "input": substitute(step.get("input"), mapping),
-            "summary": substitute(step.get("summary") or step.get("name") or "", mapping),
+            "input": substitute(step.get("input"), fill),
+            "summary": substitute(step.get("summary") or step.get("name") or "", fill),
             "note": note,
         })
     return out
@@ -163,6 +167,8 @@ def prompt_block(name: str, description: str, steps: list[dict], values: dict[st
                 + json.dumps(step["summary"], ensure_ascii=False)
                 + (f" Input as recorded: {json.dumps(step['input'], ensure_ascii=False)[:STEP_INPUT_CHARS]}" if step["input"] else "")
                 + (f" Note: {step['note']}" if step["note"] else "")
+                + (" A {{name}} in the input stands for that value in Values: write it into the command safely, quoted for the shell."
+                   if tokens_in(step["input"]) - {"workspace"} else "")
             )
     return "\n".join(lines) + "\n\n"
 
