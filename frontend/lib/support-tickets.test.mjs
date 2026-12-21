@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  accountChoices, accountLabel, autoSortText, sortResultText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  accountChoices, accountLabel, autoSortText, sortResultText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
   parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortConfirmText, sortTickets, STATUS_LABEL, syncText,
-  STATUS_HINT, mergeText, ticketAgents, titleOf, visibleTickets,
+  STATUS_HINT, ticketAgents, titleOf, visibleTickets,
+  chipStatuses, relativeAge, syncedShort, contextPrefix, withContext, displayPrompt, examplePrompts, parseReceipts, freshReceipt, receiptText, undoResultText, chatLines,
+  EXAMPLES_QUEUE, EXAMPLES_TICKET,
 } from './support-tickets.ts';
 
 const ticket = (over = {}) => ({
@@ -76,14 +78,12 @@ test('only agents with Gmail on are offered', () => {
   assert.deepEqual(ticketAgents(agents).map((a) => a.id), [1, 5]);
 });
 
-test('refresh and clean-up texts', () => {
+test('refresh texts', () => {
   const now = 10_000_000_000;
   assert.equal(refreshedText(null, now), 'Not refreshed yet');
   assert.equal(refreshedText(now - 30_000, now), 'Last refreshed just now');
   assert.equal(refreshedText(now - 5 * 60_000, now), 'Last refreshed 5 minutes ago');
   assert.equal(refreshedText(now - 3 * 3_600_000, now), 'Last refreshed 3 hours ago');
-  assert.match(cleanupText(0), /Nothing to clean up/);
-  assert.equal(cleanupText(1), '1 ticket from automated senders moved to Not support.');
 });
 
 const ranked = (id, priority, at, over = {}) => ticket({ id, priority, last_message_at: at, ...over });
@@ -139,7 +139,7 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, last_sort: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, last_sort: null, chat_thread_id: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -203,8 +203,84 @@ test('the Needs your attention state is a tab with a count, a hint and its own l
   assert.deepEqual(visibleTickets(rows, 'open', '').map((t) => t.id), [1]);
 });
 
-test('the merge result is told in plain words', () => {
-  assert.match(mergeText(0), /No duplicates/);
-  assert.match(mergeText(1), /1 duplicate ticket merged/);
-  assert.match(mergeText(8), /8 duplicate tickets merged/);
+const zero = { review: 0, open: 0, attention: 0, waiting: 0, resolved: 0, ignored: 0 };
+
+test('the Tickets conversation id is kept only when it is a positive whole number', () => {
+  const base = { filter: '', ignored_senders: [] };
+  assert.equal(parseTicketSettings({ ...base, chat_thread_id: 9 }).chat_thread_id, 9);
+  for (const bad of [0, -1, 1.5, '9', null]) assert.equal(parseTicketSettings({ ...base, chat_thread_id: bad }).chat_thread_id, null);
+});
+
+test('the chip row hides empty states except Open and Not support, Needs attention first', () => {
+  assert.deepEqual(chipStatuses(zero, 'open'), ['open', 'ignored']);
+  assert.deepEqual(chipStatuses({ ...zero, review: 3, attention: 1, resolved: 2 }, 'open'), ['attention', 'open', 'review', 'resolved', 'ignored']);
+  assert.deepEqual(chipStatuses(zero, 'waiting'), ['open', 'waiting', 'ignored']); // the selected one stays visible
+});
+
+test('ages and the synced line are short', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  assert.equal(relativeAge(null, now), '');
+  assert.equal(relativeAge('nonsense', now), '');
+  assert.equal(relativeAge('2026-12-01T11:59:40Z', now), 'now');
+  assert.equal(relativeAge('2026-12-01T11:54:00Z', now), '6 min');
+  assert.equal(relativeAge('2026-12-01T09:00:00Z', now), '3 h');
+  assert.equal(relativeAge('2026-11-28T12:00:00Z', now), '3 d');
+  assert.equal(syncedShort(null, now), 'not synced yet');
+  assert.equal(syncedShort(now - 6 * 60_000, now), 'synced 6 min ago');
+  assert.equal(syncedShort(now - 5_000, now), 'synced just now');
+});
+
+test('a message sent with a ticket open carries its id, account and subject; without one it is queue-wide', () => {
+  const t = { id: 12, subject: 'Refund   please\nnow' };
+  assert.equal(contextPrefix(t, 'me@shop.com'), '[Ticket #12 · me@shop.com · Refund please now]\n');
+  assert.equal(withContext('resolve it', t, null), '[Ticket #12 · Refund please now]\nresolve it');
+  assert.equal(withContext('show urgent', null, 'x'), 'show urgent');
+  assert.equal(contextPrefix({ id: 3, subject: null }, null), '[Ticket #3 · no subject]\n');
+  assert.ok(contextPrefix({ id: 3, subject: 'x'.repeat(500) }, null).length < 120);
+});
+
+test('the stored prompt is shown as what the owner typed', () => {
+  const stored = "This is the owner's Tickets conversation...\n\nOwner's message:\n[Ticket #12 · a · Hi]\nresolve it";
+  assert.equal(displayPrompt(stored), '[Ticket #12 · a · Hi] resolve it');
+  assert.equal(displayPrompt('show urgent'), 'show urgent');
+});
+
+test('the empty chat box offers example prompts for the queue or the open ticket', () => {
+  assert.equal(examplePrompts(false), EXAMPLES_QUEUE);
+  assert.equal(examplePrompts(true), EXAMPLES_TICKET);
+  assert.ok(EXAMPLES_QUEUE.length >= 3 && EXAMPLES_TICKET.length >= 3);
+});
+
+test('receipts are parsed strictly and told with an undo hint', () => {
+  const good = { receipts: [{ id: 'abc', at: '2026-12-01T10:00:00+00:00', by: 'agent', text: '3 tickets moved to resolved', tickets: 3, undoable: true, undone: false, old: 'SECRET' }] };
+  const parsed = parseReceipts(good);
+  assert.equal(parsed.length, 1);
+  assert.equal(JSON.stringify(parsed).includes('SECRET'), false);
+  for (const bad of [null, {}, { receipts: 'x' }, { receipts: [null] }, { receipts: [{ id: '', text: 'x', tickets: 1 }] }, { receipts: [{ id: 'a', text: 'x', tickets: -1 }] }]) assert.equal(parseReceipts(bad), null);
+  assert.equal(receiptText(parsed[0]), '3 tickets moved to resolved.');
+  assert.equal(receiptText({ ...parsed[0], undoable: false }), '3 tickets moved to resolved. This cannot be undone.');
+  assert.equal(receiptText({ ...parsed[0], undone: true }), 'Undone: 3 tickets moved to resolved.');
+  const since = Date.parse('2026-12-01T10:00:01Z');
+  assert.equal(freshReceipt(parsed, since)?.id, 'abc');
+  assert.equal(freshReceipt(parsed, since + 60_000), null);
+  assert.equal(undoResultText({ restored: 2, skipped: [] }), 'Undone: 2 tickets put back.');
+  assert.match(undoResultText({ restored: 1, skipped: [{ id: 5, reason: 'x' }] }), /1 ticket put back.*1 ticket skipped/);
+  assert.match(undoResultText({ restored: 0, skipped: [{ id: 5, reason: 'x' }] }), /Nothing was undone/);
+});
+
+test('the last turns become chat lines', () => {
+  const turn = (n, status, result, error = null) => ({ prompt_text: `m${n}`, status, result, error });
+  const lines = chatLines([turn(1, 'succeeded', 'a'), turn(2, 'succeeded', 'b'), turn(3, 'running', ''), turn(4, 'failed', null, 'boom')], 3);
+  assert.deepEqual(lines.map((l) => `${l.who}:${l.text}`), ['you:m2', 'agent:b', 'you:m3', 'agent:', 'you:m4', 'agent:boom']);
+  assert.equal(lines[3].running, true);
+  assert.equal(lines[5].failed, true);
+});
+
+test('the Tickets tab has no per-ticket action buttons any more: it is a viewer plus a chat box', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../components/tickets/AgentTicketsTab.tsx', import.meta.url), 'utf8');
+  for (const gone of ['Chat about this ticket', 'Resolve with', 'Waiting on customer</button>', 'Move to', 'all from this sender', 'Merge duplicates', 'Clean up', 'Send all open to review', 'Save limit', 'setTicketPriority']) {
+    assert.equal(source.includes(gone), false, gone);
+  }
+  assert.ok(source.includes('TicketsChatBox') && source.includes('Tickets settings') && source.includes('Stop ignoring'));
 });

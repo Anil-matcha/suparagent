@@ -11,7 +11,7 @@ import type { AppEventConfig, AppEventStatus, GenericAppEventConfig } from "./ap
 import type { ShadowReport } from "./shadow-report";
 import type { FeedbackBody, FeedbackResult, ShareSuggestion } from "./shadow-feedback";
 import type { UndoResult, WorkerLabels } from "./worker-labels";
-import type { Ticket, TicketChat, TicketList, TicketPriority, TicketSettings, TicketSort, TicketStatus, TicketSyncResult, TicketThread } from "./support-tickets";
+import type { Ticket, TicketChat, TicketList, TicketSettings, TicketSort, TicketSyncResult, TicketThread } from "./support-tickets";
 import type { KnowledgeDraft, KnowledgeEntry, KnowledgeList } from "./knowledge-base";
 import type { AccountUpdate, ForgetResult, HistoryAccount, HistoryLearning, Lesson, Lessons } from "./history-learning";
 import type { MarketplaceCatalog, MarketplaceConnection, MarketplaceSection, MarketplaceTool } from "./marketplace";
@@ -1580,23 +1580,18 @@ export const api = {
   // Support tickets (BL-196): Gmail threads with a status kept in Open Dots only, and a chat about each one.
   getTickets: (agentId: number) => request<TicketListResponse>(`/agents/${agentId}/tickets`),
   syncTickets: (agentId: number) => request<TicketSyncResponse>(`/agents/${agentId}/tickets/sync`, { method: "POST" }),
-  cleanupTickets: (agentId: number) => request<{ ignored: number }>(`/agents/${agentId}/tickets/cleanup`, { method: "POST" }),
-  setTicketStatus: (agentId: number, ticketId: number, status: TicketStatus, summary?: string) =>
-    request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/status`, { method: "PUT", body: JSON.stringify(summary === undefined ? { status } : { status, summary }) }),
-  openTicketChat: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/chat`, { method: "POST" }),
   getTicketThread: (agentId: number, ticketId: number) => request<TicketThread>(`/agents/${agentId}/tickets/${ticketId}/thread`),
   getTicketSettings: (agentId: number) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`),
   setTicketFilter: (agentId: number, filter: string) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`, { method: "PUT", body: JSON.stringify({ filter }) }),
   setTicketAutoSort: (agentId: number, enabled: boolean, dailyCap?: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sort`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
-  ignoreTicketSender: (agentId: number, ticketId: number) => request<{ sender: string; ignored: number }>(`/agents/${agentId}/tickets/${ticketId}/ignore-sender`, { method: "POST" }),
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
-  setTicketPriority: (agentId: number, ticketId: number, priority: TicketPriority | null) =>
-    request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/priority`, { method: "PUT", body: JSON.stringify({ priority }) }),
-  sendTicketsToReview: (agentId: number) => request<{ moved: number }>(`/agents/${agentId}/tickets/send-to-review`, { method: "POST" }),
-  mergeTicketDuplicates: (agentId: number) => request<{ merged: number }>(`/agents/${agentId}/tickets/merge-duplicates`, { method: "POST" }),
+  // The chat box of the Tickets tab: one message to the agent's single Tickets conversation (created on first use).
+  ticketsChat: (agentId: number, message: string) => request<TicketChatResponse>(`/agents/${agentId}/tickets/chat`, { method: "POST", body: JSON.stringify({ message }) }),
+  getTicketReceipts: (agentId: number) => request<unknown>(`/agents/${agentId}/tickets/receipts`),
+  undoTicketReceipt: (agentId: number, receiptId: string) =>
+    request<{ restored: number; skipped: { id: number; reason: string }[] }>(`/agents/${agentId}/tickets/receipts/${encodeURIComponent(receiptId)}/undo`, { method: "POST" }),
   sortTickets: (agentId: number) => request<TicketSort>(`/agents/${agentId}/tickets/sort`, { method: "POST" }),
-  resolveTicket: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/resolve`, { method: "POST" }),
   // Learning from the owner's past replies (BL-174): the opt-in per Gmail account, and the lessons to review.
   getHistoryLearning: (agentId: number) => request<HistoryLearningResponse>(`/agents/${agentId}/history-learning`),
   updateHistoryLearning: (agentId: number, accountId: string, body: AccountUpdate) =>

@@ -34,6 +34,7 @@ export type TicketSettings = {
   filter: string; ignored_senders: string[];
   auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
   last_sort: TicketSortResult | null;
+  chat_thread_id: number | null; // the agent's one Tickets conversation, once it has started
 };
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
@@ -129,6 +130,7 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200),
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
     last_sort: parseSortResult(r.last_sort),
+    chat_thread_id: typeof r.chat_thread_id === "number" && Number.isInteger(r.chat_thread_id) && r.chat_thread_id > 0 ? r.chat_thread_id : null,
   };
 }
 
@@ -279,10 +281,104 @@ export function autoSortText(settings: TicketSettings, review: number): string {
   return `Automatic sorting is on: ${settings.auto_sort_used} of ${plural(settings.auto_sort_cap, "thread")} sorted today` + (left === 0 ? "; new mail waits in To review until tomorrow." : ".");
 }
 
-export function mergeText(merged: number): string {
-  return merged === 0 ? "No duplicates found: no email appears twice across your accounts." : `${plural(merged, "duplicate ticket")} merged into the ticket that was further along.`;
+// -- the chat box and the header chips -------------------------------------------------------------------------------------
+
+// The status chips in one row: the ones with tickets, plus Open and Not support always. Needs-attention first.
+export const CHIP_ORDER: TicketStatus[] = ["attention", "open", "waiting", "review", "resolved", "ignored"];
+export function chipStatuses(counts: TicketCounts, selected: TicketStatus): TicketStatus[] {
+  return CHIP_ORDER.filter((s) => counts[s] > 0 || s === "open" || s === "ignored" || s === selected);
 }
 
-export function cleanupText(ignored: number): string {
-  return ignored === 0 ? "Nothing to clean up: no tickets from automated senders." : `${plural(ignored, "ticket")} from automated senders moved to Not support.`;
+// "6 min ago" style age of a ticket's last message; empty when there is none.
+export function relativeAge(iso: string | null, now: number): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(at)) return "";
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return days < 60 ? `${days} d` : `${Math.floor(days / 30)} mo`;
 }
+
+// "synced 6 min ago" for the small line next to the refresh icon.
+export function syncedShort(at: number | null, now: number): string {
+  if (at === null) return "not synced yet";
+  const age = relativeAge(new Date(at).toISOString(), now);
+  return age === "now" ? "synced just now" : `synced ${age} ago`;
+}
+
+// The line put before a chat message sent while a ticket is open, so the agent knows which ticket "it" is.
+export function contextPrefix(ticket: Pick<Ticket, "id" | "subject">, accountLabel: string | null): string {
+  const subject = (ticket.subject ?? "no subject").replace(/\s+/g, " ").slice(0, 80);
+  return `[Ticket #${ticket.id}${accountLabel ? ` · ${accountLabel}` : ""} · ${subject}]\n`;
+}
+export const withContext = (message: string, ticket: Pick<Ticket, "id" | "subject"> | null, accountLabel: string | null): string =>
+  ticket ? contextPrefix(ticket, accountLabel) + message : message;
+
+// What the owner typed, taken back out of the prompt text the server stored (the starter and the ticket line are not shown).
+export function displayPrompt(prompt: string): string {
+  const mark = "Owner's message:\n";
+  const at = prompt.lastIndexOf(mark);
+  const body = at >= 0 ? prompt.slice(at + mark.length) : prompt;
+  return body.replace(/^\[Ticket #\d+[^\]\n]*\]\n/, (m) => m.replace(/\n$/, " ")).trim();
+}
+
+export const EXAMPLES_QUEUE = [
+  "Show me the urgent tickets",
+  "Resolve all the receipts and notifications",
+  "Ignore everything from this sender",
+  "Which tickets have waited the longest?",
+];
+export const EXAMPLES_TICKET = [
+  "Resolve this: refunded and replied",
+  "Make this urgent",
+  "Waiting on the customer",
+  "Draft a reply",
+];
+export const examplePrompts = (ticketOpen: boolean): string[] => (ticketOpen ? EXAMPLES_TICKET : EXAMPLES_QUEUE);
+
+export type TicketReceipt = { id: string; at: string | null; by: string | null; text: string; tickets: number; undoable: boolean; undone: boolean };
+
+export function parseReceipts(raw: unknown): TicketReceipt[] | null {
+  if (typeof raw !== "object" || raw === null || !Array.isArray((raw as Record<string, unknown>).receipts)) return null;
+  const out: TicketReceipt[] = [];
+  for (const item of (raw as { receipts: unknown[] }).receipts.slice(0, 50)) {
+    if (typeof item !== "object" || item === null) return null;
+    const r = item as Record<string, unknown>;
+    if (typeof r.id !== "string" || !r.id || typeof r.text !== "string" || !count(r.tickets)) return null;
+    out.push({ id: r.id.slice(0, 40), at: text(r.at, 64), by: text(r.by, 20), text: r.text.slice(0, 300), tickets: r.tickets, undoable: r.undoable === true, undone: r.undone === true });
+  }
+  return out;
+}
+
+// The receipt line shown after a change made by chat: the newest receipt made after `since` (epoch ms) (an undone one is shown as such).
+export function freshReceipt(receipts: TicketReceipt[], since: number): TicketReceipt | null {
+  return receipts.find((r) => r.at !== null && Date.parse(r.at) >= since - 2000) ?? null;
+}
+export function receiptText(receipt: TicketReceipt): string {
+  if (receipt.undone) return `Undone: ${receipt.text}.`;
+  return `${receipt.text.replace(/^./, (c) => c.toUpperCase())}.` + (receipt.undoable ? "" : " This cannot be undone.");
+}
+export function undoResultText(result: { restored: number; skipped: { id: number; reason: string }[] }): string {
+  const skipped = result.skipped.length;
+  if (result.restored === 0) return skipped > 0 ? "Nothing was undone: those tickets changed again since." : "Nothing to undo.";
+  return `Undone: ${plural(result.restored, "ticket")} put back.` + (skipped > 0 ? ` ${plural(skipped, "ticket")} skipped because they changed again.` : "");
+}
+
+// The last few turns of the Tickets conversation, as the owner and the agent said them (what the server stored per turn).
+export type ChatLine = { who: "you" | "agent"; text: string; running?: boolean; failed?: boolean };
+export function chatLines(turns: { prompt_text: string; status: string; result: string | null; error: string | null }[], keep = 3): ChatLine[] {
+  const lines: ChatLine[] = [];
+  for (const t of turns.slice(-keep)) {
+    lines.push({ who: "you", text: displayPrompt(t.prompt_text) });
+    if (t.status === "running") lines.push({ who: "agent", text: t.result ?? "", running: true });
+    else if (t.status === "succeeded") lines.push({ who: "agent", text: t.result ?? "" });
+    else lines.push({ who: "agent", text: t.error ?? "The agent could not finish this.", failed: true });
+  }
+  return lines;
+}
+
+// A transient status line (a sync or sort result) lasts this long unless the owner dismisses it first.
+export const STATUS_LINE_MS = 10_000;
