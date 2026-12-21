@@ -11,6 +11,7 @@ import type { AppEventConfig, AppEventStatus, GenericAppEventConfig } from "./ap
 import type { ShadowReport } from "./shadow-report";
 import type { FeedbackBody, FeedbackResult, ShareSuggestion } from "./shadow-feedback";
 import type { UndoResult, WorkerLabels } from "./worker-labels";
+import type { KnowledgeDraft, KnowledgeEntry, KnowledgeList } from "./knowledge-base";
 import type { AccountUpdate, ForgetResult, HistoryAccount, HistoryLearning, Lesson, Lessons } from "./history-learning";
 import type { MarketplaceCatalog, MarketplaceConnection, MarketplaceSection, MarketplaceTool } from "./marketplace";
 import type { CustomMcpConnection, CustomMcpDraft, CustomMcpTool } from "./custom-mcp";
@@ -1966,6 +1967,14 @@ export const api = {
 
   saveMemorySettings: (change: Partial<MemorySettings>) =>
     request<MemorySettings>("/memory/settings", { method: "PUT", body: JSON.stringify(change) }),
+
+  // The shared knowledge base: entries the owner writes and chooses which agents may read (BL-197).
+  knowledgeBase: () => request<KnowledgeList>("/knowledge-base"),
+  addKnowledgeEntry: (draft: KnowledgeDraft) =>
+    request<KnowledgeEntry>("/knowledge-base", { method: "POST", body: JSON.stringify(draft) }),
+  saveKnowledgeEntry: (id: number, draft: KnowledgeDraft) =>
+    request<KnowledgeEntry>(`/knowledge-base/${id}`, { method: "PUT", body: JSON.stringify(draft) }),
+  deleteKnowledgeEntry: (id: number) => request<void>(`/knowledge-base/${id}`, { method: "DELETE" }),
 
   businessProfile: () => request<BusinessProfile>("/business-profile"),
 
