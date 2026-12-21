@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Recorded runs (experimental, off by default): **Steps** in the workspace panel shows the tool calls of an answer, and a **Recording · N steps** pill shows while the agent works. With **Settings → General → Recorded runs** on, **Save as recorded run** turns an answer's steps into a saved recorded run (switched off, with optional input blanks and Undo), and **Steps → Recorded runs** switches one on and asks the agent to repeat it with new values. A repeat is a guided turn: every action still asks for approval and the result is compared with the recording (followed, deviated, incomplete or unverified). Tried on a few small tasks, mostly with Claude. See [docs/RECORDED_RUNS.md](docs/RECORDED_RUNS.md).
+
 ## 0.8.15 - 2026-12-19
 
 Desktop 0.8.15 adds the Chrome extension, an outward MCP server and Point and ask. Installed apps pick it up from Settings → App updates.
