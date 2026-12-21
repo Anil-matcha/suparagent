@@ -96,3 +96,17 @@ def test_the_step_summary_shows_the_workspace_placeholder_too_and_inputs_are_off
                        thread=NS(id=7, provider="claude"), workspaces=[WS], host_os="win32")
     assert d["steps"][0]["summary"].startswith("cd " + wd.WORKSPACE_TOKEN)
     assert [(i["example"], i["steps"]) for i in d["inputs"]] == [("notes.md", [0]), ("b.md", [0])]
+
+
+def with_approval(status):
+    events = calls(("Bash", {"command": "make build"}, "ok", True))
+    events.insert(1, ev(2, "approval.requested", {"approval_id": "a1", "tool": "Bash", "input": {"command": "make build"}}))
+    events.insert(2, ev(3, "approval.resolved", {"approval_id": "a1", "status": status}))
+    return events
+
+
+def test_an_approved_step_gives_no_warning_but_a_denied_or_expired_one_does():
+    # "allowed" is the word the approval broker stores when a person (or a saved rule) says yes.
+    assert not any("approved" in w for w in draft(with_approval("allowed"))["warnings"])
+    for status in ("denied", "expired", "cancelled"):
+        assert any("not approved" in w for w in draft(with_approval(status))["warnings"]), status

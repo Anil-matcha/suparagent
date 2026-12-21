@@ -28,6 +28,8 @@ OUTCOME_CHARS = 300
 WORKSPACE_TOKEN = "{{workspace}}"
 _LEFT_OUT = ("skip", "unrecorded")
 _REDACTED = "[redacted]"
+# How an approval can end other than with a person (or a saved rule) allowing it.
+_NOT_APPROVED = frozenset({"denied", "expired", "cancelled", "pending"})
 
 
 def _path_pattern(path: str) -> re.Pattern | None:
@@ -109,7 +111,7 @@ def build_draft(
         warnings.append("The turn had more steps than the draft keeps; later steps are missing.")
     if any(s["replay_reason"] == "secret_removed" for s in steps):
         warnings.append("A secret was removed from a step, so that step is handed to the agent.")
-    if any(s["approval"] not in (None, "approved") for s in steps):
+    if any(s["approval"] in _NOT_APPROVED for s in steps):
         warnings.append("Some steps were not approved when they ran. Every replayed step asks again.")
     offered = workflow_inputs.offer(redact_secrets(turn.prompt_text or "")[0], steps)
     return {
