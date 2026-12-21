@@ -1553,6 +1553,10 @@ export const api = {
   saveComposioKey: (apiKey: string) => request<ComposioStatus>("/integrations/composio/key", { method: "PUT", body: JSON.stringify({ api_key: apiKey }) }),
   deleteComposioKey: () => request<void>("/integrations/composio/key", { method: "DELETE" }),
   listComposioAccounts: () => request<ComposioAccount[]>("/integrations/composio/accounts"),
+  // Which allowed account an agent uses for each app when a call names none.
+  getComposioDefaults: (agentId: number) => request<Record<string, string>>(`/integrations/composio/defaults/${agentId}`),
+  setComposioDefault: (agentId: number, app: string, accountId: string | null) =>
+    request<void>("/integrations/composio/defaults", { method: "PUT", body: JSON.stringify({ agent_id: agentId, app, account_id: accountId }) }),
   // A support worker's shadow-mode comparison (numbers and thread ids only). `refresh` asks the server to recompute; it may answer 429.
   getShadowReport: (agentId: number, options: { days?: number; refresh?: boolean } = {}) =>
     request<ShadowReportResponse>(`/agents/${agentId}/shadow-report?days=${options.days ?? 28}&refresh=${options.refresh ? "true" : "false"}`),

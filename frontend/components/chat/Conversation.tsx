@@ -44,6 +44,8 @@ import { NeedsYouCard } from "./NeedsYouCard";
 import { RoutineChangeCard } from "./RoutineChangeCard";
 import { SkillChangeCard } from "./SkillChangeCard";
 import { AppConnectionCard } from "./AppConnectionCard";
+import { SettingRequestCard } from "./SettingRequestCard";
+import { useInterfaceMode } from "@/lib/use-interface-mode";
 import { AutoContinueNote } from "./AutoContinueNote";
 import { CheckBackCard } from "./CheckBackCard";
 import { PageCard } from "./PageCard";
@@ -165,6 +167,7 @@ export function Conversation({
   undoneRules?: number[];
   onUndo?: (ruleId: number) => void;
 }) {
+  const interfaceMode = useInterfaceMode();
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
@@ -355,6 +358,9 @@ export function Conversation({
                 case "routine_change":
                   node = <RoutineChangeCard key={item.key} item={item} />;
                   break;
+                case "setting_request":
+                  node = <SettingRequestCard key={item.key} item={item} threadId={threadId} onContinue={onReactionReply} sendDisabled={sendingReactionReplyDisabled} />;
+                  break;
                 case "app_connection":
                   node = <AppConnectionCard key={item.key} item={item} threadId={threadId} onContinue={onReactionReply} sendDisabled={sendingReactionReplyDisabled} />;
                   break;
@@ -421,6 +427,7 @@ export function Conversation({
                   node = <ToolStep key={item.key} item={item} />;
                   break;
                 case "approval":
+                  if (interfaceMode === "simple" && item.status === "allowed" && !remembered[item.approvalId]) break; // a record of a step already allowed: Advanced only (a saved "always allow" keeps its Undo)
                   node = (
                     <ApprovalCard
                       key={item.key}

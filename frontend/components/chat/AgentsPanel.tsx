@@ -909,7 +909,7 @@ export function AgentsPanel({
             <ReviewStep
               draft={draft}
               note={wizardNote}
-              engineLabel={engines.find((engine) => engine.id === draft.provider)?.label ?? "the engine"}
+              engines={engines}
               admin={admin}
               appAccounts={appAccounts}
               templateApp={fromTemplate?.template.primary_app ?? null}
@@ -917,6 +917,7 @@ export function AgentsPanel({
               busy={busy}
               error={error}
               onChange={(change) => setDraft({ ...draft, ...change })}
+              onEngine={(provider, model, effort) => setDraft({ ...draft, provider, model, effort, approval_mode: approvalModesForProvider(provider).some((mode) => mode.value === draft.approval_mode) ? draft.approval_mode : "ask" })}
               onUseApp={(useApp) => fromTemplate && setFromTemplate({ ...fromTemplate, useApp })}
               onBack={backToDescribe}
               onAdvanced={() => { setEditorSection("basics"); setStage("advanced"); }}
@@ -1225,6 +1226,7 @@ export function AgentsPanel({
                   {canEditConnectedApps && (
                     <TabPanel value="apps" className="space-y-3">
                       <ConnectedAppsSection
+                        agentId={draft.id}
                         appAccounts={appAccounts}
                         connectorScopes={draft.connector_scopes}
                         connectorAccountScopes={draft.connector_account_scopes}
