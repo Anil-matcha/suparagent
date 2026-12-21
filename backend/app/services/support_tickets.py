@@ -1,0 +1,387 @@
+"""Support tickets: the Customer support worker's mail threads with a status the owner can work with (BL-196).
+
+A ticket is a VIEW over a Gmail thread plus a small local record (`support_ticket`). The status, `open`, `waiting` (on
+the customer) or `resolved`, lives only in Open Dots. Nothing here ever writes to Gmail: no archive, no read mark, no
+label. The owner's mailbox is exactly as it was.
+
+  sync()    reads recent mail through the same door every Gmail call uses (composio_service.run_tool), so the agent's
+            share of the mailbox (BL-172) applies: a thread outside it is never read and so never becomes a ticket;
+  decide()  the pure rule that moves a ticket between statuses when mail arrives (see its docstring);
+  list_tickets() / set_status() / open_chat() / resolve_chat()   what the owner's screen uses; every one of them checks the
+            agent's CURRENT share and Gmail grant again, so lowering the share hides tickets at once;
+  close_from_tool()   the agent's `support_ticket_close` tool: resolve one ticket and store the summary the agent wrote.
+
+Sending stays under the existing approval rules; none of this sends mail.
+"""
+import asyncio
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from app import composio_tools, gmail_share
+from app.db.models import Agent, SupportTicket, Thread
+from app.db.models.support_ticket import TICKET_STATUSES
+from app.db.transactions import begin_write
+from app.services import agent_memory, composio_bridge, composio_service
+from app.services.shadow_report import address_of, when_of
+
+MAX_SUMMARY = 600
+MAX_SUBJECT = 200
+SYNC_QUERY = "newer_than:30d -in:drafts"
+SYNC_PAGES = 3                    # at most this many pages of 30 messages per account per sync
+SYNC_BUDGET_SECONDS = 20
+SKIP_LABELS = frozenset({"SPAM", "TRASH", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"})
+_clock = time.monotonic
+
+NOT_FOUND = {"error": "No such ticket.", "code": "ticket_not_found"}
+
+
+@dataclass(frozen=True)
+class ThreadView:
+    """What one Gmail thread looks like to the ticket rule."""
+    last_at: datetime
+    last_from_owner: bool
+    last_customer_at: datetime | None
+    subject: str | None
+    customer: str | None
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    return value if value is None or value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def decide(ticket: SupportTicket | None, view: ThreadView) -> tuple[str, bool] | None:
+    """The status a thread should have after this look at it, and whether that reopens a ticket. None: no ticket.
+
+    * A thread with no customer message (only the owner's own mail) is never a ticket.
+    * A new ticket is `open` when the customer wrote last, `waiting` when the owner did.
+    * A customer message newer than the one last seen AND newer than the last status change reopens a `waiting` or
+      `resolved` ticket (and keeps an `open` one open). The change time matters: a message that arrived before the
+      owner resolved the ticket never reopens it.
+    * An `open` ticket whose last message is the owner's reply, sent after the last status change, becomes `waiting`.
+    * Otherwise nothing changes: an owner's reply never resolves a ticket, and time alone never changes one."""
+    if ticket is None:
+        if view.last_customer_at is None:
+            return None
+        return ("waiting" if view.last_from_owner else "open"), False
+    seen = _aware(ticket.last_customer_at)
+    changed = _aware(ticket.status_changed_at)
+    customer = view.last_customer_at
+    if customer is not None and (seen is None or customer > seen) and (changed is None or customer > changed):
+        return "open", ticket.status != "open"
+    if ticket.status == "open" and view.last_from_owner and (changed is None or view.last_at > changed):
+        return "waiting", False
+    return ticket.status, False
+
+
+def thread_views(rows: list, owner_address: str | None) -> dict[str, ThreadView]:
+    """One view per thread id from message rows (a search result). Rows without a thread id or a time are ignored."""
+    best: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("threadId"), str):
+            continue
+        labels = row.get("labelIds")
+        if isinstance(labels, list) and SKIP_LABELS & {x for x in labels if isinstance(x, str)}:
+            continue
+        sent = when_of(row)
+        sender = row.get("sender") or row.get("from")
+        if sent is None or not isinstance(sender, str):
+            continue
+        own = owner_address is not None and address_of(sender) == owner_address
+        entry = best.setdefault(row["threadId"], {"last": None, "customer": None, "subject": None, "who": None})
+        if entry["last"] is None or sent > entry["last"][0]:
+            entry["last"] = (sent, own)
+        if not own and (entry["customer"] is None or sent > entry["customer"]):
+            entry["customer"] = sent
+            entry["who"] = sender
+            subject = row.get("subject")
+            entry["subject"] = subject if isinstance(subject, str) else entry["subject"]
+    return {thread: ThreadView(e["last"][0], e["last"][1], e["customer"], _clip(e["subject"], MAX_SUBJECT), _clip(e["who"], 120))
+            for thread, e in best.items() if e["last"] is not None}
+
+
+def _clip(value: str | None, size: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = " ".join(value.split())
+    return value[:size] or None
+
+
+# -- who may see a ticket ----------------------------------------------------------------------------------------------
+
+def gmail_accounts(agent: Agent) -> list[str]:
+    """The Gmail accounts the agent may use now (empty when Gmail is off for it)."""
+    scopes = composio_bridge.apps_for(agent.connector_scopes)
+    if scopes.get("gmail") not in composio_tools.LEVELS:
+        return []
+    return composio_bridge.accounts_for(agent.connector_account_scopes).get("gmail", [])
+
+
+def visible(agent: Agent, ticket: SupportTicket) -> bool:
+    """A ticket is shown only while its account is still selected and its thread is inside the agent's CURRENT share.
+    A damaged rule hides everything (fail closed)."""
+    if ticket.account_id not in gmail_accounts(agent):
+        return False
+    try:
+        rule = gmail_share.rule_for(agent.connector_shares or {}, gmail_share.APP, ticket.account_id)
+    except gmail_share.ShareInvalid:
+        return False
+    return gmail_share.in_share(rule, ticket.thread_id)
+
+
+async def _agent(db, rt, agent_id: int) -> Agent | None:
+    agent = await db.get(Agent, agent_id, populate_existing=True)
+    if agent is None or agent.owner_id != rt.owner_id or agent.archived_at is not None:
+        return None
+    return agent
+
+
+async def _ticket(db, agent: Agent, ticket_id: int) -> SupportTicket | None:
+    ticket = await db.get(SupportTicket, ticket_id, populate_existing=True)
+    if ticket is None or ticket.agent_id != agent.id or ticket.owner_id != agent.owner_id or not visible(agent, ticket):
+        return None
+    return ticket
+
+
+def view(ticket: SupportTicket) -> dict:
+    def iso(value):
+        return _aware(value).isoformat() if value is not None else None
+    return {"id": ticket.id, "agent_id": ticket.agent_id, "account_id": ticket.account_id, "thread_id": ticket.thread_id,
+            "subject": ticket.subject, "customer": ticket.customer, "status": ticket.status, "summary": ticket.summary,
+            "summary_by": ticket.summary_by, "last_message_at": iso(ticket.last_message_at),
+            "last_customer_at": iso(ticket.last_customer_at), "status_changed_at": iso(ticket.status_changed_at),
+            "resolved_at": iso(ticket.resolved_at), "reopened_count": ticket.reopened_count,
+            "chat_thread_id": ticket.chat_thread_id}
+
+
+# -- reading and listing -----------------------------------------------------------------------------------------------
+
+async def list_tickets(rt, agent_id: int, status: str | None = None) -> dict | None:
+    """The agent's tickets that are visible now, newest message first, with counts per status. None: not this owner's."""
+    async with rt.session() as db:
+        agent = await _agent(db, rt, agent_id)
+        if agent is None:
+            return None
+        rows = list((await db.execute(select(SupportTicket).where(SupportTicket.agent_id == agent_id)
+            .order_by(SupportTicket.last_message_at.desc(), SupportTicket.id.desc()).limit(500))).scalars())
+        shown = [t for t in rows if visible(agent, t)]
+    counts = {name: sum(1 for t in shown if t.status == name) for name in TICKET_STATUSES}
+    picked = [t for t in shown if status is None or t.status == status]
+    return {"agent_id": agent_id, "counts": counts, "tickets": [view(t) for t in picked]}
+
+
+async def _read(db, rt, tool_name: str, arguments: dict, account: str, allowed: list[str], shares) -> dict | None:
+    tool = composio_tools.BY_NAME[tool_name]
+    try:
+        sent, _ = composio_tools.clean_arguments(tool, arguments)
+        return await composio_service.run_tool(db, rt.owner_id, lambda key: composio_bridge.make_client(key), tool, sent,
+                                               None, account_id=account, allowed_account_ids=allowed, shares=shares)
+    except Exception:  # noqa: BLE001  a refresh is best effort; one bad read never fails the screen
+        return None
+
+
+async def sync(rt, agent_id: int) -> dict | None:
+    """Read recent mail and bring the tickets up to date. Reads only, through run_tool, so the share applies.
+    Returns counts (created, reopened, waiting, checked) and `accounts`, the number of accounts read. None: not this
+    owner's. `partial` is true when the budget or page limit stopped the read."""
+    result = {"created": 0, "reopened": 0, "waiting": 0, "checked": 0, "accounts": 0, "partial": False, "error": None}
+    deadline = _clock() + SYNC_BUDGET_SECONDS
+    async with rt.session() as db:
+        agent = await _agent(db, rt, agent_id)
+        if agent is None:
+            return None
+        allowed = gmail_accounts(agent)
+        shares = agent.connector_shares or {}
+        if not allowed:
+            result["error"] = "no_gmail"
+            return result
+        for account in allowed:
+            profile = await _read(db, rt, "gmail_get_profile", {}, account, allowed, shares)
+            shown = profile.get("result") if isinstance(profile, dict) else None
+            owner_address = address_of(shown.get("emailAddress")) if isinstance(shown, dict) else None
+            if owner_address is None:
+                result["error"] = (profile or {}).get("code") or "unavailable"
+                continue
+            rows, token = [], None
+            for _ in range(SYNC_PAGES):
+                if _clock() > deadline:
+                    result["partial"] = True
+                    break
+                args = {"query": SYNC_QUERY, "max_results": 30, **({"page_token": token} if token else {})}
+                page = await _read(db, rt, "gmail_fetch_emails", args, account, allowed, shares)
+                if not isinstance(page, dict) or "error" in page or not isinstance(page.get("result"), list):
+                    result["error"] = (page or {}).get("code") or "unavailable"
+                    break
+                rows += page["result"]
+                token = page.get("next_page_token")
+                if not token:
+                    break
+            else:
+                result["partial"] = True
+            result["accounts"] += 1
+            await _apply(db, agent, account, thread_views(rows, owner_address), result)
+    return result
+
+
+async def _apply(db, agent: Agent, account: str, views: dict[str, ThreadView], result: dict) -> None:
+    await begin_write(db)
+    existing = {t.thread_id: t for t in (await db.execute(select(SupportTicket).where(
+        SupportTicket.agent_id == agent.id, SupportTicket.account_id == account,
+        SupportTicket.thread_id.in_(list(views) or [""])))).scalars()}
+    now = datetime.now(UTC)
+    for thread_id, found in views.items():
+        result["checked"] += 1
+        ticket = existing.get(thread_id)
+        decided = decide(ticket, found)
+        if decided is None:
+            continue
+        status, reopened = decided
+        if ticket is None:
+            db.add(SupportTicket(owner_id=agent.owner_id, agent_id=agent.id, account_id=account, thread_id=thread_id,
+                                 subject=found.subject, customer=found.customer, status=status,
+                                 last_message_at=found.last_at, last_customer_at=found.last_customer_at,
+                                 status_changed_at=now))
+            result["created"] += 1
+            continue
+        if status != ticket.status:
+            ticket.status = status
+            ticket.status_changed_at = now
+            if status != "resolved":
+                ticket.resolved_at = None
+            if reopened:
+                ticket.reopened_count += 1
+                result["reopened"] += 1
+            elif status == "waiting":
+                result["waiting"] += 1
+        if found.last_customer_at is not None and (_aware(ticket.last_customer_at) is None or found.last_customer_at > _aware(ticket.last_customer_at)):
+            ticket.last_customer_at = found.last_customer_at
+            ticket.subject = found.subject or ticket.subject
+            ticket.customer = found.customer or ticket.customer
+        if ticket.last_message_at is None or found.last_at > _aware(ticket.last_message_at):
+            ticket.last_message_at = found.last_at
+    await db.commit()
+
+
+# -- changing a ticket -------------------------------------------------------------------------------------------------
+
+def clean_summary(text: object) -> str | None:
+    if not isinstance(text, str):
+        return None
+    text, _ = agent_memory.redact_secrets(text)
+    return " ".join(text.split())[:MAX_SUMMARY] or None
+
+
+async def set_status(rt, agent_id: int, ticket_id: int, status: str, summary: str | None) -> dict | None:
+    """The owner moves a ticket. `resolved` needs a summary (the owner's own; the agent's comes through the chat).
+    Returns the ticket, an error dict ({"error", "code"}), or None when it is not visible to this owner."""
+    if status not in TICKET_STATUSES:
+        return {"error": "Unknown status.", "code": "bad_status"}
+    text = clean_summary(summary)
+    if status == "resolved" and text is None:
+        return {"error": "Write a short summary to resolve a ticket.", "code": "summary_required"}
+    async with rt.session() as db:
+        agent = await _agent(db, rt, agent_id)
+        if agent is None:
+            return None
+        await begin_write(db)
+        ticket = await _ticket(db, agent, ticket_id)
+        if ticket is None:
+            await db.rollback()
+            return None
+        _move(ticket, status, text, "owner")
+        await db.commit()
+        return view(ticket)
+
+
+def _move(ticket: SupportTicket, status: str, summary: str | None, by: str) -> None:
+    if status != ticket.status:
+        ticket.status_changed_at = datetime.now(UTC)
+    ticket.status = status
+    if status == "resolved":
+        ticket.summary, ticket.summary_by = summary, by
+        ticket.resolved_at = datetime.now(UTC)
+    else:
+        ticket.resolved_at = None
+
+
+async def close_from_tool(db, owner_id: str, arguments: dict, account_id: str, rule, context: dict | None) -> dict:
+    """`support_ticket_close`: the agent resolves one ticket with the summary it wrote. Local record only; the thread
+    must be inside the share (the same check as every thread tool). A thread with no ticket yet gets one."""
+    agent_id = (context or {}).get("agent_id")
+    if not isinstance(agent_id, int):
+        return {"error": "This call has no agent to close the ticket for.", "code": "not_allowed"}
+    thread_id = arguments["thread_id"]
+    if not gmail_share.in_share(rule, thread_id):
+        return dict(gmail_share.OUTSIDE)
+    summary = clean_summary(arguments.get("summary"))
+    if summary is None:
+        return {"error": "Give a short summary of the ticket.", "code": "bad_arguments"}
+    await begin_write(db)
+    ticket = (await db.execute(select(SupportTicket).where(
+        SupportTicket.agent_id == agent_id, SupportTicket.account_id == account_id,
+        SupportTicket.thread_id == thread_id))).scalar_one_or_none()
+    if ticket is None:
+        ticket = SupportTicket(owner_id=owner_id, agent_id=agent_id, account_id=account_id, thread_id=thread_id, status="open")
+        db.add(ticket)
+    _move(ticket, "resolved", summary, "agent")
+    await db.commit()
+    return {"closed": True, "thread_id": thread_id, "status": "resolved"}
+
+
+# -- the chat about one ticket -----------------------------------------------------------------------------------------
+
+def starter_prompt(ticket: SupportTicket) -> str:
+    return (
+        "This conversation is about ONE support ticket, and only that.\n"
+        f"Gmail thread id: {ticket.thread_id}\n"
+        f"Subject: {ticket.subject or '(no subject)'}\n"
+        f"Status in Open Dots: {ticket.status}\n"
+        "Read the thread with the Gmail thread tool, then give a two-line summary of what the customer needs and what "
+        "has been done. Use only this thread: do not search the mailbox or read other threads. Save any reply as a Gmail "
+        "draft in this thread (the person sends it). Do not mark, archive or label anything in Gmail; the ticket status "
+        "is kept in Open Dots only. When the person asks you to resolve the ticket, call support_ticket_close with this "
+        "thread id and a short summary."
+    )
+
+
+RESOLVE_PROMPT = (
+    "Resolve this ticket. Re-read the thread, then call support_ticket_close with this thread id and a short summary "
+    "(two or three sentences: what the customer asked, what was done, anything left open; no names, addresses or "
+    "order numbers). Then tell me in one line what you wrote."
+)
+
+
+async def open_chat(rt, agent_id: int, ticket_id: int, *, resolve: bool = False, send_turn=None) -> dict | None:
+    """The conversation about this ticket: created on first use and reused after. A new one gets the ticket-scoped
+    first message; with `resolve`, a message asking the agent to write the summary and close the ticket is sent too.
+    Returns {"thread_id", "created", "started"} (`started`: a first message was sent); None when the ticket is not visible to this owner."""
+    async with rt.session() as db:
+        agent = await _agent(db, rt, agent_id)
+        if agent is None:
+            return None
+        ticket = await _ticket(db, agent, ticket_id)
+        if ticket is None:
+            return None
+        thread = await db.get(Thread, ticket.chat_thread_id) if ticket.chat_thread_id else None
+        if thread is not None and (thread.owner_id != rt.owner_id or thread.archived_at is not None):
+            thread = None
+        subject, starter = ticket.subject, starter_prompt(ticket)
+    created = thread is None
+    if created:
+        thread = await rt.create_thread(agent_id=agent_id, title=f"Ticket: {subject or 'support mail'}"[:120])
+        async with rt.session() as db:
+            await begin_write(db)
+            row = await db.get(SupportTicket, ticket_id)
+            row.chat_thread_id = thread.id
+            await db.commit()
+    prompt = "\n\n".join(([starter] if created else []) + ([RESOLVE_PROMPT] if resolve else []))
+    started = False
+    if prompt:
+        try:
+            await (send_turn or rt.send_turn)(thread.id, prompt, setup_allowed=False, configuration_allowed=False)
+            started = True
+        except Exception:  # noqa: BLE001  e.g. the thread is busy or the engine is unavailable; the chat still opens
+            started = False
+    return {"thread_id": thread.id, "created": created, "started": started}

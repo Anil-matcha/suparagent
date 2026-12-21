@@ -28,6 +28,8 @@ LIST_ACCOUNTS = "list_accounts"
 CONNECT = "request_app_connection"
 SETTING = "request_setting_change"
 TRIAGE_MARK = "gmail_triage_mark"
+# Closing a support ticket with a short summary (BL-196; services/support_tickets.py). The status lives in this app only.
+TICKET_CLOSE = "support_ticket_close"
 # Learning from the owner's past replies (BL-174; services/history_reader.py and services/history_learning.py). Neither
 # tool is a plain Composio call, and both are refused unless the owner turned the learning on for the account.
 SENT_REPLIES = "gmail_read_sent_replies"
@@ -317,6 +319,15 @@ TOOLS: tuple[Tool, ...] = (
                "draft_ref": _text(200, "The notes path of the draft reply you wrote for this thread.", "line"),
                "draft_text": _text(4000, "The text of that draft reply (personal details are removed before it is kept).")},
               ("thread_id", "rank", "category"), special="triage_mark"),
+    # Not a Composio tool: it only marks one support ticket resolved in this app's database and stores the summary
+    # (services/support_tickets.py). It never changes the owner's mailbox. The slug is never sent anywhere.
+    _app_read(TICKET_CLOSE, "gmail", "GMAIL_SUPPORT_TICKET_CLOSE",
+              "Close a support ticket in this app only; it does not touch Gmail (no archive, no label, no read mark). Give the "
+              "thread's ID from a Gmail lookup and a short summary of what the customer needed and how it was settled. Use it "
+              "only when the person asks you to resolve the ticket. The thread must be inside the share of mail you were given.",
+              {"thread_id": MESSAGE_ID,
+               "summary": _text(600, "Two or three sentences: what the customer asked, what was done, anything left open. No names, addresses or order numbers.")},
+              ("thread_id", "summary"), special="ticket_close"),
     # Reads, on the server, the next batch of the owner's past replies in their support mail: short redacted pairs, no ids.
     _app_read(SENT_REPLIES, "gmail", "GMAIL_READ_SENT_REPLIES",
               "Read the next batch (at most 30 threads) of the owner's past replies in their support mail, as short redacted pairs "
@@ -588,7 +599,7 @@ def tool_note(levels: dict, connect: bool = False) -> str:
     names = ", ".join(sorted(levels))
     hints = {
         "github": "GitHub profile, repositories, issues, pull requests, commits and files",
-        "gmail": "Gmail search, messages, threads and profile, and recording how you ranked a thread (gmail_triage_mark, kept in this app only); when the owner has turned it on, reading their past replies a batch at a time (gmail_read_sent_replies) and giving them what you learned to review (lessons_propose)",
+        "gmail": "Gmail search, messages, threads and profile, and recording how you ranked a thread (gmail_triage_mark) and closing a support ticket with a summary (support_ticket_close), both kept in this app only; when the owner has turned it on, reading their past replies a batch at a time (gmail_read_sent_replies) and giving them what you learned to review (lessons_propose)",
         "googlecalendar": "Google Calendar lists, bounded event searches and finding events by words",
         "googleads": "Google Ads reports by read-only GAQL query (each ends in LIMIT 100 or less)",
         "metaads": "Meta Ads accounts, campaigns and performance insights",

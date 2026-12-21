@@ -1,0 +1,83 @@
+"""/api/v1/agents/{id}/tickets: owner-scoped, exact shape, errors with codes. The rules themselves are tested in
+tests/services/test_support_tickets.py."""
+import pytest
+from fastapi import FastAPI
+
+from app.db.models import SupportTicket
+from app.routers.agents import get_runtime as agents_runtime
+from app.routers.agents import router as agents_router
+from app.services import agent_store
+from app.routers.support_tickets import router as tickets_router
+from tests.routers.test_agents_api import agent_cleanup, client_for, local_enabled  # noqa: F401
+from tests.routers.test_agents_manage_api import made
+from tests.services.thread_harness import cleanup, cli, owner, rt, sessions  # noqa: F401
+
+SHAPE = {"id", "agent_id", "account_id", "thread_id", "subject", "customer", "status", "summary", "summary_by",
+         "last_message_at", "last_customer_at", "status_changed_at", "resolved_at", "reopened_count", "chat_thread_id"}
+
+
+@pytest.fixture
+async def client(rt, cli):
+    app = FastAPI()
+    app.include_router(agents_router, prefix="/api/v1")
+    app.include_router(tickets_router, prefix="/api/v1")
+    app.dependency_overrides[agents_runtime] = lambda: rt
+    async with client_for(app) as client:
+        yield client
+
+
+async def seed(sessions, agent_id, owner, thread="t1", status="open"):
+    async with sessions() as db:
+        row = SupportTicket(owner_id=owner, agent_id=agent_id, account_id="ca_g", thread_id=thread, status=status, subject="Hello")
+        db.add(row)
+        await db.commit()
+        return row.id
+
+
+async def give_gmail(sessions, agent_id):
+    async with sessions() as db:
+        await agent_store.update_agent(db, agent_id, connector_scopes={"gmail": "read"},
+                                       connector_account_scopes={"gmail": ["ca_g"]})
+
+
+async def test_an_empty_list_has_the_exact_shape(client):
+    agent = await made(client)
+    response = await client.get(f"/api/v1/agents/{agent['id']}/tickets")
+    assert response.status_code == 200
+    assert response.json() == {"agent_id": agent["id"], "counts": {"open": 0, "waiting": 0, "resolved": 0}, "tickets": []}
+
+
+async def test_unknown_agent_and_ticket_are_404(client):
+    assert (await client.get("/api/v1/agents/987654/tickets")).status_code == 404
+    assert (await client.post("/api/v1/agents/987654/tickets/sync")).status_code == 404
+    agent = await made(client)
+    base = f"/api/v1/agents/{agent['id']}/tickets/12345"
+    assert (await client.put(base + "/status", json={"status": "waiting"})).status_code == 404
+    assert (await client.post(base + "/chat")).status_code == 404
+    assert (await client.post(base + "/resolve")).status_code == 404
+
+
+async def test_list_filter_status_change_and_the_summary_rule(client, sessions, owner):
+    agent = await made(client)
+    await give_gmail(sessions, agent["id"])
+    first = await seed(sessions, agent["id"], owner, "t1")
+    await seed(sessions, agent["id"], owner, "t2", "waiting")
+    listed = (await client.get(f"/api/v1/agents/{agent['id']}/tickets")).json()
+    assert listed["counts"] == {"open": 1, "waiting": 1, "resolved": 0} and set(listed["tickets"][0]) == SHAPE
+    only = (await client.get(f"/api/v1/agents/{agent['id']}/tickets?status=waiting")).json()
+    assert [t["thread_id"] for t in only["tickets"]] == ["t2"]
+    assert (await client.get(f"/api/v1/agents/{agent['id']}/tickets?status=nope")).status_code == 422
+    url = f"/api/v1/agents/{agent['id']}/tickets/{first}/status"
+    refused = await client.put(url, json={"status": "resolved"})
+    assert refused.status_code == 422 and refused.json()["detail"]["error_code"] == "summary_required"
+    done = await client.put(url, json={"status": "resolved", "summary": "Fixed."})
+    assert done.status_code == 200 and done.json()["status"] == "resolved" and done.json()["summary"] == "Fixed."
+    back = await client.put(url, json={"status": "open"})
+    assert back.json()["status"] == "open" and back.json()["resolved_at"] is None
+
+
+async def test_a_ticket_outside_the_gmail_grant_is_not_found(client, sessions, owner):
+    agent = await made(client)  # no Gmail grant at all
+    ticket = await seed(sessions, agent["id"], owner)
+    assert (await client.get(f"/api/v1/agents/{agent['id']}/tickets")).json()["tickets"] == []
+    assert (await client.put(f"/api/v1/agents/{agent['id']}/tickets/{ticket}/status", json={"status": "waiting"})).status_code == 404
