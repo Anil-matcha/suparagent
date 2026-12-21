@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Support tickets (`BL-196`): a Tickets section in a Gmail-enabled agent's settings shows its support mail as tickets that are open, waiting on the customer, or resolved, with `GET /api/v1/agents/{id}/tickets`, `POST .../tickets/sync`, `PUT .../tickets/{ticket}/status`, `POST .../tickets/{ticket}/chat` and `POST .../tickets/{ticket}/resolve`. A ticket is a view over a Gmail thread plus a small local `support_ticket` record; the status lives only in Open Dots, so nothing changes in the mailbox. A customer reply reopens a waiting or resolved ticket. Resolving has the worker write a short summary through the new local tool `support_ticket_close` in the ticket's own chat (or the owner writes one). Tickets follow the agent's share of the mailbox and its Gmail grant, checked again on every request. Not tried against a real mailbox yet.
+
 ## 0.8.15 - 2026-12-19
 
 Desktop 0.8.15 adds the Chrome extension, an outward MCP server and Point and ask. Installed apps pick it up from Settings → App updates.
