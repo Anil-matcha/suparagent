@@ -28,7 +28,10 @@ export type TicketSyncResult = { created: number; reopened: number; waiting: num
 export type TicketChat = { thread_id: number; created: boolean; started: boolean };
 export type ThreadMessage = { sender: string | null; at: string | null; from_owner: boolean; text: string; truncated: boolean };
 export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
-export type TicketSettings = { filter: string; ignored_senders: string[] };
+export type TicketSettings = {
+  filter: string; ignored_senders: string[];
+  auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
+};
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
 // Every state is always offered, each with its count. "Not support" is just another section, not a bin.
@@ -111,7 +114,13 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.filter !== "string" || !Array.isArray(r.ignored_senders) || !r.ignored_senders.every((x) => typeof x === "string")) return null;
-  return { filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200) };
+  const cap = typeof r.auto_sort_cap === "number" && Number.isInteger(r.auto_sort_cap) && r.auto_sort_cap >= 1 && r.auto_sort_cap <= 500 ? r.auto_sort_cap : 50;
+  const used = count(r.auto_sort_used) ? r.auto_sort_used : 0;
+  const synced = typeof r.last_synced_at === "string" ? Date.parse(r.last_synced_at) : NaN;
+  return {
+    filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200),
+    auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
+  };
 }
 
 export function parseTicketSort(raw: unknown): TicketSort | null {
@@ -221,6 +230,25 @@ export function refreshedText(at: number | null, now: number): string {
   if (minutes < 60) return `Last refreshed ${plural(minutes, "minute")} ago`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `Last refreshed ${plural(hours, "hour")} ago` : `Last refreshed ${plural(Math.floor(hours / 24), "day")} ago`;
+}
+
+// The newest of the server's last sync (which includes syncs the new-mail trigger ran) and this screen's own refresh.
+export function lastSyncedAt(settings: TicketSettings | null, refreshedAt: number | null): number | null {
+  const times = [settings?.last_synced_at ?? null, refreshedAt].filter((x): x is number => x !== null);
+  return times.length === 0 ? null : Math.max(...times);
+}
+
+export function lastSyncedText(at: number | null, now: number): string {
+  return at === null ? "Not synced yet" : refreshedText(at, now).replace("Last refreshed", "Last synced");
+}
+
+// What the 'Sort new mail automatically' switch means right now, including today's cap.
+export function autoSortText(settings: TicketSettings, review: number): string {
+  if (!settings.auto_sort) {
+    return review > 0 ? `Automatic sorting is off. ${plural(review, "ticket")} waiting in To review.` : "Automatic sorting is off. New mail waits in To review.";
+  }
+  const left = Math.max(0, settings.auto_sort_cap - settings.auto_sort_used);
+  return `Automatic sorting is on: ${settings.auto_sort_used} of ${plural(settings.auto_sort_cap, "thread")} sorted today` + (left === 0 ? "; new mail waits in To review until tomorrow." : ".");
 }
 
 export function cleanupText(ignored: number): string {

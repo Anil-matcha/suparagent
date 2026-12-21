@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  accountChoices, accountLabel, cleanupText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  accountChoices, accountLabel, autoSortText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
   parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortConfirmText, sortTickets, STATUS_LABEL, syncText,
   ticketAgents, titleOf, visibleTickets,
 } from './support-tickets.ts';
@@ -138,7 +138,8 @@ test('thread, settings and sort answers are checked', () => {
   assert.deepEqual(parseTicketThread({ ticket_id: 1, messages: [msg], older_not_shown: true }), { ticket_id: 1, messages: [msg], older_not_shown: true });
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
-  assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }), { filter: 'label:support', ignored_senders: ['a@x.example'] });
+  assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -148,4 +149,26 @@ test('the sort question says how many threads one click sends', () => {
   assert.match(sortConfirmText(63), /^Sort 63 threads with the worker\?/);
   assert.match(sortConfirmText(250), /^Sort 100 threads with the worker\?.*150 more/);
   assert.match(sortConfirmText(1), /^Sort 1 thread with/);
+});
+
+test('automatic sorting is off unless the server says it is on, with a cap and a last-synced time', () => {
+  const off = parseTicketSettings({ filter: '', ignored_senders: [] });
+  assert.equal(off.auto_sort, false);
+  const on = parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: true, auto_sort_cap: 20, auto_sort_used: 5, last_synced_at: '2026-12-22T10:00:00+00:00' });
+  assert.deepEqual([on.auto_sort, on.auto_sort_cap, on.auto_sort_used, on.last_synced_at], [true, 20, 5, Date.parse('2026-12-22T10:00:00+00:00')]);
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: 'yes', auto_sort_cap: 9999 }).auto_sort, false);
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort_cap: 9999 }).auto_sort_cap, 50);
+  assert.match(autoSortText(off, 3), /off\. 3 tickets waiting in To review/);
+  assert.match(autoSortText(on, 0), /on: 5 of 20 threads sorted today\.$/);
+  assert.match(autoSortText({ ...on, auto_sort_used: 20 }, 0), /until tomorrow/);
+});
+
+test('last synced uses the newest of the server time and this screen', () => {
+  const now = Date.parse('2026-12-22T10:10:00Z');
+  const server = Date.parse('2026-12-22T10:00:00Z');
+  assert.equal(lastSyncedAt(null, null), null);
+  assert.equal(lastSyncedAt({ last_synced_at: server }, now - 60_000), now - 60_000);
+  assert.equal(lastSyncedAt({ last_synced_at: server }, null), server);
+  assert.equal(lastSyncedText(null, now), 'Not synced yet');
+  assert.equal(lastSyncedText(server, now), 'Last synced 10 minutes ago');
 });

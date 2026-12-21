@@ -7,8 +7,8 @@ import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import { chatRouteHref } from "@/lib/panel";
 import {
-  accountChoices, accountLabel, cleanupText, countsFor, errorText, FILTERS, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
-  parseTicketSync, parseTicketThread, plural, PRIORITIES, PRIORITY_LABEL, refreshedText, sortConfirmText, sortCount, SORT_LABEL, STATUS_LABEL, syncText,
+  accountChoices, accountLabel, autoSortText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  parseTicketSync, parseTicketThread, plural, PRIORITIES, PRIORITY_LABEL, sortConfirmText, sortCount, SORT_LABEL, STATUS_LABEL, syncText,
   titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode, type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
 
@@ -102,6 +102,16 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     return () => { alive = false; };
   }, [agentId, selectedId]);
 
+  // New mail arrives on its own (the server syncs when it does), so quietly re-read the list now and then.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      void reload();
+      api.getTicketSettings(agentId).then((raw) => { const s = parseTicketSettings(raw); if (live.current && s) setSettings(s); }, () => {});
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [agentId, reload]);
+
   // While the worker sorts, watch the review count go down; stop when it reaches zero or after two minutes.
   useEffect(() => {
     if (!sorting) return;
@@ -161,6 +171,11 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const saveFilter = () => act("filter", async () => {
     const s = parseTicketSettings(await api.setTicketFilter(agentId, filterDraft));
     if (live.current && s) { setSettings(s); setFilterDraft(s.filter); setNote(s.filter ? "Support filter saved. The next refresh reads only mail that matches it." : "Support filter cleared."); }
+  });
+  const [capDraft, setCapDraft] = useState<string | null>(null);
+  const saveAutoSort = (enabled: boolean, cap?: number) => act("auto", async () => {
+    const s = parseTicketSettings(await api.setTicketAutoSort(agentId, enabled, cap));
+    if (live.current && s) { setSettings(s); setCapDraft(null); }
   });
   const sendOpenToReview = () => act("review", async () => {
     const result = await api.sendTicketsToReview(agentId);
@@ -258,8 +273,23 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void refresh()}>{busy === "sync" ? "Reading mail…" : "Refresh from Gmail"}</button>
         <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void cleanUp()} title="Move tickets from noreply, alert and notification senders to Not support">{busy === "cleanup" ? "Cleaning up…" : "Clean up"}</button>
-        <span className="text-xs text-muted" aria-live="polite">{refreshedText(refreshedAt, now)}</span>
+        <span className="text-xs text-muted" aria-live="polite">{lastSyncedText(lastSyncedAt(settings, refreshedAt), now)}</span>
       </div>
+      {settings && (
+        <div className="flex flex-wrap items-center gap-2 rounded-field border border-line p-2 text-xs">
+          <label className="flex items-center gap-2 font-medium">
+            <input type="checkbox" checked={settings.auto_sort} disabled={busy !== null} onChange={(e) => void saveAutoSort(e.target.checked)} />
+            Sort new mail automatically
+          </label>
+          <label className="flex items-center gap-1 text-muted" htmlFor="auto-sort-cap">Daily limit
+            <input id="auto-sort-cap" type="number" min={1} max={500} className={`${FIELD} w-20`} value={capDraft ?? String(settings.auto_sort_cap)} onChange={(e) => setCapDraft(e.target.value)} />
+            threads
+          </label>
+          <button type="button" className={BUTTON} disabled={busy !== null || capDraft === null || !/^\d+$/.test(capDraft) || Number(capDraft) < 1 || Number(capDraft) > 500}
+            onClick={() => void saveAutoSort(settings.auto_sort, Number(capDraft))}>Save limit</button>
+          <span className="text-muted" aria-live="polite">{autoSortText(settings, review)}</span>
+        </div>
+      )}
       {settings && settings.filter === "" && (
         <p className="rounded-field border border-line p-2 text-xs text-muted">Showing all mail in this worker&apos;s share. Set a support filter so only support mail becomes tickets.</p>
       )}

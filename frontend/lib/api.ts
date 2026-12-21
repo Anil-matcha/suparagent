@@ -1587,6 +1587,8 @@ export const api = {
   getTicketThread: (agentId: number, ticketId: number) => request<TicketThread>(`/agents/${agentId}/tickets/${ticketId}/thread`),
   getTicketSettings: (agentId: number) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`),
   setTicketFilter: (agentId: number, filter: string) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`, { method: "PUT", body: JSON.stringify({ filter }) }),
+  setTicketAutoSort: (agentId: number, enabled: boolean, dailyCap?: number) =>
+    request<TicketSettings>(`/agents/${agentId}/tickets/auto-sort`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
   ignoreTicketSender: (agentId: number, ticketId: number) => request<{ sender: string; ignored: number }>(`/agents/${agentId}/tickets/${ticketId}/ignore-sender`, { method: "POST" }),
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
   setTicketPriority: (agentId: number, ticketId: number, priority: TicketPriority | null) =>
