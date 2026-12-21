@@ -9,6 +9,7 @@ import { journalLabel, topicFileName } from "@/lib/memory";
 import { profileTabLabel } from "@/lib/business-profile";
 import { AboutMeTab, UpkeepCard } from "./MemoryUpkeep";
 import { BusinessProfileForm } from "./BusinessProfileForm";
+import { KnowledgeBasePanel } from "./KnowledgeBasePanel";
 import { ProfileProposals } from "./ProfileProposals";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
 
@@ -19,7 +20,7 @@ const SMALL =
 const PRIMARY_SMALL =
   "cursor-pointer rounded-md px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 bg-accent text-accent-fg hover:opacity-90";
 
-type Tab = "topics" | "proposed" | "about" | "business" | "history";
+type Tab = "topics" | "proposed" | "about" | "business" | "knowledge" | "history";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -67,6 +68,7 @@ export function MemoryPanel({
     ["proposed", `Proposed${proposed && proposed.length ? ` (${proposed.length})` : ""}`],
     ["about", "About me"],
     ["business", profileTabLabel(profilePending)],
+    ["knowledge", "Knowledge base"],
     ["history", "History"],
   ];
   return (
@@ -105,6 +107,7 @@ export function MemoryPanel({
           <BusinessProfileForm key={profileKey} />
         </div>
       )}
+      {tab === "knowledge" && <KnowledgeBasePanel />}
       {tab === "history" && <History agentId={agentId} onError={setError} onUndone={onNotesChanged} />}
     </section>
   );

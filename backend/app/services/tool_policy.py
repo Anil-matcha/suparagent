@@ -185,7 +185,7 @@ def automatic(tool, mode, run, arguments):
         return ('denied', 'unknown_data_tool')
     if tool.startswith('mcp__memory__'):
         # Read-only search of the agent's own history (memory_bridge.py).
-        return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read') else ('denied', 'unknown_memory_tool')
+        return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read', 'mcp__memory__knowledge_list', 'mcp__memory__knowledge_read') else ('denied', 'unknown_memory_tool')
     if tool.startswith('mcp__team__'):
         if run.ctx.team is None and getattr(run.ctx, 'team_launch', None) is not None:
             solo = teams.TurnTeam(
