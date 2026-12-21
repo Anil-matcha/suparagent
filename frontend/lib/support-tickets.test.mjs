@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  accountChoices, accountLabel, autoSortText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  accountChoices, accountLabel, autoSortText, sortResultText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
   parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortConfirmText, sortTickets, STATUS_LABEL, syncText,
   ticketAgents, titleOf, visibleTickets,
 } from './support-tickets.ts';
@@ -139,7 +139,7 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, last_sort: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -171,4 +171,21 @@ test('last synced uses the newest of the server time and this screen', () => {
   assert.equal(lastSyncedAt({ last_synced_at: server }, null), server);
   assert.equal(lastSyncedText(null, now), 'Not synced yet');
   assert.equal(lastSyncedText(server, now), 'Last synced 10 minutes ago');
+});
+
+test('the result of a sort is always said: how many were sorted, or that nothing was recorded', () => {
+  const at = '2026-12-22T10:00:00+00:00';
+  const read = (over) => parseTicketSettings({ filter: '', ignored_senders: [], last_sort: { state: 'done', requested: 126, sorted: 126, followup: false, at, ...over } }).last_sort;
+  assert.equal(sortResultText(read({})), 'Sorted 126 of 126 threads.');
+  assert.equal(sortResultText(read({ requested: 1, sorted: 1 })), 'Sorted 1 of 1 thread.');
+  assert.equal(sortResultText(read({ requested: 10, sorted: 7, followup: true })), 'Sorted 7 of 10 threads. 3 still wait in To review.');
+  assert.equal(sortResultText(read({ sorted: 0 })), "The worker did not record any verdicts. Try again, or check that the agent's engine can use the support tools.");
+  assert.match(sortResultText(read({ state: 'running', sorted: 0 })), /sorting/);
+  assert.match(sortResultText(read({ state: 'running', sorted: 0, followup: true })), /finishing/);
+  assert.match(sortResultText(read({ state: 'unknown', sorted: 0 })), /could not tell/);
+  assert.equal(sortResultText(null), null);
+  assert.equal(sortResultText(read({ requested: 0, sorted: 0 })), null);
+  assert.equal(read({ at: 'nonsense' }), null);   // a result this tab cannot read is no result
+  assert.equal(read({ sorted: 200 }), null);
+  assert.equal(read({ state: 'finished' }), null);
 });

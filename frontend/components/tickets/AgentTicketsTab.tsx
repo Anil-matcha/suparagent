@@ -7,7 +7,7 @@ import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import { chatRouteHref } from "@/lib/panel";
 import {
-  accountChoices, accountLabel, autoSortText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  accountChoices, accountLabel, autoSortText, sortResultText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
   parseTicketSync, parseTicketThread, plural, PRIORITIES, PRIORITY_LABEL, sortConfirmText, sortCount, SORT_LABEL, STATUS_LABEL, syncText,
   titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode, type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
@@ -116,12 +116,21 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   useEffect(() => {
     if (!sorting) return;
     const started = Date.now();
+    let serverRunning = false;
     const timer = window.setInterval(() => {
       void reload();
-      if (Date.now() - started > 120_000) setSorting(false);
+      // The server says when the sort run is over and how it went; the time limit is only the fallback for the "Sorting…" label.
+      api.getTicketSettings(agentId).then((raw) => {
+        const s = parseTicketSettings(raw);
+        if (!live.current || !s) return;
+        setSettings(s);
+        serverRunning = s.last_sort?.state === "running" && s.last_sort.at >= started - 5000;
+        if (s.last_sort && s.last_sort.state !== "running" && s.last_sort.at >= started - 5000) { setSorting(false); setNote(null); }
+      }, () => {});
+      if (Date.now() - started > (serverRunning ? 45 * 60_000 : 120_000)) setSorting(false);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [sorting, reload]);
+  }, [sorting, reload, agentId]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (sorting && data && data.counts.review === 0) setSorting(false);
@@ -288,6 +297,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
           <button type="button" className={BUTTON} disabled={busy !== null || capDraft === null || !/^\d+$/.test(capDraft) || Number(capDraft) < 1 || Number(capDraft) > 500}
             onClick={() => void saveAutoSort(settings.auto_sort, Number(capDraft))}>Save limit</button>
           <span className="text-muted" aria-live="polite">{autoSortText(settings, review)}</span>
+          {sortResultText(settings.last_sort) && <span className="w-full text-muted" aria-live="polite">{sortResultText(settings.last_sort)}</span>}
         </div>
       )}
       {settings && settings.filter === "" && (
