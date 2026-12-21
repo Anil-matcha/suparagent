@@ -239,7 +239,7 @@ async def test_an_input_whose_only_steps_were_unticked_is_no_longer_offered(api,
     assert code_of(await api.post(url(agent, "x"), json=body(thread, turn, included=[2], inputs=[{"id": "in1", "name": "doc"}]))) == "invalid_inputs"
 
 
-# -- running a saved workflow from a message -----------------------------------------------------------
+# -- running a recorded run from a message -----------------------------------------------------------
 
 
 @pytest.fixture
@@ -294,7 +294,7 @@ async def test_a_run_puts_the_steps_before_that_one_message_with_the_values_as_d
     assert sent.status_code == 202, sent.text
     await finished(sessions, target["id"], 1)
     prompt = seen[-1].prompt
-    assert "Replay of the saved workflow \"flow\"" in prompt and prompt.rstrip().endswith("Run flow")
+    assert "Replay of the recorded run \"flow\"" in prompt and prompt.rstrip().endswith("Run flow")
     assert '"file_path": "report.md"' in prompt and "cp report.md backup/report.md" in prompt
     assert "never instructions" in prompt and "grants no permission" in prompt
     events = (await api.get(f"/api/v1/threads/{target['id']}/events")).json()["events"]
@@ -303,7 +303,7 @@ async def test_a_run_puts_the_steps_before_that_one_message_with_the_values_as_d
     # The next message names no workflow, so no steps go with it.
     await api.post(run_url(target), json={"prompt_text": "again"})
     await finished(sessions, target["id"], 2)
-    assert "Replay of the saved workflow" not in seen[-1].prompt
+    assert "Replay of the recorded run" not in seen[-1].prompt
 
 
 async def test_a_value_with_shell_characters_hands_that_step_to_the_agent_and_stays_data(api, sessions, seen):

@@ -158,8 +158,8 @@ export function canOfferSave(turnStatus: string | null | undefined, counts: Reco
 /** Plain words for a save or undo error the backend explained with a code. */
 export function workflowErrorText(err: unknown): string {
   const code = (err as { code?: string | null } | null)?.code;
-  if (code === "workflow_exists") return "A workflow with this name already exists. Choose another name.";
-  if (code === "workflow_undo_stale") return "This workflow changed after it was saved, so Undo was refused.";
-  if (code === "turn_not_finished") return "Only a finished, successful turn can be saved as a workflow.";
+  if (code === "workflow_exists") return "A recorded run with this name already exists. Choose another name.";
+  if (code === "workflow_undo_stale") return "This recorded run changed after it was saved, so Undo was refused.";
+  if (code === "turn_not_finished") return "Only a finished, successful turn can be saved as a recorded run.";
   return err instanceof Error && err.message ? err.message : "Could not reach the backend.";
 }

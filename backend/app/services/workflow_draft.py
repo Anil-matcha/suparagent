@@ -143,7 +143,7 @@ async def load_draft(rt, thread, turn_id: int | None, workspaces: list[str]) -> 
         if turn is None:
             raise DraftError(404, "turn_not_found", "Turn not found")
         if turn.status != "succeeded":
-            raise DraftError(409, "turn_not_finished", "Only a finished, successful turn can become a workflow.")
+            raise DraftError(409, "turn_not_finished", "Only a finished, successful turn can become a recorded run.")
         events = await store.list_trace_events(db, thread.id, turn.id)
     return build_draft(events, turn=turn, thread=thread, workspaces=workspaces, finished_turns={turn.id})
 

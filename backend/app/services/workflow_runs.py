@@ -35,20 +35,20 @@ class Prepared:
 def prepare(thread: Thread, name: str, inputs: dict | None) -> Prepared:
     """Raises WorkflowError (not found, switched off, no agent) or ReplayError (a value that cannot be used)."""
     if thread.agent_id is None:
-        raise workflows.WorkflowError(422, "workflow_unavailable", "Workflows belong to an agent; this conversation has none.")
+        raise workflows.WorkflowError(422, "workflow_unavailable", "Recorded runs belong to an agent; this conversation has none.")
     try:
         saved = workflows.read_workflow(thread.agent_id, name)
     except workflows.WorkflowError:
-        raise workflows.WorkflowError(422, "workflow_unavailable", f"The workflow {name!r} is not available.") from None
+        raise workflows.WorkflowError(422, "workflow_unavailable", f"The recorded run {name!r} is not available.") from None
     if not saved.enabled:
-        raise workflows.WorkflowError(422, "workflow_disabled", f"The workflow {name!r} is switched off. Switch it on before running it.")
+        raise workflows.WorkflowError(422, "workflow_disabled", f"The recorded run {name!r} is switched off. Switch it on before running it.")
     values = replay.check_values(saved.inputs, inputs)
     planned = replay.plan(
         saved.steps, values, workspace=thread.workspace_path or "", provider=thread.provider,
         recorded_provider=saved.provider, host_os=sys.platform, recorded_os=saved.host_os,
     )
     if not planned:
-        raise workflows.WorkflowError(422, "workflow_unavailable", f"The workflow {name!r} has no steps to run.")
+        raise workflows.WorkflowError(422, "workflow_unavailable", f"The recorded run {name!r} has no steps to run.")
     return Prepared(name, saved.revision, values, planned, replay.prompt_block(name, saved.description, planned, values))
 
 

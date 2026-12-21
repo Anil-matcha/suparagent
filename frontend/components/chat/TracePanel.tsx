@@ -143,10 +143,10 @@ function TraceBody({ threadId, agentId, refreshKey }: { threadId: number | null;
           <WorkflowReview agentId={agentId} threadId={trace.thread_id} turnId={shown} onClose={() => setReviewing(false)} />
         ) : (
           <div className="flex flex-col items-start gap-1.5">
-            <Button size="sm" onClick={() => setReviewing(true)}>Save as workflow</Button>
+            <Button size="sm" onClick={() => setReviewing(true)}>Save as recorded run</Button>
             <p className="text-xs text-muted">
-              Turns the steps below into a reusable workflow. You choose which steps to keep and name it first. It is saved
-              switched off and nothing runs it yet. Nothing is saved until you press Save, and you can Undo.
+              Turns the steps below into a recorded run you can repeat later. You choose which steps to keep and name it first.
+              It is saved switched off. Nothing is saved until you press Save, and you can Undo.
             </p>
           </div>
         ))}

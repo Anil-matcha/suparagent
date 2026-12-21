@@ -100,9 +100,9 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
   if (receipt) {
     return (
       <div className="flex flex-col gap-2 rounded-card border border-line p-3">
-        <Banner tone="success" title={`Workflow saved: ${receipt.name}`}>
+        <Banner tone="success" title={`Recorded run saved: ${receipt.name}`}>
           {receipt.inputs > 0 ? `It has ${receipt.inputs} input${receipt.inputs === 1 ? "" : "s"}. ` : ""}
-          It is switched off and nothing runs it yet. Undo removes it if you have not changed it.
+          It is switched off, so it cannot run until you switch it on. Undo removes it if you have not changed it.
         </Banner>
         {error && <p role="alert" className="text-xs text-danger">{error}</p>}
         <div className="flex gap-2">
@@ -125,7 +125,7 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
   return (
     <div className="flex flex-col gap-3 rounded-card border border-line p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium">Save as workflow</p>
+        <p className="text-sm font-medium">Save as recorded run</p>
         <Badge tone={included.length > 0 && keptSummary(draft.steps, included).startsWith("Repeats") ? "success" : "accent"}>
           {keptSummary(draft.steps, included)}
         </Badge>
@@ -142,7 +142,7 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
           <>
             <p className="text-xs text-muted">
               These values from your request were used as typed. Tick one to make it a blank that is filled in each time
-              the workflow is repeated; today&apos;s value is kept as the example. Unticked values stay fixed.
+              the recorded run is repeated; today&apos;s value is kept as the example. Unticked values stay fixed.
             </p>
             <ul className="flex flex-col gap-2">
               {offeredInputs.map((input) => {
@@ -222,7 +222,7 @@ function ReviewBody({ agentId, threadId, turnId, onClose }: { agentId: number; t
       </p>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="primary" loading={busy} disabled={!check.ok || busy} onClick={() => void save()}>Save workflow</Button>
+        <Button size="sm" variant="primary" loading={busy} disabled={!check.ok || busy} onClick={() => void save()}>Save recorded run</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
         {!check.ok && <span className="text-xs text-muted">{check.reason}</span>}
       </div>

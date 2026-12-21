@@ -65,7 +65,7 @@ class Workflow:
 def check_name(name: str) -> str:
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise WorkflowError(
-            422, "invalid_workflow_name", "A workflow name uses lowercase letters, digits and dashes, up to 48 characters."
+            422, "invalid_workflow_name", "A recorded run name uses lowercase letters, digits and dashes, up to 48 characters."
         )
     return name
 
@@ -82,7 +82,7 @@ def _root(agent_id: int, *, create: bool = False):
     root = home / WORKFLOWS_DIR
     for path in (home, root):
         if path.is_symlink():
-            raise WorkflowError(409, "workflow_path_unsafe", "The workflows folder is a link, so it is not used.")
+            raise WorkflowError(409, "workflow_path_unsafe", "The recorded runs folder is a link, so it is not used.")
     if create:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
     return root
@@ -92,7 +92,7 @@ def _dir(agent_id: int, name: str, *, create: bool = False):
     check_name(name)
     directory = _root(agent_id, create=create) / name
     if directory.is_symlink():
-        raise WorkflowError(409, "workflow_path_unsafe", "This workflow is a link, so it is not used.")
+        raise WorkflowError(409, "workflow_path_unsafe", "This recorded run is a link, so it is not used.")
     if create:
         directory.mkdir(exist_ok=True, mode=0o700)
     return directory
@@ -104,7 +104,7 @@ def _lock(agent_id: int):
     root = _root(agent_id, create=True)
     path = root.parent / ".workflows.lock"
     if path.is_symlink():
-        raise WorkflowError(409, "workflow_path_unsafe", "The workflows lock is a link, so it is not used.")
+        raise WorkflowError(409, "workflow_path_unsafe", "The recorded runs lock is a link, so it is not used.")
     fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "r+b") as handle:
         if os.name == "nt":
@@ -189,7 +189,7 @@ def list_workflows(agent_id: int) -> list[Workflow]:
 def read_workflow(agent_id: int, name: str) -> Workflow:
     workflow = _read(agent_id, name)
     if workflow is None:
-        raise WorkflowError(404, "workflow_not_found", "No such workflow.")
+        raise WorkflowError(404, "workflow_not_found", "No such recorded run.")
     return workflow
 
 
@@ -201,14 +201,14 @@ def create_workflow(agent_id: int, name: str, description: str, draft: dict, *, 
     check_name(name)
     description = _one_line(redact_json(description))
     if not description:
-        raise WorkflowError(422, "invalid_workflow", "A workflow needs a short description.")
+        raise WorkflowError(422, "invalid_workflow", "A recorded run needs a short description.")
     if len(description) > DESCRIPTION_MAX:
         raise WorkflowError(422, "invalid_workflow", f"The description must be at most {DESCRIPTION_MAX} characters.")
     steps = draft.get("steps") or []
     if not steps:
-        raise WorkflowError(422, "invalid_workflow", "A workflow needs at least one step.")
+        raise WorkflowError(422, "invalid_workflow", "A recorded run needs at least one step.")
     if len(steps) > MAX_STEPS:
-        raise WorkflowError(422, "workflow_too_large", f"A workflow can have at most {MAX_STEPS} steps.")
+        raise WorkflowError(422, "workflow_too_large", f"A recorded run can have at most {MAX_STEPS} steps.")
     document = redact_json({
         "version": VERSION,
         "name": name,
@@ -230,18 +230,18 @@ def create_workflow(agent_id: int, name: str, description: str, draft: dict, *, 
     text = json.dumps(document, ensure_ascii=False, indent=2)
     if len(text.encode("utf-8")) > FILE_MAX_BYTES:
         raise WorkflowError(
-            422, "workflow_too_large", f"A workflow can be at most {FILE_MAX_BYTES // 1024} KB. Leave out some steps."
+            422, "workflow_too_large", f"A recorded run can be at most {FILE_MAX_BYTES // 1024} KB. Leave out some steps."
         )
     with _lock(agent_id):
         if (_dir(agent_id, name) / WORKFLOW_FILE).exists():
-            raise WorkflowError(409, "workflow_exists", "A workflow with this name already exists. Choose another name.")
+            raise WorkflowError(409, "workflow_exists", "A recorded run with this name already exists. Choose another name.")
         existing = {w.name for w in list_workflows(agent_id)}
         if len(existing) >= MAX_WORKFLOWS:
-            raise WorkflowError(422, "too_many_workflows", f"An agent can have at most {MAX_WORKFLOWS} workflows.")
+            raise WorkflowError(422, "too_many_workflows", f"An agent can have at most {MAX_WORKFLOWS} recorded runs.")
         directory = _dir(agent_id, name, create=True)
         path = directory / WORKFLOW_FILE
         if path.is_symlink():
-            raise WorkflowError(409, "workflow_path_unsafe", "This workflow is a link, so it is not used.")
+            raise WorkflowError(409, "workflow_path_unsafe", "This recorded run is a link, so it is not used.")
         fd, tmp = tempfile.mkstemp(dir=directory, prefix=".workflow-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -261,7 +261,7 @@ def _delete(agent_id: int, name: str) -> None:
     directory = _dir(agent_id, name)
     path = directory / WORKFLOW_FILE
     if not directory.is_dir() or not (path.is_file() or path.is_symlink()):
-        raise WorkflowError(404, "workflow_not_found", "No such workflow.")
+        raise WorkflowError(404, "workflow_not_found", "No such recorded run.")
     # Only the workflow file and our own temp files go; anything else in the folder stays.
     path.unlink()
     for leftover in directory.glob(".workflow-*.tmp"):
@@ -282,7 +282,7 @@ def set_enabled(agent_id: int, name: str, enabled: bool) -> Workflow:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            raise WorkflowError(404, "workflow_not_found", "No such workflow.") from None
+            raise WorkflowError(404, "workflow_not_found", "No such recorded run.") from None
         data["enabled"] = bool(enabled)
         text = json.dumps(data, ensure_ascii=False, indent=2)
         if current.enabled == bool(enabled):
@@ -315,9 +315,9 @@ def undo_workflow(agent_id: int, name: str, expected_revision: str) -> None:
         try:
             current = read_workflow(agent_id, name)
         except WorkflowError:
-            raise WorkflowError(409, "workflow_undo_stale", "This workflow is gone or changed, so Undo was refused.") from None
+            raise WorkflowError(409, "workflow_undo_stale", "This recorded run is gone or changed, so Undo was refused.") from None
         if current.revision != expected_revision or not current.source.startswith(SOURCE_PREFIX):
-            raise WorkflowError(409, "workflow_undo_stale", "This workflow changed after it was saved. Undo was refused.")
+            raise WorkflowError(409, "workflow_undo_stale", "This recorded run changed after it was saved. Undo was refused.")
         _delete(agent_id, name)
 
 
