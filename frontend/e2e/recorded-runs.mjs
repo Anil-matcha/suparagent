@@ -6,7 +6,7 @@
 // It starts its own backend (a throwaway SQLite file, loopback sign-in) and the web UI on ports 8000 and 3000, so
 // stop any you have running first. No engine runs: the finished turn (two tool calls) is stored straight in the
 // database the way an adapter stores it, so this checks the page and the routes, not an engine. Run only checks
-// that the page sends the right request. Needs `desktop/npm run setup` for Playwright and a Chrome or Edge install.
+// the request the page sends; that request is dropped, so no engine is ever started. Needs `desktop/npm run setup` for Playwright and a Chrome or Edge install.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -72,6 +72,17 @@ async function post(url, body) {
   return response.json();
 }
 
+// The tab row scrolls sideways in a narrow panel, so a click on a half-hidden tab can land while it is still moving.
+async function openSteps(page) {
+  const tab = page.getByRole("tab", { name: "Steps" });
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await tab.click();
+    await page.waitForTimeout(400);
+    if ((await tab.getAttribute("aria-selected")) === "true") return;
+  }
+  throw new Error("the Steps tab did not open");
+}
+
 let browser;
 let page;
 try {
@@ -106,10 +117,14 @@ try {
   browser = await chromium.launch({ channel, headless: false, args: ["--window-size=1400,900"] });
   const context = await browser.newContext({ viewport: { width: 1400, height: 880 } });
   page = await context.newPage();
+  // Recorded runs are an experimental device setting, off by default.
+  await page.addInitScript(() => {
+    if (localStorage.getItem("od-recorded-runs") === null) localStorage.setItem("od-recorded-runs", "1");
+  });
 
   await page.goto(`http://localhost:3000/chat/?thread=${thread.id}`);
   await page.getByRole("button", { name: /^Workspace/ }).first().click();
-  await page.getByRole("tab", { name: "Steps" }).click();
+  await openSteps(page);
   check(true, "the Steps tab opens");
 
   await page.getByText("Write the plan", { exact: true }).first().waitFor({ timeout: 90_000 });
@@ -160,14 +175,25 @@ try {
   check((await value.inputValue()) === "notes.md", "the blank starts with the recorded example");
   await value.fill("report.md");
 
+  // The turn request is looked at and then dropped, so Run never starts an engine, even on a machine that has one.
+  await page.route(/\/threads\/\d+\/turns$/, (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
   const sent = page.waitForRequest((request) => request.method() === "POST" && /\/threads\/\d+\/turns$/.test(request.url()), { timeout: 30_000 });
   await page.getByRole("button", { name: "Run", exact: true }).click();
   const request = await sent;
   const body = JSON.parse(request.postData() ?? "{}");
   check(body.workflow?.name === "make-notes" && body.workflow?.inputs?.doc === "report.md", "Run sends the recorded run's name and the new value");
   check(/make-notes/.test(body.prompt_text ?? ""), "the message names the recorded run");
-  const response = await request.response();
-  console.log(`info   the turn request answered ${response?.status()} (no engine is set up here, so only the request is checked)`);
+
+  // Switched off on this device: the steps stay visible, the save button and the Recorded runs view go away.
+  await page.evaluate(() => localStorage.setItem("od-recorded-runs", "0"));
+  await page.reload();
+  // The panel may or may not reopen by itself after a reload: wait for it, then open it if it did not.
+  const stepsTab = page.getByRole("tab", { name: "Steps" });
+  await stepsTab.waitFor({ timeout: 15_000 }).catch(() => page.getByRole("button", { name: /^Workspace/ }).first().click());
+  await openSteps(page);
+  await page.getByText("Write the plan", { exact: true }).waitFor({ timeout: 30_000 });
+  check((await page.getByRole("button", { name: "Save as recorded run" }).count()) === 0, "switched off: no Save as recorded run button");
+  check((await page.getByRole("group", { name: "Steps view" }).count()) === 0, "switched off: no Recorded runs view");
 } catch (error) {
   failures.push(String(error?.stack ?? error));
   if (page && process.env.RECORDED_E2E_DEBUG) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
 import {
@@ -17,6 +17,7 @@ import {
   type TraceStatus,
   type TraceStep,
 } from "@/lib/run-trace";
+import { readRecordedRunsEnabled, subscribeRecordedRunsPrefs } from "@/lib/recorded-runs-preferences";
 import { canOfferSave } from "@/lib/workflow-draft";
 import { Button } from "@/components/ui/Button";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
@@ -186,8 +187,9 @@ function TraceBody({
   onRun: (name: string, values: Record<string, string>) => Promise<string | null>;
 }) {
   const [view, setView] = useState<View>("turn");
-  // Recorded runs belong to an agent; without one there is only the turn's steps.
-  if (agentId === null) return <TurnSteps threadId={threadId} agentId={null} refreshKey={refreshKey} />;
+  const enabled = useSyncExternalStore(subscribeRecordedRunsPrefs, () => readRecordedRunsEnabled(), () => false);
+  // Recorded runs belong to an agent and are experimental (a device setting); otherwise there is only the turn's steps.
+  if (agentId === null || !enabled) return <TurnSteps threadId={threadId} agentId={null} refreshKey={refreshKey} />;
   return (
     <div className="flex flex-col gap-3">
       <div role="group" aria-label="Steps view" className="inline-flex self-start rounded-full bg-inset p-1">
