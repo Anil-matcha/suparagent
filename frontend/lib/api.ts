@@ -1578,6 +1578,7 @@ export const api = {
   // Support tickets (BL-196): Gmail threads with a status kept in Open Dots only, and a chat about each one.
   getTickets: (agentId: number) => request<TicketListResponse>(`/agents/${agentId}/tickets`),
   syncTickets: (agentId: number) => request<TicketSyncResponse>(`/agents/${agentId}/tickets/sync`, { method: "POST" }),
+  cleanupTickets: (agentId: number) => request<{ ignored: number }>(`/agents/${agentId}/tickets/cleanup`, { method: "POST" }),
   setTicketStatus: (agentId: number, ticketId: number, status: TicketStatus, summary?: string) =>
     request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/status`, { method: "PUT", body: JSON.stringify(summary === undefined ? { status } : { status, summary }) }),
   openTicketChat: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/chat`, { method: "POST" }),

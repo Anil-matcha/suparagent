@@ -14,6 +14,7 @@ label. The owner's mailbox is exactly as it was.
 Sending stays under the existing approval rules; none of this sends mail.
 """
 import asyncio
+import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,7 +33,14 @@ MAX_SUBJECT = 200
 SYNC_QUERY = "newer_than:30d -in:drafts"
 SYNC_PAGES = 3                    # at most this many pages of 30 messages per account per sync
 SYNC_BUDGET_SECONDS = 20
-SKIP_LABELS = frozenset({"SPAM", "TRASH", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"})
+SKIP_LABELS = frozenset({"SPAM", "TRASH", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"})
+# Local parts that mark automated mail: noreply, alerts, notifications, bounces and the like.
+_AUTOMATED_LOCAL = re.compile(
+    r"^(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|alerts?|insta[-_.]?alerts?|notifications?|notify|mailer[-_.]?daemon|"
+    r"postmaster|bounces?|automated|auto[-_.]?(reply|response|mail)|system|updates|newsletter|statements?|e[-_.]?statements?|"
+    r"transactions?|billing[-_.]?noreply|info[-_.]?alerts?)([-_.+].*)?$")
+_AUTOMATED_NAME = re.compile(r"\b(alerts?|instaalerts?|notifications?|no[- ]?reply|do not reply|mailer[- ]daemon)\b", re.I)
+_BULK_PRECEDENCE = frozenset({"bulk", "auto_reply", "auto-reply", "junk", "list"})
 _clock = time.monotonic
 
 NOT_FOUND = {"error": "No such ticket.", "code": "ticket_not_found"}
@@ -56,6 +64,7 @@ def decide(ticket: SupportTicket | None, view: ThreadView) -> tuple[str, bool] |
     """The status a thread should have after this look at it, and whether that reopens a ticket. None: no ticket.
 
     * A thread with no customer message (only the owner's own mail) is never a ticket.
+    * An `ignored` ticket stays ignored until a customer message newer than the one last seen arrives.
     * A new ticket is `open` when the customer wrote last, `waiting` when the owner did.
     * A customer message newer than the one last seen AND newer than the last status change reopens a `waiting` or
       `resolved` ticket (and keeps an `open` one open). The change time matters: a message that arrived before the
@@ -71,9 +80,60 @@ def decide(ticket: SupportTicket | None, view: ThreadView) -> tuple[str, bool] |
     customer = view.last_customer_at
     if customer is not None and (seen is None or customer > seen) and (changed is None or customer > changed):
         return "open", ticket.status != "open"
+    if ticket.status == "ignored":
+        return "ignored", False
     if ticket.status == "open" and view.last_from_owner and (changed is None or view.last_at > changed):
         return "waiting", False
     return ticket.status, False
+
+
+def _header(row: dict, name: str) -> str | None:
+    """A header value when the fetch result exposes headers (a dict, or a list of {name, value}); else None."""
+    headers = row.get("headers")
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            if isinstance(key, str) and key.lower() == name and isinstance(value, str):
+                return value
+    elif isinstance(headers, list):
+        for item in headers:
+            if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].lower() == name \
+                    and isinstance(item.get("value"), str):
+                return item["value"]
+    return None
+
+
+def automated_sender(sender: object) -> bool:
+    """Whether a sender such as 'HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>' is an automated address."""
+    address = address_of(sender)
+    if address is None:
+        return False
+    if _AUTOMATED_LOCAL.match(address.split("@", 1)[0]):
+        return True
+    name = sender.split("<", 1)[0] if isinstance(sender, str) and "<" in sender else ""
+    return bool(name and _AUTOMATED_NAME.search(name))
+
+
+def skip_reason(row: dict) -> str | None:
+    """Why a message is automated or bulk mail and never a customer conversation, or None for a real message.
+
+    Pure: it looks only at the sender, the Gmail category labels and, when the fetch result exposes them, the list and
+    bulk headers (List-Unsubscribe, Precedence bulk/auto, Auto-Submitted other than "no")."""
+    labels = row.get("labelIds")
+    if isinstance(labels, list):
+        hit = SKIP_LABELS & {x for x in labels if isinstance(x, str)}
+        if hit:
+            return "label:" + sorted(hit)[0].lower()
+    if automated_sender(row.get("sender") or row.get("from")):
+        return "automated_sender"
+    if _header(row, "list-unsubscribe") is not None or _header(row, "list-id") is not None:
+        return "list_header"
+    precedence = _header(row, "precedence")
+    if precedence is not None and precedence.strip().lower() in _BULK_PRECEDENCE:
+        return "precedence"
+    auto = _header(row, "auto-submitted")
+    if auto is not None and auto.strip().lower() != "no":
+        return "auto_submitted"
+    return None
 
 
 def thread_views(rows: list, owner_address: str | None) -> dict[str, ThreadView]:
@@ -82,14 +142,16 @@ def thread_views(rows: list, owner_address: str | None) -> dict[str, ThreadView]
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("threadId"), str):
             continue
-        labels = row.get("labelIds")
-        if isinstance(labels, list) and SKIP_LABELS & {x for x in labels if isinstance(x, str)}:
-            continue
         sent = when_of(row)
         sender = row.get("sender") or row.get("from")
         if sent is None or not isinstance(sender, str):
             continue
         own = owner_address is not None and address_of(sender) == owner_address
+        # The owner's own mail is kept (a reply makes the thread `waiting`) unless a label such as Spam hides it;
+        # automated and bulk mail from anyone else is not a customer message.
+        reason = skip_reason(row)
+        if reason is not None and (not own or reason.startswith("label:")):
+            continue
         entry = best.setdefault(row["threadId"], {"last": None, "customer": None, "subject": None, "who": None})
         if entry["last"] is None or sent > entry["last"][0]:
             entry["last"] = (sent, own)
@@ -293,6 +355,26 @@ async def set_status(rt, agent_id: int, ticket_id: int, status: str, summary: st
         _move(ticket, status, text, "owner")
         await db.commit()
         return view(ticket)
+
+
+async def cleanup(rt, agent_id: int) -> dict | None:
+    """One-time clean-up: open and waiting tickets whose customer is an automated sender become `ignored`.
+    Local records only. Returns {"ignored": n}; None when the agent is not this owner's."""
+    async with rt.session() as db:
+        agent = await _agent(db, rt, agent_id)
+        if agent is None:
+            return None
+        await begin_write(db)
+        rows = (await db.execute(select(SupportTicket).where(
+            SupportTicket.agent_id == agent_id, SupportTicket.status.in_(("open", "waiting"))))).scalars()
+        count = 0
+        for ticket in rows:
+            if visible(agent, ticket) and automated_sender(ticket.customer):
+                ticket.status = "ignored"
+                ticket.status_changed_at = datetime.now(UTC)
+                count += 1
+        await db.commit()
+        return {"ignored": count}
 
 
 def _move(ticket: SupportTicket, status: str, summary: str | None, by: str) -> None:

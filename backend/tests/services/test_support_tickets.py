@@ -314,3 +314,74 @@ async def test_a_failed_first_message_still_opens_the_chat(world, mail, sessions
 
     out = await support_tickets.open_chat(runtime, agent.id, row.id, send_turn=broken)
     assert out["created"] is True and out["started"] is False and out["thread_id"]
+
+
+# -- junk: automated and bulk mail is never a ticket ---------------------------------------------------------------------
+
+BANK = "HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>"
+
+
+def test_the_bank_alert_is_skipped_and_a_normal_customer_message_is_not():
+    assert support_tickets.skip_reason(message("b1", 1, sender=BANK)) == "automated_sender"
+    assert support_tickets.skip_reason(message("c1", 1)) is None
+
+
+@pytest.mark.parametrize("sender", ["noreply@shop.example", "No-Reply <no-reply@x.example>", "Shop Notifications <hello@shop.example>",
+                                    "MAILER-DAEMON@googlemail.com", "notifications@github.com", "donotreply@bank.example"])
+def test_automated_senders_are_skipped(sender):
+    assert support_tickets.skip_reason(message("x", 1, sender=sender)) == "automated_sender"
+
+
+@pytest.mark.parametrize("label", ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"])
+def test_gmail_bulk_categories_are_skipped(label):
+    assert support_tickets.skip_reason(message("x", 1, labels=[label])) == f"label:{label.lower()}"
+
+
+def test_list_and_bulk_headers_are_skipped_when_exposed():
+    base = message("x", 1)
+    assert support_tickets.skip_reason({**base, "headers": {"List-Unsubscribe": "<mailto:u@x.example>"}}) == "list_header"
+    assert support_tickets.skip_reason({**base, "headers": [{"name": "Precedence", "value": "bulk"}]}) == "precedence"
+    assert support_tickets.skip_reason({**base, "headers": {"Auto-Submitted": "auto-generated"}}) == "auto_submitted"
+    assert support_tickets.skip_reason({**base, "headers": {"Auto-Submitted": "no"}}) is None
+
+
+def test_a_reply_thread_is_still_a_ticket_and_a_bank_alert_thread_is_not():
+    rows = [message("t1", 1), message("t1", 2, sender=OWNER), message("t1", 3), message("b", 1, sender=BANK),
+            message("b", 2, sender=OWNER)]
+    views = thread_views(rows, OWNER)
+    assert set(views) == {"t1", "b"}
+    assert views["t1"].last_customer_at == at(3)
+    assert decide(None, views["b"]) is None
+
+
+async def test_an_ignored_ticket_stays_ignored_until_the_customer_replies(world, mail, sessions):
+    runtime, engine, agent = world
+    await grant(sessions, agent, {})
+    mail.rows = [message("t1", 1)]
+    await support_tickets.sync(runtime, agent.id)
+    ticket_id = (await tickets(sessions))["t1"].id
+    done = await support_tickets.set_status(runtime, agent.id, ticket_id, "ignored", None)
+    assert done["status"] == "ignored"
+    await support_tickets.sync(runtime, agent.id)
+    assert (await tickets(sessions))["t1"].status == "ignored"
+    listed = await support_tickets.list_tickets(runtime, agent.id)
+    assert listed["counts"]["ignored"] == 1 and listed["counts"]["open"] == 0
+    mail.rows = [message("t1", 1), message("t1", 9)]
+    await support_tickets.sync(runtime, agent.id)
+    assert (await tickets(sessions))["t1"].status == "open"
+
+
+async def test_sync_creates_no_ticket_for_bank_alerts_and_cleanup_ignores_old_ones(world, mail, sessions):
+    runtime, engine, agent = world
+    await grant(sessions, agent, {})
+    mail.rows = [message("t1", 1), message("b1", 2, sender=BANK)]
+    await support_tickets.sync(runtime, agent.id)
+    assert set(await tickets(sessions)) == {"t1"}
+    async with sessions() as db:  # a noisy row made before the skip rules existed
+        db.add(SupportTicket(owner_id=agent.owner_id, agent_id=agent.id, account_id=ACCOUNT, thread_id="old",
+                             customer=BANK, status="open"))
+        await db.commit()
+    out = await support_tickets.cleanup(runtime, agent.id)
+    assert out == {"ignored": 1}
+    found = await tickets(sessions)
+    assert (found["old"].status, found["t1"].status) == ("ignored", "open")
