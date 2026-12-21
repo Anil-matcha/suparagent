@@ -32,6 +32,23 @@ TRIAGE_MARK = "gmail_triage_mark"
 TICKET_CLOSE = "support_ticket_close"
 # Sorting support mail: the worker says which review tickets need a reply (BL-196). Same local-only rules as TICKET_CLOSE.
 TICKET_CLASSIFY = "support_ticket_classify"
+# The words of the sort, one copy: the tool description, the memory-server tool and the sort prompt all use them.
+VERDICT_HELP = (
+    "needs_reply (a real person asking for help, reporting a problem, asking about the product or service, or a complaint or "
+    "refund request), needs_attention (mail the owner must act on that is NOT a customer asking for help: a vendor's API balance "
+    "or usage paused or low, a failed payment on a service the owner pays for, an account or security alert on the owner's own "
+    "accounts, an expiring domain or certificate, a legal or compliance notice, or a notice of an outage that affects customers), "
+    "waiting_on_customer (the owner already replied and the customer owes an answer) or not_support (receipts for money received, "
+    "newsletters, cold sales pitches, partnership proposals, notifications that need no action, marketing, personal chat)")
+PRIORITY_HELP = (
+    "For needs_reply and needs_attention also give a priority. For needs_reply: urgent = a data-deletion or privacy request, a "
+    "refund, chargeback or unauthorized-charge risk, a cancellation by an upset customer, an outage or a blocked paying customer, "
+    "a legal threat, or a long wait; high = a clear product problem or a paying customer waiting; normal = an ordinary question or "
+    "a request for credit, a grant or a discount; low = minor or nice to have. For needs_attention: urgent = something already "
+    "stopped or an expiry within days; high = will stop soon; normal or low otherwise.")
+READ_RULE = (
+    "If a thread's subject is generic (it starts with Re: or Fwd:, is very short, or is missing) you MUST read the thread with "
+    "gmail_fetch_thread before you give a verdict, and you may not give not_support with a reason that says the subject is unclear.")
 CLASSIFY_MAX_ITEMS = 25
 # Learning from the owner's past replies (BL-174; services/history_reader.py and services/history_learning.py). Neither
 # tool is a plain Composio call, and both are refused unless the owner turned the learning on for the account.
@@ -334,21 +351,17 @@ TOOLS: tuple[Tool, ...] = (
     # Not a Composio tool either: it records the worker's verdict on tickets that are waiting for review. Local only.
     _app_read(TICKET_CLASSIFY, "gmail", "GMAIL_SUPPORT_TICKET_CLASSIFY",
               "Sort support tickets that are waiting for review, in this app only; it does not touch Gmail. For each thread give a "
-              "verdict: needs_reply (a real person asking for help, reporting a problem, asking about the product or service, or a "
-              "complaint or refund request), waiting_on_customer (the owner already replied and the customer owes an answer) or "
-              "not_support (receipts, invoices, payment or bank alerts, security notices, newsletters, notifications, marketing, "
-              "personal chat) and a short reason. For needs_reply also give a priority: urgent = an angry or at-risk customer, an outage, "
-              "money, a legal, chargeback or data-deletion request, a blocked customer, or a long wait; high = a clear problem or a "
-              "paying customer waiting; normal = an ordinary question; low = minor or nice to have. Call it once per batch of at most 25 threads. Threads outside the share of mail "
-              "you were given, or not waiting for review, are skipped.",
+              "verdict: " + VERDICT_HELP + " and a short reason. " + PRIORITY_HELP + " " + READ_RULE +
+              " Call it once per batch of at most 25 threads. Threads outside the share of mail you were given, or not waiting for "
+              "review, are skipped.",
               {"items": {"type": "array", "maxItems": CLASSIFY_MAX_ITEMS, "description": "One entry per thread.",
                          "items": {"type": "object", "additionalProperties": False,
                                    "required": ["thread_id", "verdict", "reason"],
                                    "properties": {"thread_id": MESSAGE_ID,
-                                                  "verdict": {"type": "string", "enum": ["needs_reply", "waiting_on_customer", "not_support"], "minLength": 1, "maxLength": 30},
+                                                  "verdict": {"type": "string", "enum": ["needs_reply", "needs_attention", "waiting_on_customer", "not_support"], "minLength": 1, "maxLength": 30},
                                                   "reason": _text(200, "One short sentence on why. No names, addresses or order numbers."),
                                                   "priority": {"type": "string", "enum": ["urgent", "high", "normal", "low"], "minLength": 1, "maxLength": 10,
-                                                               "description": "Required for needs_reply."},
+                                                               "description": "Required for needs_reply and needs_attention."},
                                                   "priority_reason": _text(200, "One short line on why this priority. No names, addresses or order numbers.")}}}},
               ("items",), special="ticket_classify"),
     # Reads, on the server, the next batch of the owner's past replies in their support mail: short redacted pairs, no ids.

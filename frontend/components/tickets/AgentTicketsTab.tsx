@@ -7,8 +7,8 @@ import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import { chatRouteHref } from "@/lib/panel";
 import {
-  accountChoices, accountLabel, autoSortText, sortResultText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
-  parseTicketSync, parseTicketThread, plural, PRIORITIES, PRIORITY_LABEL, sortConfirmText, sortCount, SORT_LABEL, STATUS_LABEL, syncText,
+  accountChoices, accountLabel, autoSortText, sortResultText, cleanupText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, mergeText, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
+  parseTicketSync, parseTicketThread, plural, PRIORITIES, PRIORITY_LABEL, sortConfirmText, sortCount, SORT_LABEL, STATUS_HINT, STATUS_LABEL, syncText,
   titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode, type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
 
@@ -155,6 +155,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     if (result && result.created > 0) { setFilter("review"); setConfirmSort(true); }
   });
   const cleanUp = () => act("cleanup", async () => { const result = await api.cleanupTickets(agentId); if (live.current) setNote(cleanupText(result.ignored)); });
+  const mergeDuplicates = () => act("merge", async () => { const result = await api.mergeTicketDuplicates(agentId); if (live.current) setNote(mergeText(result.merged)); });
   const move = (ticket: Ticket, status: TicketStatus) => act(`s${ticket.id}`, async () => { await api.setTicketStatus(agentId, ticket.id, status); });
   const saveOwnNote = (ticket: Ticket, text: string) => act(`s${ticket.id}`, async () => {
     await api.setTicketStatus(agentId, ticket.id, "resolved", text);
@@ -228,6 +229,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
           </label>
         </div>
         {selected.priority_reason && <p className="text-xs text-muted">Why this priority: {selected.priority_reason}</p>}
+        {selected.status === "attention" && selected.summary && <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Why it needs your attention:</span> {selected.summary}</p>}
         {selected.status === "ignored" && selected.summary && <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Sorted as not support:</span> {selected.summary}</p>}
         {selected.status === "resolved" && selected.summary && (
           <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Summary{selected.summary_by === "agent" ? " (by the worker)" : ""}:</span> {selected.summary}</p>
@@ -282,6 +284,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void refresh()}>{busy === "sync" ? "Reading mail…" : "Refresh from Gmail"}</button>
         <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void cleanUp()} title="Move tickets from noreply, alert and notification senders to Not support">{busy === "cleanup" ? "Cleaning up…" : "Clean up"}</button>
+        <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void mergeDuplicates()} title="The same email in two connected Gmail accounts becomes one ticket">{busy === "merge" ? "Merging…" : "Merge duplicates"}</button>
         <span className="text-xs text-muted" aria-live="polite">{lastSyncedText(lastSyncedAt(settings, refreshedAt), now)}</span>
       </div>
       {settings && (
@@ -336,6 +339,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
           </button>
         ))}
       </div>
+      {STATUS_HINT[filter] && <p className="text-xs text-muted">{STATUS_HINT[filter]}</p>}
       <div className="flex gap-2">
         <input type="search" aria-label="Search tickets" placeholder="Search subject or customer" value={query} onChange={(e) => setQuery(e.target.value)} className={`${FIELD} min-w-0 flex-1`} />
         <select aria-label="Order" className={FIELD} value={order} onChange={(e) => setOrder(e.target.value as TicketSortMode)}>
@@ -367,6 +371,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
               <span className="flex items-start justify-between gap-2"><span className="block truncate font-medium">{titleOf(ticket)}</span><PriorityBadge ticket={ticket} /></span>
               <span className="block truncate text-xs text-muted">{ticket.customer ?? "Unknown sender"}{choices.length > 0 ? ` · ${labelOf(ticket.account_id)}` : ""}</span>
               {ticket.last_message_at && <span className="block text-xs text-muted">{new Date(ticket.last_message_at).toLocaleString()}</span>}
+              {ticket.status === "attention" && ticket.summary && <span className="block truncate text-xs text-muted">Why: {ticket.summary}</span>}
               {ticket.status === "ignored" && ticket.summary && <span className="block truncate text-xs text-muted">Sorted as not support: {ticket.summary}</span>}
             </button>
           </li>

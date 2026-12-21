@@ -45,7 +45,7 @@ async def test_an_empty_list_has_the_exact_shape(client):
     agent = await made(client)
     response = await client.get(f"/api/v1/agents/{agent['id']}/tickets")
     assert response.status_code == 200
-    assert response.json() == {"agent_id": agent["id"], "counts": {"review": 0, "open": 0, "waiting": 0, "resolved": 0, "ignored": 0}, "tickets": []}
+    assert response.json() == {"agent_id": agent["id"], "counts": {"review": 0, "open": 0, "attention": 0, "waiting": 0, "resolved": 0, "ignored": 0}, "tickets": []}
 
 
 async def test_unknown_agent_and_ticket_are_404(client):
@@ -64,7 +64,7 @@ async def test_list_filter_status_change_and_the_summary_rule(client, sessions, 
     first = await seed(sessions, agent["id"], owner, "t1")
     await seed(sessions, agent["id"], owner, "t2", "waiting")
     listed = (await client.get(f"/api/v1/agents/{agent['id']}/tickets")).json()
-    assert listed["counts"] == {"review": 0, "open": 1, "waiting": 1, "resolved": 0, "ignored": 0} and set(listed["tickets"][0]) == SHAPE
+    assert listed["counts"] == {"review": 0, "open": 1, "attention": 0, "waiting": 1, "resolved": 0, "ignored": 0} and set(listed["tickets"][0]) == SHAPE
     only = (await client.get(f"/api/v1/agents/{agent['id']}/tickets?status=waiting")).json()
     assert [t["thread_id"] for t in only["tickets"]] == ["t2"]
     assert (await client.get(f"/api/v1/agents/{agent['id']}/tickets?status=nope")).status_code == 422
@@ -93,3 +93,15 @@ async def test_ignore_a_ticket_and_clean_up_route(client, sessions, owner):
     assert shown.status_code == 200 and shown.json()["status"] == "ignored"
     assert (await client.get(base, params={"status": "ignored"})).json()["counts"]["ignored"] == 1
     assert (await client.post(f"{base}/cleanup")).json() == {"ignored": 0}
+
+
+async def test_attention_is_a_status_and_merge_duplicates_is_owner_scoped(client, sessions, owner):
+    agent = await made(client)
+    await give_gmail(sessions, agent["id"])
+    row = await seed(sessions, agent["id"], owner, "t1", "attention")
+    listed = (await client.get(f"/api/v1/agents/{agent['id']}/tickets", params={"status": "attention"})).json()
+    assert listed["counts"]["attention"] == 1 and [t["id"] for t in listed["tickets"]] == [row]
+    moved = await client.put(f"/api/v1/agents/{agent['id']}/tickets/{row}/status", json={"status": "open"})
+    assert moved.status_code == 200 and moved.json()["status"] == "open"
+    assert (await client.post(f"/api/v1/agents/{agent['id']}/tickets/merge-duplicates")).json() == {"merged": 0}
+    assert (await client.post("/api/v1/agents/999999/tickets/merge-duplicates")).status_code == 404

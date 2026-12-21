@@ -13,6 +13,8 @@ POST /api/v1/agents/{id}/tickets/{ticket}/ignore-sender  move this sender's tick
 DELETE /api/v1/agents/{id}/tickets/ignored-senders?sender=  stop ignoring a sender
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
 PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new mail automatically' (off by default) and its daily cap
+POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
+POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
 POST /api/v1/agents/{id}/tickets/send-to-review          move open tickets back to review
 POST /api/v1/agents/{id}/tickets/sort                    ask the worker to sort the tickets waiting for review
 
@@ -22,7 +24,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
+from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
 from app.services import support_tickets
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
@@ -39,7 +41,7 @@ def _missing() -> HTTPException:
 
 
 @router.get("/{agent_id}/tickets", response_model=TicketList)
-async def list_tickets(agent_id: int, status: Literal["open", "waiting", "resolved", "ignored"] | None = Query(None),
+async def list_tickets(agent_id: int, status: Literal["review", "open", "attention", "waiting", "resolved", "ignored"] | None = Query(None),
                        rt: ThreadRuntime = Depends(get_runtime)):
     found = await support_tickets.list_tickets(rt, agent_id, status)
     if found is None:
@@ -142,6 +144,15 @@ async def allow_ticket_sender(agent_id: int, sender: str = Query(..., max_length
 @router.post("/{agent_id}/tickets/send-to-review", response_model=TicketMoved)
 async def send_tickets_to_review(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
     found = await support_tickets.send_open_to_review(rt, agent_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.post("/{agent_id}/tickets/merge-duplicates", response_model=TicketMerged)
+async def merge_duplicate_tickets(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    """One-time clean-up: tickets for the same email in two connected Gmail accounts become one. Local records only."""
+    found = await support_tickets.merge_duplicates(rt, agent_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return found

@@ -1,7 +1,7 @@
 // Support tickets (BL-196): the plain logic of the Tickets tab, apart from the component.
 // A ticket is a Gmail thread seen with a status that is kept in Open Dots only; nothing here changes the owner's mailbox.
 
-export type TicketStatus = "review" | "open" | "waiting" | "resolved" | "ignored";
+export type TicketStatus = "review" | "open" | "attention" | "waiting" | "resolved" | "ignored";
 export type TicketPriority = "urgent" | "high" | "normal" | "low";
 export type TicketSortMode = "priority" | "newest" | "waiting";
 export type Ticket = {
@@ -38,8 +38,12 @@ export type TicketSettings = {
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
 // Every state is always offered, each with its count. "Not support" is just another section, not a bin.
-export const FILTERS: TicketStatus[] = ["review", "open", "waiting", "resolved", "ignored"];
-export const STATUS_LABEL: Record<TicketStatus, string> = { review: "To review", open: "Open", waiting: "Waiting on customer", resolved: "Resolved", ignored: "Not support" };
+export const FILTERS: TicketStatus[] = ["review", "open", "attention", "waiting", "resolved", "ignored"];
+export const STATUS_LABEL: Record<TicketStatus, string> = { review: "To review", open: "Open", attention: "Needs your attention", waiting: "Waiting on customer", resolved: "Resolved", ignored: "Not support" };
+// One short line under the tabs saying what the selected state holds.
+export const STATUS_HINT: Partial<Record<TicketStatus, string>> = {
+  attention: "Mail you must act on that is not a customer asking for help: a balance or payment problem, an account or legal notice, an expiring domain.",
+};
 export const PRIORITIES: TicketPriority[] = ["urgent", "high", "normal", "low"];
 export const PRIORITY_LABEL: Record<TicketPriority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 export const SORT_LABEL: Record<TicketSortMode, string> = { priority: "Priority", newest: "Newest", waiting: "Waiting longest" };
@@ -74,7 +78,8 @@ export function parseTicketList(raw: unknown): TicketList | null {
   if (typeof r.agent_id !== "number" || !c || typeof c !== "object" || !count(c.open) || !count(c.waiting) || !count(c.resolved)) return null;
   const ignored = c.ignored === undefined ? 0 : c.ignored;
   const review = c.review === undefined ? 0 : c.review;
-  if (!count(ignored) || !count(review)) return null;
+  const attention = c.attention === undefined ? 0 : c.attention;
+  if (!count(ignored) || !count(review) || !count(attention)) return null;
   if (!Array.isArray(r.tickets) || r.tickets.length > MAX_TICKETS) return null;
   const tickets: Ticket[] = [];
   for (const item of r.tickets) {
@@ -82,7 +87,7 @@ export function parseTicketList(raw: unknown): TicketList | null {
     if (!ticket) return null;
     tickets.push(ticket);
   }
-  return { agent_id: r.agent_id, counts: { review, open: c.open, waiting: c.waiting, resolved: c.resolved, ignored }, tickets };
+  return { agent_id: r.agent_id, counts: { review, open: c.open, attention, waiting: c.waiting, resolved: c.resolved, ignored }, tickets };
 }
 
 export function parseTicketSync(raw: unknown): TicketSyncResult | null {
@@ -197,7 +202,7 @@ export const forAccount = (tickets: Ticket[], account: string | null): Ticket[] 
 
 // Status counts for the tickets shown (all accounts, or one account).
 export function countsFor(tickets: Ticket[], account: string | null): TicketCounts {
-  const counts: TicketCounts = { review: 0, open: 0, waiting: 0, resolved: 0, ignored: 0 };
+  const counts: TicketCounts = { review: 0, open: 0, attention: 0, waiting: 0, resolved: 0, ignored: 0 };
   for (const t of forAccount(tickets, account)) counts[t.status] += 1;
   return counts;
 }
@@ -272,6 +277,10 @@ export function autoSortText(settings: TicketSettings, review: number): string {
   }
   const left = Math.max(0, settings.auto_sort_cap - settings.auto_sort_used);
   return `Automatic sorting is on: ${settings.auto_sort_used} of ${plural(settings.auto_sort_cap, "thread")} sorted today` + (left === 0 ? "; new mail waits in To review until tomorrow." : ".");
+}
+
+export function mergeText(merged: number): string {
+  return merged === 0 ? "No duplicates found: no email appears twice across your accounts." : `${plural(merged, "duplicate ticket")} merged into the ticket that was further along.`;
 }
 
 export function cleanupText(ignored: number): string {
