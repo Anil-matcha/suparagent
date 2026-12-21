@@ -10,7 +10,9 @@ but with no way to change anything: the two search tools only read, and
 suggest_profile_change only leaves a draft the person must accept. The two support
 ticket tools (support_ticket_classify, support_ticket_close) change only this
 app's own ticket records, never Gmail, under the same checks as the connected-app
-tools of the same name. No approval is needed or consumed.
+tools of the same name. No approval is needed or consumed. Three more (support_tickets_list, support_ticket_update,
+support_ticket_undo) let the owner work the ticket queue by chat, with the same limits plus a server-side confirmation for
+bulk changes, ignoring a sender and merging duplicates.
 """
 import argparse
 import json
@@ -103,6 +105,17 @@ TOOLS = [
 ]
 
 TOOLS += [_support_tool("support_ticket_classify"), _support_tool("support_ticket_close")]
+
+
+def _ticket_tools():
+    """The three chat tools for the Tickets queue (services/support_ticket_tools.py owns their arguments and rules)."""
+    from app import support_ticket_spec as t
+
+    props = {t.LIST: t.LIST_PROPERTIES, t.UPDATE: t.UPDATE_PROPERTIES, t.UNDO: t.UNDO_PROPERTIES}
+    return [{"name": name, "description": t.DESCRIPTIONS[name], "inputSchema": _schema(props[name], t.REQUIRED[name])} for name in t.NAMES]
+
+
+TOOLS += _ticket_tools()
 
 
 class Server:

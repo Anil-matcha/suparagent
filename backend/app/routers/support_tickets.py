@@ -18,14 +18,19 @@ POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email see
 POST /api/v1/agents/{id}/tickets/send-to-review          move open tickets back to review
 POST /api/v1/agents/{id}/tickets/sort                    ask the worker to sort the tickets waiting for review
 
+POST /api/v1/agents/{id}/tickets/chat                    one message to the agent's single Tickets conversation (the chat box)
+GET  /api/v1/agents/{id}/tickets/receipts                the latest changes made by chat, each with an Undo
+POST /api/v1/agents/{id}/tickets/receipts/{receipt}/undo undo one of them (the same undo as the support_ticket_undo tool)
+
 A status is kept in Open Dots only: nothing here changes the owner's mailbox."""
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
-from app.services import support_tickets
+from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
+from app.services import support_ticket_tools, support_tickets
+from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
 
@@ -182,6 +187,37 @@ async def set_ticket_priority(agent_id: int, ticket_id: int, body: TicketPriorit
     found = await support_tickets.set_priority(rt, agent_id, ticket_id, body.priority)
     if found is None:
         raise _missing()
+    if "error" in found:
+        raise HTTPException(status_code=422, detail={"error_code": found["code"], "message": found["error"]})
+    return found
+
+
+@router.post("/{agent_id}/tickets/chat", response_model=TicketChat)
+async def tickets_chat(agent_id: int, body: TicketChatMessage, rt: ThreadRuntime = Depends(get_runtime)):
+    try:
+        found = await support_tickets.chat(rt, agent_id, body.message)
+    except store.ThreadBusy:
+        raise HTTPException(status_code=409, detail={"error_code": "turn_running", "message": "The agent is still working on your last message."})
+    except Exception:  # noqa: BLE001  the engine is unavailable, not signed in, and so on
+        raise HTTPException(status_code=503, detail={"error_code": "engine_unavailable", "message": "The agent could not start. Its engine may be unavailable; try again in a moment."})
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.get("/{agent_id}/tickets/receipts", response_model=TicketReceipts)
+async def ticket_receipts(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_ticket_tools.recent_receipts(rt, agent_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.post("/{agent_id}/tickets/receipts/{receipt_id}/undo", response_model=TicketUndone)
+async def undo_ticket_receipt(agent_id: int, receipt_id: str, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_ticket_tools.undo_for_owner(rt, agent_id, receipt_id[:40])
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
     if "error" in found:
         raise HTTPException(status_code=422, detail={"error_code": found["code"], "message": found["error"]})
     return found
