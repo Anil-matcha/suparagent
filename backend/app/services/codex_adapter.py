@@ -549,6 +549,10 @@ class _CodexTurn:
             from app.services.routine_uninterrupted import TOOL_NOTE
             instructions = f"{instructions}\n\n{TOOL_NOTE}" if instructions else TOOL_NOTE
         launch = self.ctx.memory_launch
+        if self.ctx.builtin_apps_off:
+            # Codex's own app connectors (its built-in Gmail) bypass this app's account choice and share of mail, so
+            # a ticket sort or chat runs without them (`features.apps`, codex-cli 0.172); only the attached servers remain.
+            common.setdefault("config", {}).setdefault("features", {})["apps"] = False
         if self.computer is not None:
             try:
                 common["config"] = await self._computer_config()

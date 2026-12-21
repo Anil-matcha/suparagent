@@ -778,6 +778,7 @@ class ThreadRuntime:
         model_override: str | None = None,
         effort_override: str | None = None,
         works_on_override: str | None = None,
+        builtin_apps_off: bool = False,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -1012,6 +1013,7 @@ class ThreadRuntime:
             claude_account=agent.claude_account if agent is not None else None,
             routine_origin=team_origin,
             routine_config_allowed=configuration_allowed,
+            builtin_apps_off=builtin_apps_off,
         )
         ctx.draft_only = draft_only
         ctx.media_review_only = any(a.kind == "audio" for a, _ in attached)
@@ -1764,7 +1766,7 @@ class ThreadRuntime:
             computer=old.computer,
             browser=old.browser, host_motion=old.host_motion,
             team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch, checkback_launch=old.checkback_launch, chrome_launch=old.chrome_launch,
-            routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed,
+            routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed, builtin_apps_off=old.builtin_apps_off,
             community_launch=old.community_launch, community_tools=list(old.community_tools),
             community_prompt_note=old.community_prompt_note,
             community_bridge=old.community_bridge,

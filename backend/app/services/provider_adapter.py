@@ -210,6 +210,9 @@ class TurnContext:
     team_launch: object | None = None
     routine_origin: str = "person"
     routine_config_allowed: bool = True
+    # True for a ticket sort or a ticket chat: an engine that ships its own app connectors (Codex's built-in Gmail)
+    # switches them off for this turn, so only this app's connected-app tools can reach the mailbox.
+    builtin_apps_off: bool = False
     # The MCP server giving the turn the agent's past-conversation search
     # (memory_bridge.py), when the engine can mount one.
     memory_launch: object | None = None

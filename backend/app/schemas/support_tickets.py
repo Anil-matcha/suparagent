@@ -79,6 +79,14 @@ class TicketThread(BaseModel):
     older_not_shown: bool
 
 
+class TicketSortResult(BaseModel):
+    state: Literal["running", "done", "unknown"]
+    requested: int
+    sorted: int
+    followup: bool = False
+    at: str
+
+
 class TicketSettings(BaseModel):
     filter: str
     ignored_senders: list[str]
@@ -86,6 +94,7 @@ class TicketSettings(BaseModel):
     auto_sort_cap: int = 50
     auto_sort_used: int = 0
     last_synced_at: str | None = None
+    last_sort: TicketSortResult | None = None
 
 
 class TicketAutoSortRequest(BaseModel):

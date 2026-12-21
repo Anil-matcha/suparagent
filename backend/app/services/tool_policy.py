@@ -185,6 +185,9 @@ def automatic(tool, mode, run, arguments):
         return ('denied', 'unknown_data_tool')
     if tool.startswith('mcp__memory__'):
         # Read-only search of the agent's own history (memory_bridge.py).
+        if tool in ('mcp__memory__support_ticket_classify', 'mcp__memory__support_ticket_close'):
+            # Records in this app's own ticket list only, never Gmail (support_tickets.run_from_memory); a plan changes nothing.
+            return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')
         return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read', 'mcp__memory__knowledge_list', 'mcp__memory__knowledge_read') else ('denied', 'unknown_memory_tool')
     if tool.startswith('mcp__team__'):
         if run.ctx.team is None and getattr(run.ctx, 'team_launch', None) is not None:

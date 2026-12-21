@@ -7,8 +7,10 @@ in the turn's private mailbox folder; the backend answers it for the agent the
 turn belongs to (nothing in a request can name another agent) and writes the
 reply beside it. The same transport as the team tools (app/team/mcp_server.py),
 but with no way to change anything: the two search tools only read, and
-suggest_profile_change only leaves a draft the person must accept. No approval
-is needed or consumed.
+suggest_profile_change only leaves a draft the person must accept. The two support
+ticket tools (support_ticket_classify, support_ticket_close) change only this
+app's own ticket records, never Gmail, under the same checks as the connected-app
+tools of the same name. No approval is needed or consumed.
 """
 import argparse
 import json
@@ -17,6 +19,19 @@ import sys
 import time
 from pathlib import Path
 from uuid import uuid4
+
+
+def _support_tool(name):
+    """The same name, description and arguments as the connected-app tool of that name (composio_tools.py), so a
+    model gets one contract on every engine. The backend decides the agent and the account from the turn."""
+    from app import composio_tools
+
+    tool = composio_tools.BY_NAME[name]
+    return {
+        "name": name,
+        "description": tool.description + " This is the only way a sort or a close counts: a table or a notes file does not record anything.",
+        "inputSchema": _schema({**tool.properties, "account": {**composio_tools.ACCOUNT, "description": "The Gmail account id shown on the thread's line. Leave it out when only one Gmail account is connected."}}, tool.required),
+    }
 
 
 def _schema(properties, required=()):
@@ -86,6 +101,8 @@ TOOLS = [
         }, ("field", "text", "reason")),
     },
 ]
+
+TOOLS += [_support_tool("support_ticket_classify"), _support_tool("support_ticket_close")]
 
 
 class Server:

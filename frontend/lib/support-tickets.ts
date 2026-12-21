@@ -28,9 +28,12 @@ export type TicketSyncResult = { created: number; reopened: number; waiting: num
 export type TicketChat = { thread_id: number; created: boolean; started: boolean };
 export type ThreadMessage = { sender: string | null; at: string | null; from_owner: boolean; text: string; truncated: boolean };
 export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
+// What the latest sort run did, from the server: how many of the `requested` tickets left review (`sorted`). `at` is epoch ms.
+export type TicketSortResult = { state: "running" | "done" | "unknown"; requested: number; sorted: number; followup: boolean; at: number };
 export type TicketSettings = {
   filter: string; ignored_senders: string[];
   auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
+  last_sort: TicketSortResult | null;
 };
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
@@ -120,7 +123,18 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
   return {
     filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200),
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
+    last_sort: parseSortResult(r.last_sort),
   };
+}
+
+function parseSortResult(raw: unknown): TicketSortResult | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.state !== "running" && r.state !== "done" && r.state !== "unknown") return null;
+  if (!count(r.requested) || !count(r.sorted) || r.sorted > r.requested || typeof r.at !== "string") return null;
+  const at = Date.parse(r.at);
+  if (!Number.isFinite(at)) return null;
+  return { state: r.state, requested: r.requested, sorted: r.sorted, followup: r.followup === true, at };
 }
 
 export function parseTicketSort(raw: unknown): TicketSort | null {
@@ -211,6 +225,15 @@ export function showTicketsTab(agent: { is_support_worker?: boolean; connector_s
 }
 
 // What the owner is asked before a sort run, and how many tickets it sends.
+// The honest result line of the latest sort run: never silence when the worker recorded nothing.
+export function sortResultText(result: TicketSortResult | null): string | null {
+  if (!result || result.requested === 0) return null;
+  if (result.state === "running") return result.followup ? "The worker is finishing the sort…" : "The worker is sorting…";
+  if (result.state === "unknown") return "This app could not tell how the last sort went. Check To review.";
+  if (result.sorted === 0) return "The worker did not record any verdicts. Try again, or check that the agent's engine can use the support tools.";
+  const left = result.requested - result.sorted;
+  return `Sorted ${result.sorted} of ${result.requested} thread${result.requested === 1 ? "" : "s"}.` + (left > 0 ? ` ${left} still wait in To review.` : "");
+}
 export const sortCount = (review: number): number => Math.min(review, SORT_CAP);
 export function sortConfirmText(review: number): string {
   const n = sortCount(review);
