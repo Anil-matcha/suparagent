@@ -50,6 +50,7 @@ PEOPLE_TABLES = {"person", "person_invite", "people_audit"}
 MUAPI_TABLES = {"muapi_tool_grant"}
 SHADOW_TABLES = {"shadow_prediction"}
 WORKER_LABEL_TABLES = {"worker_label", "worker_label_action"}
+SUPPORT_TICKET_TABLES = {"support_ticket"}
 APP_EVENT_TABLES = {"app_event_trigger", "app_event_receipt", "app_event_day"}
 SHADOW_FEEDBACK_TABLES = {"shadow_feedback"}
 SAVED_APP_TABLES = {"saved_app"}
@@ -115,6 +116,7 @@ def test_every_table_is_covered_by_one_of_the_snapshots():
         | MUAPI_TABLES
         | SHADOW_TABLES
         | WORKER_LABEL_TABLES
+        | SUPPORT_TICKET_TABLES
         | APP_EVENT_TABLES
         | SHADOW_FEEDBACK_TABLES
         | SAVED_APP_TABLES
@@ -213,6 +215,10 @@ def test_shadow_prediction_table_compiles_to_its_reviewed_postgres_schema():
 
 def test_worker_label_tables_compile_to_their_reviewed_postgres_schema():
     assert postgres_ddl(WORKER_LABEL_TABLES) == snapshot_text(HERE / "postgres_schema_worker_labels.sql")
+
+
+def test_support_ticket_table_compiles_to_its_reviewed_postgres_schema():
+    assert postgres_ddl(SUPPORT_TICKET_TABLES) == snapshot_text(HERE / "postgres_schema_support_tickets.sql")
 
 
 def test_app_event_tables_compile_to_their_reviewed_postgres_schema():
