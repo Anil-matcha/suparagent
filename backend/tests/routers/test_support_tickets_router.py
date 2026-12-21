@@ -105,3 +105,25 @@ async def test_attention_is_a_status_and_merge_duplicates_is_owner_scoped(client
     assert moved.status_code == 200 and moved.json()["status"] == "open"
     assert (await client.post(f"/api/v1/agents/{agent['id']}/tickets/merge-duplicates")).json() == {"merged": 0}
     assert (await client.post("/api/v1/agents/999999/tickets/merge-duplicates")).status_code == 404
+
+
+async def test_chat_receipts_and_undo_routes(client, sessions, owner, rt):
+    from app.services import support_settings, support_ticket_receipts
+
+    assert (await client.post("/api/v1/agents/987654/tickets/chat", json={"message": "hi"})).status_code == 404
+    assert (await client.get("/api/v1/agents/987654/tickets/receipts")).status_code == 404
+    assert (await client.post("/api/v1/agents/987654/tickets/receipts/x/undo")).status_code == 404
+    agent = await made(client)
+    base = f"/api/v1/agents/{agent['id']}/tickets"
+    assert (await client.post(base + "/chat", json={"message": ""})).status_code == 422
+    assert (await client.get(base + "/receipts")).json() == {"receipts": []}
+    missing = await client.post(base + "/receipts/nope/undo")
+    assert missing.status_code == 422 and (missing.json()["detail"]["error_code"] in ("not_allowed", "receipt_not_found"))
+    await give_gmail(sessions, agent["id"])
+    assert (await client.post(base + "/receipts/nope/undo")).json()["detail"]["error_code"] == "receipt_not_found"
+    ticket_id = await seed(sessions, agent["id"], owner)
+    rid = support_ticket_receipts.add(agent["id"], {"at": "2026-01-01T00:00:00+00:00", "by": "agent", "kind": "fields", "text": "1 ticket moved to open",
+                                                    "undoable": True, "changes": [{"ticket_id": ticket_id, "old": {"status": "review"}, "new": {"status": "open"}}]})
+    listed = (await client.get(base + "/receipts")).json()["receipts"]
+    assert listed == [{"id": rid, "at": "2026-01-01T00:00:00+00:00", "by": "agent", "text": "1 ticket moved to open", "tickets": 1, "undoable": True, "undone": False}]
+    assert support_settings.load(agent["id"])["chat_thread_id"] is None

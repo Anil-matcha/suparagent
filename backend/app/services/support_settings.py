@@ -74,7 +74,8 @@ def load(agent_id: int) -> dict:
 
     {"filter", "ignored_senders", "auto_sort" (off by default), "auto_sort_cap" (threads per day), "auto_sort_used"
     (threads sorted automatically today, UTC), "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
-    (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at; or None)}."""
+    (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at; or None),
+    "chat_thread_id" (the agent's one Tickets conversation, or None)}."""
     try:
         raw = json.loads(_path(agent_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -92,7 +93,16 @@ def load(agent_id: int) -> dict:
             "auto_sort": raw.get("auto_sort") is True,
             "auto_sort_cap": _count(raw.get("auto_sort_cap"), AUTO_SORT_CAP_DEFAULT, 1, AUTO_SORT_CAP_MAX),
             "auto_sort_used": _count(raw.get("auto_sort_used"), 0, 0, 10**6) if used_today else 0,
-            "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort"))}
+            "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort")),
+            "chat_thread_id": raw["chat_thread_id"] if type(raw.get("chat_thread_id")) is int and raw["chat_thread_id"] > 0 else None}
+
+
+def set_chat_thread(agent_id: int, thread_id: int | None) -> dict:
+    """Remember the one 'Tickets' conversation of this agent (the chat box on the Tickets tab)."""
+    current = load(agent_id)
+    current["chat_thread_id"] = thread_id
+    _write(agent_id, current)
+    return current
 
 
 def sync_query(base: str, filter_text: str) -> str:

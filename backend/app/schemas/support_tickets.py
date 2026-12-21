@@ -96,6 +96,7 @@ class TicketSettings(BaseModel):
     auto_sort_used: int = 0
     last_synced_at: str | None = None
     last_sort: TicketSortResult | None = None
+    chat_thread_id: int | None = None
 
 
 class TicketAutoSortRequest(BaseModel):
@@ -129,3 +130,26 @@ class TicketSort(BaseModel):
 
 class TicketMerged(BaseModel):
     merged: int
+
+
+class TicketChatMessage(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
+class TicketReceipt(BaseModel):
+    id: str
+    at: str | None
+    by: str | None
+    text: str
+    tickets: int
+    undoable: bool
+    undone: bool
+
+
+class TicketReceipts(BaseModel):
+    receipts: list[TicketReceipt]
+
+
+class TicketUndone(BaseModel):
+    restored: int
+    skipped: list[dict]
