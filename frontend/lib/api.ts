@@ -1814,6 +1814,33 @@ export const api = {
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
 
+  // What the agent did in one turn (the newest unless one is named), read-only.
+  getThreadTrace: (threadId: number, turnId?: number | null) =>
+    request<import("./run-trace").RunTrace>(`/threads/${threadId}/trace${turnId ? `?turn_id=${turnId}` : ""}`),
+
+  // A reviewable workflow draft from one finished turn. Saves and runs nothing.
+  getWorkflowDraft: (threadId: number, turnId?: number | null) =>
+    request<import("./workflow-draft").WorkflowDraft>(`/threads/${threadId}/workflow-draft${turnId ? `?turn_id=${turnId}` : ""}`),
+
+  // Save the chosen steps of a finished turn as a workflow, switched off. The answer holds the receipt Undo needs.
+  saveWorkflow: (agentId: number, name: string, body: { thread_id: number; turn_id: number; description: string; included: number[]; inputs: import("./workflow-draft").InputChoice[]; reviewed: boolean }) =>
+    request<import("./workflow-draft").SavedWorkflow>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify(body) }),
+  undoWorkflow: (agentId: number, name: string, revision: string) =>
+    request<void>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}/undo`, { method: "POST", body: JSON.stringify({ revision }) }),
+
+  // Saved recordings of an agent ("recorded runs" to people). Switched off when saved; a run is only offered once on.
+  listRecordedRuns: (agentId: number) =>
+    request<import("./recorded-runs").RecordedRunSummary[]>(`/agents/${agentId}/workflows`),
+  getRecordedRun: (agentId: number, name: string) =>
+    request<import("./recorded-runs").RecordedRun>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}`),
+  setRecordedRunEnabled: (agentId: number, name: string, enabled: boolean) =>
+    request<import("./recorded-runs").RecordedRunSummary>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}/enabled`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  deleteRecordedRun: (agentId: number, name: string) =>
+    request<void>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  // The latest runs of one recorded run, newest first, each compared with its recording.
+  listRecordedRunHistory: (agentId: number, name: string) =>
+    request<import("./recorded-runs").RunHistoryItem[]>(`/agents/${agentId}/workflows/${encodeURIComponent(name)}/runs`),
+
   markThreadSeen: (threadId: number) =>
     request<void>(`/threads/${threadId}/seen`, { method: "POST" }),
 
@@ -2156,7 +2183,9 @@ export const api = {
   // (at most 3); 422 skill_unavailable when one is missing or off.
   // `screenPick`: where the person pointed on their screen (Point and ask). Its `picture` must be one of
   // `attachmentIds`, else 422 invalid_screen_pick.
-  sendTurn: (threadId: number, promptText: string, attachmentIds: string[] = [], skills: string[] = [], screenPick?: ScreenPickPayload) =>
+  // `workflow`: run one of the agent's switched-on recorded runs with this message, with values for its inputs by
+  // name; 422 workflow_disabled / workflow_unavailable / invalid_input_value / input_looks_secret / unknown_input.
+  sendTurn: (threadId: number, promptText: string, attachmentIds: string[] = [], skills: string[] = [], screenPick?: ScreenPickPayload, workflow?: { name: string; inputs: Record<string, string> }) =>
     request<ThreadTurn>(`/threads/${threadId}/turns`, {
       method: "POST",
       body: JSON.stringify({
@@ -2164,6 +2193,7 @@ export const api = {
         ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         ...(skills.length ? { skills } : {}),
         ...(screenPick ? { screen_pick: screenPick } : {}),
+        ...(workflow ? { workflow } : {}),
       }),
     }),
 

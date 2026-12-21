@@ -1105,7 +1105,7 @@ export function AgentSettingsSidePanel({
           <button
             type="button"
             onClick={onOpenWorkspace}
-            title="Open Workspace (Screen, Routines, Browser, Data)"
+            title="Open Workspace (Screen, Routines, Browser, Data, Steps)"
             aria-label="Open Workspace"
             className={ICON_BTN}
           >
