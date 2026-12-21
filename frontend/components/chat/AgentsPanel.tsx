@@ -1246,7 +1246,7 @@ export function AgentsPanel({
                           setOriginalDraft((current) => current ? { ...current, connector_shares } : current);
                         }}
                       />
-                      <TicketsPanel agentId={draft.id} connectorScopes={draft.connector_scopes} />
+                      <TicketsPanel agentId={draft.id} connectorScopes={draft.connector_scopes} isSupportWorker={agents.find((a) => a.id === draft.id)?.is_support_worker === true} />
                       <WorkerLabelsPanel agentId={draft.id} connectorScopes={draft.connector_scopes} />
                       <HistoryLearningPanel agentId={draft.id} connectorScopes={draft.connector_scopes} />
                       <LessonsPanel agentId={draft.id} connectorScopes={draft.connector_scopes} />

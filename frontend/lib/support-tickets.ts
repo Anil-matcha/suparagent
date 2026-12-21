@@ -1,10 +1,13 @@
-// Support tickets (BL-196): the plain logic of the "Tickets" panel, apart from the component.
+// Support tickets (BL-196): the plain logic of the Tickets tab, apart from the component.
 // A ticket is a Gmail thread seen with a status that is kept in Open Dots only; nothing here changes the owner's mailbox.
 
-export type TicketStatus = "open" | "waiting" | "resolved" | "ignored";
+export type TicketStatus = "review" | "open" | "waiting" | "resolved" | "ignored";
+export type TicketPriority = "urgent" | "high" | "normal" | "low";
+export type TicketSortMode = "priority" | "newest" | "waiting";
 export type Ticket = {
   id: number;
   agent_id: number;
+  account_id: string;
   thread_id: string;
   subject: string | null;
   customer: string | null;
@@ -15,19 +18,30 @@ export type Ticket = {
   resolved_at: string | null;
   reopened_count: number;
   chat_thread_id: number | null;
+  priority: TicketPriority | null;
+  priority_reason: string | null;
+  priority_stale: boolean;
 };
 export type TicketCounts = Record<TicketStatus, number>;
 export type TicketList = { agent_id: number; counts: TicketCounts; tickets: Ticket[] };
 export type TicketSyncResult = { created: number; reopened: number; waiting: number; checked: number; accounts: number; partial: boolean; error: string | null };
 export type TicketChat = { thread_id: number; created: boolean; started: boolean };
+export type ThreadMessage = { sender: string | null; at: string | null; from_owner: boolean; text: string; truncated: boolean };
+export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
+export type TicketSettings = { filter: string; ignored_senders: string[] };
+export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
-export const STATUSES: TicketStatus[] = ["open", "waiting", "resolved"];
-// The Tickets page also offers "Not support" (ignored): automated mail and anything the owner dismissed.
-export const FILTERS: TicketStatus[] = ["open", "waiting", "resolved", "ignored"];
-export const STATUS_LABEL: Record<TicketStatus, string> = { open: "Open", waiting: "Waiting on customer", resolved: "Resolved", ignored: "Not support" };
+// Every state is always offered, each with its count. "Not support" is just another section, not a bin.
+export const FILTERS: TicketStatus[] = ["review", "open", "waiting", "resolved", "ignored"];
+export const STATUS_LABEL: Record<TicketStatus, string> = { review: "To review", open: "Open", waiting: "Waiting on customer", resolved: "Resolved", ignored: "Not support" };
+export const PRIORITIES: TicketPriority[] = ["urgent", "high", "normal", "low"];
+export const PRIORITY_LABEL: Record<TicketPriority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
+export const SORT_LABEL: Record<TicketSortMode, string> = { priority: "Priority", newest: "Newest", waiting: "Waiting longest" };
+export const SORT_CAP = 100; // tickets one "Sort with the worker" click sends; the server enforces the same cap
 
 const MAX_TICKETS = 500;
-const isStatus = (value: unknown): value is TicketStatus => value === "open" || value === "waiting" || value === "resolved" || value === "ignored";
+const isStatus = (value: unknown): value is TicketStatus => typeof value === "string" && (FILTERS as string[]).includes(value);
+const isPriority = (value: unknown): value is TicketPriority => typeof value === "string" && (PRIORITIES as string[]).includes(value);
 const count = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10_000_000;
 const text = (value: unknown, max: number): string | null => (typeof value === "string" && value && value.length <= max ? value : null);
 
@@ -38,10 +52,11 @@ function parseTicket(raw: unknown): Ticket | null {
   const thread = text(r.thread_id, 200);
   if (!thread || !count(r.reopened_count)) return null;
   return {
-    id: r.id, agent_id: r.agent_id, thread_id: thread, subject: text(r.subject, 400), customer: text(r.customer, 400), status: r.status,
+    id: r.id, agent_id: r.agent_id, account_id: text(r.account_id, 200) ?? "", thread_id: thread, subject: text(r.subject, 400), customer: text(r.customer, 400), status: r.status,
     summary: text(r.summary, 4000), summary_by: r.summary_by === "agent" || r.summary_by === "owner" ? r.summary_by : null,
     last_message_at: text(r.last_message_at, 64), resolved_at: text(r.resolved_at, 64), reopened_count: r.reopened_count,
     chat_thread_id: typeof r.chat_thread_id === "number" && Number.isInteger(r.chat_thread_id) ? r.chat_thread_id : null,
+    priority: isPriority(r.priority) ? r.priority : null, priority_reason: text(r.priority_reason, 300), priority_stale: r.priority_stale === true,
   };
 }
 
@@ -52,7 +67,8 @@ export function parseTicketList(raw: unknown): TicketList | null {
   const c = r.counts as Record<string, unknown> | null;
   if (typeof r.agent_id !== "number" || !c || typeof c !== "object" || !count(c.open) || !count(c.waiting) || !count(c.resolved)) return null;
   const ignored = c.ignored === undefined ? 0 : c.ignored;
-  if (!count(ignored)) return null;
+  const review = c.review === undefined ? 0 : c.review;
+  if (!count(ignored) || !count(review)) return null;
   if (!Array.isArray(r.tickets) || r.tickets.length > MAX_TICKETS) return null;
   const tickets: Ticket[] = [];
   for (const item of r.tickets) {
@@ -60,7 +76,7 @@ export function parseTicketList(raw: unknown): TicketList | null {
     if (!ticket) return null;
     tickets.push(ticket);
   }
-  return { agent_id: r.agent_id, counts: { open: c.open, waiting: c.waiting, resolved: c.resolved, ignored }, tickets };
+  return { agent_id: r.agent_id, counts: { review, open: c.open, waiting: c.waiting, resolved: c.resolved, ignored }, tickets };
 }
 
 export function parseTicketSync(raw: unknown): TicketSyncResult | null {
@@ -75,6 +91,34 @@ export function parseTicketChat(raw: unknown): TicketChat | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.thread_id !== "number" || !Number.isInteger(r.thread_id) || typeof r.created !== "boolean" || typeof r.started !== "boolean") return null;
   return { thread_id: r.thread_id, created: r.created, started: r.started };
+}
+
+export function parseTicketThread(raw: unknown): TicketThread | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.ticket_id !== "number" || !Array.isArray(r.messages) || r.messages.length > 100) return null;
+  const messages: ThreadMessage[] = [];
+  for (const item of r.messages) {
+    if (typeof item !== "object" || item === null) return null;
+    const m = item as Record<string, unknown>;
+    if (typeof m.text !== "string" || typeof m.from_owner !== "boolean") return null;
+    messages.push({ sender: text(m.sender, 400), at: text(m.at, 64), from_owner: m.from_owner, text: m.text.slice(0, 5000), truncated: m.truncated === true });
+  }
+  return { ticket_id: r.ticket_id, messages, older_not_shown: r.older_not_shown === true };
+}
+
+export function parseTicketSettings(raw: unknown): TicketSettings | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.filter !== "string" || !Array.isArray(r.ignored_senders) || !r.ignored_senders.every((x) => typeof x === "string")) return null;
+  return { filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200) };
+}
+
+export function parseTicketSort(raw: unknown): TicketSort | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (!count(r.count) || !count(r.batches) || typeof r.started !== "boolean") return null;
+  return { thread_id: typeof r.thread_id === "number" ? r.thread_id : null, count: r.count, batches: r.batches, started: r.started };
 }
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -97,7 +141,6 @@ export function syncText(result: TicketSyncResult): string {
   return result.partial ? `${base} Only the newest mail was read.` : base;
 }
 
-export const SHARE_NOTE = "Only mail inside this worker's share is shown. Statuses are kept here only: nothing changes in Gmail.";
 
 export function errorText(status: number | undefined, message: string): string {
   if (status === 404) return "That ticket is no longer here (it may be outside this worker's share).";
@@ -114,17 +157,63 @@ export function searchTickets(tickets: Ticket[], query: string): Ticket[] {
   });
 }
 
-// The list on the Tickets page: one status, then the search, newest mail first.
-export function visibleTickets(tickets: Ticket[], status: TicketStatus, query: string): Ticket[] {
-  return searchTickets(inState(tickets, status), query);
+const PRIORITY_RANK: Record<TicketPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
+const at = (t: Ticket): string => t.last_message_at ?? "";
+
+// Order a list. Priority: urgent first, unranked last, and within one priority the customer who has waited longest first.
+export function sortTickets(tickets: Ticket[], mode: TicketSortMode): Ticket[] {
+  const rank = (t: Ticket) => (t.priority ? PRIORITY_RANK[t.priority] : 4);
+  const sorted = [...tickets];
+  if (mode === "newest") return sorted.sort((a, b) => at(b).localeCompare(at(a)) || b.id - a.id);
+  if (mode === "waiting") return sorted.sort((a, b) => (at(a) || "~").localeCompare(at(b) || "~") || a.id - b.id);
+  return sorted.sort((a, b) => rank(a) - rank(b) || (at(a) || "~").localeCompare(at(b) || "~") || a.id - b.id);
 }
 
-// The agents the Tickets page may offer: Gmail is on for them. `agents` need only carry an id and their connector scopes.
+// The tickets of one connected Gmail account, or all of them when `account` is null.
+export const forAccount = (tickets: Ticket[], account: string | null): Ticket[] => (account === null ? tickets : tickets.filter((t) => t.account_id === account));
+
+// Status counts for the tickets shown (all accounts, or one account).
+export function countsFor(tickets: Ticket[], account: string | null): TicketCounts {
+  const counts: TicketCounts = { review: 0, open: 0, waiting: 0, resolved: 0, ignored: 0 };
+  for (const t of forAccount(tickets, account)) counts[t.status] += 1;
+  return counts;
+}
+
+// The list on the Tickets tab: one account (or all), one status, then the search, in the chosen order.
+export function visibleTickets(tickets: Ticket[], status: TicketStatus, query: string, account: string | null = null, mode: TicketSortMode = "priority"): Ticket[] {
+  return sortTickets(searchTickets(inState(forAccount(tickets, account), status), query), mode);
+}
+
+// What a person sees for a Gmail account: its address, else the name it was given, else the raw id.
+export function accountLabel(accounts: { id: string; alias?: string | null; label?: string | null }[], id: string): string {
+  const found = accounts.find((a) => a.id === id);
+  return found ? found.label || found.alias || found.id : id;
+}
+
+// The account filter: the distinct accounts among the tickets, only when there is more than one.
+export function accountChoices(tickets: Ticket[], accounts: { id: string; alias?: string | null; label?: string | null }[]): { id: string; label: string }[] {
+  const ids = [...new Set(tickets.map((t) => t.account_id).filter(Boolean))].sort();
+  return ids.length > 1 ? ids.map((id) => ({ id, label: accountLabel(accounts, id) })) : [];
+}
+
+// Whether the agent drawer shows the Tickets tab: a support worker (decided by the server) with Gmail on.
+export function showTicketsTab(agent: { is_support_worker?: boolean; connector_scopes?: Record<string, string> | null; archived_at?: string | null }): boolean {
+  return agent.is_support_worker === true && ticketAgents([agent]).length > 0;
+}
+
+// What the owner is asked before a sort run, and how many tickets it sends.
+export const sortCount = (review: number): number => Math.min(review, SORT_CAP);
+export function sortConfirmText(review: number): string {
+  const n = sortCount(review);
+  return `Sort ${plural(n, "thread")} with the worker?${review > n ? ` (${review - n} more wait for the next run.)` : ""} The worker reads mail and uses its time; nothing is sent or changed in Gmail.`;
+}
+
+// The agents the Tickets tab may be offered for: Gmail is on for them. `agents` need only carry an id and their connector scopes.
 export function ticketAgents<T extends { connector_scopes?: Record<string, string> | null; archived_at?: string | null }>(agents: T[]): T[] {
   return agents.filter((a) => !a.archived_at && ["read", "write", "labels"].includes(a.connector_scopes?.gmail ?? ""));
 }
 
-// "Last refreshed" for the page header.
+// "Last refreshed" for the tab header.
 export function refreshedText(at: number | null, now: number): string {
   if (at === null) return "Not refreshed yet";
   const minutes = Math.floor((now - at) / 60_000);

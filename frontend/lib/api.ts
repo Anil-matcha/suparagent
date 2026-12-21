@@ -11,7 +11,7 @@ import type { AppEventConfig, AppEventStatus, GenericAppEventConfig } from "./ap
 import type { ShadowReport } from "./shadow-report";
 import type { FeedbackBody, FeedbackResult, ShareSuggestion } from "./shadow-feedback";
 import type { UndoResult, WorkerLabels } from "./worker-labels";
-import type { Ticket, TicketChat, TicketList, TicketStatus, TicketSyncResult } from "./support-tickets";
+import type { Ticket, TicketChat, TicketList, TicketPriority, TicketSettings, TicketSort, TicketStatus, TicketSyncResult, TicketThread } from "./support-tickets";
 import type { KnowledgeDraft, KnowledgeEntry, KnowledgeList } from "./knowledge-base";
 import type { AccountUpdate, ForgetResult, HistoryAccount, HistoryLearning, Lesson, Lessons } from "./history-learning";
 import type { MarketplaceCatalog, MarketplaceConnection, MarketplaceSection, MarketplaceTool } from "./marketplace";
@@ -595,6 +595,8 @@ export type Agent = {
   memory_enabled?: boolean;
   // Off: no notes or earlier conversations are recalled before a turn.
   recall_enabled?: boolean;
+  // Derived by the server: the agent has a Customer support skill. Decides whether the Tickets tab is offered.
+  is_support_worker?: boolean;
   // Connected apps (Composio) the agent may read, {app: "read"}; null for none.
   connector_scopes?: Record<string, string> | null;
   // Exact connected accounts this agent may use, keyed by Composio app slug.
@@ -1582,6 +1584,15 @@ export const api = {
   setTicketStatus: (agentId: number, ticketId: number, status: TicketStatus, summary?: string) =>
     request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/status`, { method: "PUT", body: JSON.stringify(summary === undefined ? { status } : { status, summary }) }),
   openTicketChat: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/chat`, { method: "POST" }),
+  getTicketThread: (agentId: number, ticketId: number) => request<TicketThread>(`/agents/${agentId}/tickets/${ticketId}/thread`),
+  getTicketSettings: (agentId: number) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`),
+  setTicketFilter: (agentId: number, filter: string) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`, { method: "PUT", body: JSON.stringify({ filter }) }),
+  ignoreTicketSender: (agentId: number, ticketId: number) => request<{ sender: string; ignored: number }>(`/agents/${agentId}/tickets/${ticketId}/ignore-sender`, { method: "POST" }),
+  allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
+  setTicketPriority: (agentId: number, ticketId: number, priority: TicketPriority | null) =>
+    request<TicketResponse>(`/agents/${agentId}/tickets/${ticketId}/priority`, { method: "PUT", body: JSON.stringify({ priority }) }),
+  sendTicketsToReview: (agentId: number) => request<{ moved: number }>(`/agents/${agentId}/tickets/send-to-review`, { method: "POST" }),
+  sortTickets: (agentId: number) => request<TicketSort>(`/agents/${agentId}/tickets/sort`, { method: "POST" }),
   resolveTicket: (agentId: number, ticketId: number) => request<TicketChatResponse>(`/agents/${agentId}/tickets/${ticketId}/resolve`, { method: "POST" }),
   // Learning from the owner's past replies (BL-174): the opt-in per Gmail account, and the lessons to review.
   getHistoryLearning: (agentId: number) => request<HistoryLearningResponse>(`/agents/${agentId}/history-learning`),

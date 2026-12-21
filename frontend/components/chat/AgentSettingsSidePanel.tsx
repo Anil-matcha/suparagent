@@ -158,6 +158,7 @@ export function AgentSettingsAccordion({
   engines,
   requestedSection = null,
   onOpenFiles,
+  onOpenTickets,
   onEnginesRefreshed,
   onChanged,
   topSlot,
@@ -167,6 +168,7 @@ export function AgentSettingsAccordion({
   engines: Engine[];
   requestedSection?: { id: AgentInspectorSectionId; nonce: number } | null;
   onOpenFiles?: () => void;
+  onOpenTickets?: () => void;
   onEnginesRefreshed?: (engines: Engine[]) => void;
   onChanged: () => void;
   topSlot?: React.ReactNode;
@@ -676,7 +678,7 @@ export function AgentSettingsAccordion({
                   connectorScopes={draft.connector_scopes}
                   onSharesChanged={(connector_shares) => applyImmediate({ connector_shares })}
                 />
-                <TicketsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
+                <TicketsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} isSupportWorker={agent.is_support_worker === true} onOpenTickets={onOpenTickets} />
                 <WorkerLabelsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
                 <HistoryLearningPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
                 <LessonsPanel agentId={agent.id} connectorScopes={draft.connector_scopes} />
