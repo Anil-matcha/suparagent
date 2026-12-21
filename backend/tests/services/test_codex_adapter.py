@@ -151,6 +151,25 @@ async def test_codex_waits_for_the_exact_routine_connected_app_server(crt, sessi
     assert "call the matching tool before concluding that the app is unavailable" in started["developerInstructions"]
 
 
+async def test_codex_own_app_connectors_are_off_when_this_apps_connected_tools_are_mounted(crt, sessions, codex, monkeypatch):
+    # Codex's built-in Gmail ignores the account choice and the share of mail, so a turn with our own tools runs without it.
+    thread = await crt.create_thread(provider="codex")
+    adapter = crt.adapters["codex"]
+    run_turn = adapter.run_turn
+
+    async def with_gmail(ctx, sink, gate):
+        ctx.composio_launch = SimpleNamespace(command="composio-mcp", args=[], env={})
+        ctx.composio_apps = {"gmail": "read"}
+        return await run_turn(ctx, sink, gate)
+
+    monkeypatch.setattr(adapter, "run_turn", with_gmail)
+    await crt.send_turn(thread.id, "Check my mail.")
+    await finished(sessions, thread.id)
+    started = codex.received("thread/start")[0]["params"]
+    assert started["config"]["features"]["apps"] is False
+    assert "suparagent_composio" in started["config"]["mcp_servers"]
+
+
 async def test_a_chat_turn_then_a_resumed_one(crt, sessions, owner, codex):
     thread = await codex_thread(crt, sessions, owner)
     assert thread.session_state == "new"

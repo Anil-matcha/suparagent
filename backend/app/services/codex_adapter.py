@@ -549,10 +549,6 @@ class _CodexTurn:
             from app.services.routine_uninterrupted import TOOL_NOTE
             instructions = f"{instructions}\n\n{TOOL_NOTE}" if instructions else TOOL_NOTE
         launch = self.ctx.memory_launch
-        if self.ctx.builtin_apps_off:
-            # Codex's own app connectors (its built-in Gmail) bypass this app's account choice and share of mail, so
-            # a ticket sort or chat runs without them (`features.apps`, codex-cli 0.172); only the attached servers remain.
-            common.setdefault("config", {}).setdefault("features", {})["apps"] = False
         if self.computer is not None:
             try:
                 common["config"] = await self._computer_config()
@@ -617,6 +613,12 @@ class _CodexTurn:
             }
             note = self.ctx.host_motion.prompt_note()
             instructions = f"{instructions}\n\n{note}" if instructions else note
+        if self.ctx.builtin_apps_off or (self.ctx.composio_launch is not None and bool(self.ctx.composio_apps)):
+            # Codex's own app connectors (its built-in Gmail) bypass this app's account choice, share of mail and no-send
+            # rule. A turn that has this app's connected-app tools, and every ticket sort or chat, runs without them
+            # (`features.apps`, codex-cli 0.172); only the attached servers remain. Set after the computer config, which
+            # replaces `config`.
+            common.setdefault("config", {}).setdefault("features", {})["apps"] = False
         if self.ctx.team_launch is not None:
             team_launch = self.ctx.team_launch
             common.setdefault("config", {}).setdefault("mcp_servers", {})["team"] = {
