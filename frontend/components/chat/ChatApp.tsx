@@ -17,6 +17,7 @@ import { attachmentProblem, conversationUsage, formatCost, formatTokens, MAX_ATT
 import { FilesPanel } from "./FilesPanel";
 import { UsageView } from "./UsagePanel";
 import { SkillsPanel } from "./SkillsPanel";
+import { runPrompt } from "@/lib/recorded-runs";
 import { Inspector } from "@/components/shell/Inspector";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -1064,6 +1065,22 @@ export function ChatApp() {
     // What they said is their instruction: it goes into the message box, after anything already typed, to read and edit.
     if (result.spoken) setDraft((current) => (current.trim() ? `${current.trim()} ${result.spoken}` : result.spoken ?? ""));
     setAttachNotice(null);
+  };
+
+  // Run one of the agent's recorded runs in this conversation. The steps go with this one message on the server; what
+  // shows here is only the short line. An error text comes back instead of a banner, so the panel can show it in place.
+  const runRecorded = async (name: string, values: Record<string, string>): Promise<string | null> => {
+    if (threadId === null) return "Open a conversation to run it.";
+    const before = liveTurnStarted.current;
+    try {
+      liveTurnStarted.current = true;
+      await api.sendTurn(threadId, runPrompt(name), [], [], undefined, { name, inputs: values });
+      setListTick((n) => n + 1);
+      return null;
+    } catch (err) {
+      liveTurnStarted.current = before;
+      return sendErrorText(err);
+    }
   };
 
   const send = async () => {
@@ -2375,6 +2392,8 @@ export function ChatApp() {
           computerLive={liveComputerState === "running"}
           threadId={threadId}
           threadAgentId={thread?.agent_id ?? null}
+          canRunRecorded={threadId !== null && transcript.runningTurnId === null}
+          onRunRecorded={runRecorded}
           traceRefreshKey={transcript.items.length}
           requestedDataCard={
             requestedDataCard && activeAgent?.id === requestedDataCard.agentId

@@ -51,6 +51,8 @@ export function WorkspacePanel({
   threadId = null,
   threadAgentId = null,
   traceRefreshKey = 0,
+  canRunRecorded = false,
+  onRunRecorded,
 }: {
   agent: Agent | null;
   agents?: Agent[];
@@ -70,6 +72,10 @@ export function WorkspacePanel({
   // The agent that conversation belongs to: a workflow is saved to it, and only from its own conversations.
   threadAgentId?: number | null;
   traceRefreshKey?: number;
+  // Run a recorded run in the open conversation: true when nothing is running there, and the call that starts it
+  // (answers an error text, or null when it started).
+  canRunRecorded?: boolean;
+  onRunRecorded?: (name: string, values: Record<string, string>) => Promise<string | null>;
 }) {
   const t = useT();
   const [browserLive, setBrowserLive] = useState(false);
@@ -266,7 +272,7 @@ export function WorkspacePanel({
       )}
       {activeTab === "trace" && (
         <div {...workspacePanelAriaProps("trace")} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
-          <TracePanel threadId={threadId} agentId={threadAgentId} refreshKey={traceRefreshKey} />
+          <TracePanel threadId={threadId} agentId={threadAgentId} refreshKey={traceRefreshKey} canRun={canRunRecorded} onRun={onRunRecorded} />
         </div>
       )}
       {activeTab === "data" && (

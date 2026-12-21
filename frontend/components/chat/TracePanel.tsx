@@ -20,7 +20,9 @@ import {
 import { canOfferSave } from "@/lib/workflow-draft";
 import { Button } from "@/components/ui/Button";
 import { EmptyPanel, ErrorState, LoadingState } from "./PanelState";
+import { RecordedRunsPanel } from "./RecordedRunsPanel";
 import { WorkflowReview } from "./WorkflowReview";
+import { cn } from "@/lib/cn";
 
 const REPLAY_TONE: Record<TraceReplay, "success" | "accent" | "neutral" | "warning"> = {
   exact: "success",
@@ -83,7 +85,7 @@ function Step({ step, index }: { step: TraceStep; index: number }) {
 
 // What the agent did in one turn: each tool call with its result, its approval and how a later repeat would treat it.
 // Read-only. The list refreshes while the conversation changes (refreshKey), so a running turn fills in as it goes.
-function TraceBody({ threadId, agentId, refreshKey }: { threadId: number | null; agentId: number | null; refreshKey: number }) {
+function TurnSteps({ threadId, agentId, refreshKey }: { threadId: number | null; agentId: number | null; refreshKey: number }) {
   const [trace, setTrace] = useState<RunTrace | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wantedTurn, setWantedTurn] = useState<number | null>(null);
@@ -164,7 +166,68 @@ function TraceBody({ threadId, agentId, refreshKey }: { threadId: number | null;
   );
 }
 
+const VIEWS = [
+  { id: "turn", label: "This turn" },
+  { id: "saved", label: "Recorded runs" },
+] as const;
+type View = (typeof VIEWS)[number]["id"];
+
+function TraceBody({
+  threadId,
+  agentId,
+  refreshKey,
+  canRun,
+  onRun,
+}: {
+  threadId: number | null;
+  agentId: number | null;
+  refreshKey: number;
+  canRun: boolean;
+  onRun: (name: string, values: Record<string, string>) => Promise<string | null>;
+}) {
+  const [view, setView] = useState<View>("turn");
+  // Recorded runs belong to an agent; without one there is only the turn's steps.
+  if (agentId === null) return <TurnSteps threadId={threadId} agentId={null} refreshKey={refreshKey} />;
+  return (
+    <div className="flex flex-col gap-3">
+      <div role="group" aria-label="Steps view" className="inline-flex self-start rounded-full bg-inset p-1">
+        {VIEWS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={view === item.id}
+            onClick={() => setView(item.id)}
+            className={cn(
+              "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors",
+              view === item.id ? "bg-raised text-ink shadow-xs" : "text-muted hover:text-ink",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {view === "turn" ? (
+        <TurnSteps threadId={threadId} agentId={agentId} refreshKey={refreshKey} />
+      ) : (
+        <RecordedRunsPanel agentId={agentId} canRun={canRun && threadId !== null} onRun={onRun} refreshKey={refreshKey} />
+      )}
+    </div>
+  );
+}
+
 // Keyed by the conversation, so switching conversations starts from a clean state instead of showing the old steps.
-export function TracePanel({ threadId, agentId = null, refreshKey }: { threadId: number | null; agentId?: number | null; refreshKey: number }) {
-  return <TraceBody key={threadId ?? "none"} threadId={threadId} agentId={agentId} refreshKey={refreshKey} />;
+export function TracePanel({
+  threadId,
+  agentId = null,
+  refreshKey,
+  canRun = false,
+  onRun = async () => "Open a conversation to run it.",
+}: {
+  threadId: number | null;
+  agentId?: number | null;
+  refreshKey: number;
+  canRun?: boolean;
+  onRun?: (name: string, values: Record<string, string>) => Promise<string | null>;
+}) {
+  return <TraceBody key={threadId ?? "none"} threadId={threadId} agentId={agentId} refreshKey={refreshKey} canRun={canRun} onRun={onRun} />;
 }
