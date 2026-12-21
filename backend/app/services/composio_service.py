@@ -550,6 +550,9 @@ async def run_tool(db: AsyncSession, owner_id: str, make_client, tool, arguments
             # This app's own record only, after the account and share rules: no session and no Composio call.
             from app.services import support_tickets
             return await support_tickets.close_from_tool(db, owner_id, arguments, account.id, rule, mark_context)
+        if tool.special == "ticket_classify":
+            from app.services import support_tickets
+            return await support_tickets.classify_from_tool(db, owner_id, arguments, account.id, rule, mark_context)
         session_id, record = await _session(db, owner_id, client, record)
         if tool.special == "sent_replies":
             # The owner opted in separately, so the share of the mailbox is not applied; the opt-in's own bounds are.

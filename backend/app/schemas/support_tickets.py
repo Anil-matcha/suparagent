@@ -11,7 +11,7 @@ class TicketResponse(BaseModel):
     thread_id: str
     subject: str | None
     customer: str | None
-    status: Literal["open", "waiting", "resolved", "ignored"]
+    status: Literal["review", "open", "waiting", "resolved", "ignored"]
     summary: str | None
     summary_by: str | None
     last_message_at: str | None
@@ -20,9 +20,14 @@ class TicketResponse(BaseModel):
     resolved_at: str | None
     reopened_count: int
     chat_thread_id: int | None
+    priority: Literal["urgent", "high", "normal", "low"] | None = None
+    priority_reason: str | None = None
+    priority_at: str | None = None
+    priority_stale: bool = False
 
 
 class TicketCounts(BaseModel):
+    review: int = 0
     open: int
     waiting: int
     resolved: int
@@ -46,7 +51,7 @@ class TicketSync(BaseModel):
 
 
 class TicketStatusRequest(BaseModel):
-    status: Literal["open", "waiting", "resolved", "ignored"]
+    status: Literal["review", "open", "waiting", "resolved", "ignored"]
     summary: str | None = Field(default=None, max_length=2000)
 
 
@@ -58,3 +63,46 @@ class TicketChat(BaseModel):
 
 class TicketCleanup(BaseModel):
     ignored: int
+
+
+class TicketMessage(BaseModel):
+    sender: str | None
+    at: str | None
+    from_owner: bool
+    text: str
+    truncated: bool
+
+
+class TicketThread(BaseModel):
+    ticket_id: int
+    messages: list[TicketMessage]
+    older_not_shown: bool
+
+
+class TicketSettings(BaseModel):
+    filter: str
+    ignored_senders: list[str]
+
+
+class TicketFilterRequest(BaseModel):
+    filter: str = Field(max_length=400)
+
+
+class TicketIgnoreSender(BaseModel):
+    sender: str
+    ignored: int
+
+
+class TicketPriorityRequest(BaseModel):
+    priority: Literal["urgent", "high", "normal", "low"] | None
+
+
+class TicketMoved(BaseModel):
+    moved: int
+
+
+class TicketSort(BaseModel):
+    thread_id: int | None
+    count: int
+    batches: int
+    started: bool

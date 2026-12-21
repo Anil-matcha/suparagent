@@ -4,8 +4,16 @@ GET  /api/v1/agents/{id}/tickets                         the tickets visible ins
 POST /api/v1/agents/{id}/tickets/cleanup                 mark tickets from automated senders as ignored (local only)
 POST /api/v1/agents/{id}/tickets/sync                    read recent mail and update the tickets (reads only)
 PUT  /api/v1/agents/{id}/tickets/{ticket}/status         open, waiting, resolved or ignored (resolved needs the owner's summary)
+GET  /api/v1/agents/{id}/tickets/{ticket}/thread         the messages of the ticket's Gmail thread (read-only, capped)
 POST /api/v1/agents/{id}/tickets/{ticket}/chat           the conversation about this ticket (created on first use)
 POST /api/v1/agents/{id}/tickets/{ticket}/resolve        open that conversation and ask the agent to write the summary and close it
+
+GET/PUT /api/v1/agents/{id}/tickets/settings             the support mail filter and the ignored senders
+POST /api/v1/agents/{id}/tickets/{ticket}/ignore-sender  move this sender's tickets to Not support (local only)
+DELETE /api/v1/agents/{id}/tickets/ignored-senders?sender=  stop ignoring a sender
+PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
+POST /api/v1/agents/{id}/tickets/send-to-review          move open tickets back to review
+POST /api/v1/agents/{id}/tickets/sort                    ask the worker to sort the tickets waiting for review
 
 A status is kept in Open Dots only: nothing here changes the owner's mailbox."""
 from typing import Literal
@@ -13,7 +21,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketStatusRequest, TicketSync
+from app.schemas.support_tickets import TicketChat, TicketCleanup, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMoved, TicketPriorityRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
 from app.services import support_tickets
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
@@ -81,4 +89,79 @@ async def resolve_ticket(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depe
     found = await support_tickets.open_chat(rt, agent_id, ticket_id, resolve=True)
     if found is None:
         raise _missing()
+    return found
+
+
+@router.get("/{agent_id}/tickets/{ticket_id}/thread", response_model=TicketThread)
+async def ticket_thread(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    """Read the ticket's conversation from Gmail: reads only, inside the agent's share and grant. Message text is
+    shown as plain text and is never acted on."""
+    found = await support_tickets.thread(rt, agent_id, ticket_id)
+    if found is None:
+        raise _missing()
+    if "error" in found:
+        raise HTTPException(status_code=502, detail={"error_code": found["error"], "message": "The conversation could not be read from Gmail right now."})
+    return found
+
+
+@router.get("/{agent_id}/tickets/settings", response_model=TicketSettings)
+async def get_ticket_settings(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.get_settings(rt, agent_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.put("/{agent_id}/tickets/settings", response_model=TicketSettings)
+async def put_ticket_settings(agent_id: int, body: TicketFilterRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.set_filter(rt, agent_id, body.filter)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if "error" in found:
+        raise HTTPException(status_code=422, detail={"error_code": found["code"], "message": found["error"]})
+    return found
+
+
+@router.delete("/{agent_id}/tickets/ignored-senders", response_model=TicketSettings)
+async def allow_ticket_sender(agent_id: int, sender: str = Query(..., max_length=320), rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.allow_sender(rt, agent_id, sender)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.post("/{agent_id}/tickets/send-to-review", response_model=TicketMoved)
+async def send_tickets_to_review(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.send_open_to_review(rt, agent_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.post("/{agent_id}/tickets/sort", response_model=TicketSort)
+async def sort_tickets(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    """Start the worker on up to 100 tickets waiting for review. Progress is the review count in the ticket list."""
+    found = await support_tickets.sort_with_worker(rt, agent_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.post("/{agent_id}/tickets/{ticket_id}/ignore-sender", response_model=TicketIgnoreSender)
+async def ignore_ticket_sender(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.ignore_sender(rt, agent_id, ticket_id)
+    if found is None:
+        raise _missing()
+    if "error" in found:
+        raise HTTPException(status_code=422, detail={"error_code": found["code"], "message": found["error"]})
+    return found
+
+
+@router.put("/{agent_id}/tickets/{ticket_id}/priority", response_model=TicketResponse)
+async def set_ticket_priority(agent_id: int, ticket_id: int, body: TicketPriorityRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.set_priority(rt, agent_id, ticket_id, body.priority)
+    if found is None:
+        raise _missing()
+    if "error" in found:
+        raise HTTPException(status_code=422, detail={"error_code": found["code"], "message": found["error"]})
     return found
