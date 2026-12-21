@@ -40,7 +40,8 @@ def recorder():
     sent = []
 
     async def send_turn(thread_id, prompt, **kwargs):
-        sent.append(prompt)
+        if not prompt.startswith("You did not record"):  # the one follow-up of a sort that recorded nothing is not a new sort
+            sent.append(prompt)
     return sent, send_turn
 
 

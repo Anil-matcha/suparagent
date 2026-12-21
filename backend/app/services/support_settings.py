@@ -49,11 +49,32 @@ def _count(value: object, default: int, low: int, high: int) -> int:
     return value if type(value) is int and low <= value <= high else default
 
 
+SORT_STATES = ("running", "done", "unknown")
+SORT_RUNNING_STALE_SECONDS = 2 * 3600   # a "running" mark this old was lost with a restart; it is not shown as running
+
+
+def _last_sort(raw: object) -> dict | None:
+    if not isinstance(raw, dict) or raw.get("state") not in SORT_STATES:
+        return None
+    requested, done = _count(raw.get("requested"), -1, 0, 10**6), _count(raw.get("sorted"), -1, 0, 10**6)
+    try:
+        at = datetime.fromisoformat(raw.get("at"))
+    except (TypeError, ValueError):
+        return None
+    if requested < 0 or done < 0 or done > requested:
+        return None
+    state = raw["state"]
+    if state == "running" and (datetime.now(UTC) - at).total_seconds() > SORT_RUNNING_STALE_SECONDS:
+        state = "unknown"
+    return {"state": state, "requested": requested, "sorted": done, "followup": raw.get("followup") is True, "at": at.isoformat()}
+
+
 def load(agent_id: int) -> dict:
     """The agent's support settings; a missing or damaged file means defaults.
 
     {"filter", "ignored_senders", "auto_sort" (off by default), "auto_sort_cap" (threads per day), "auto_sort_used"
-    (threads sorted automatically today, UTC), "last_synced_at" (ISO time of the last ticket sync, or None)}."""
+    (threads sorted automatically today, UTC), "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
+    (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at; or None)}."""
     try:
         raw = json.loads(_path(agent_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -71,7 +92,7 @@ def load(agent_id: int) -> dict:
             "auto_sort": raw.get("auto_sort") is True,
             "auto_sort_cap": _count(raw.get("auto_sort_cap"), AUTO_SORT_CAP_DEFAULT, 1, AUTO_SORT_CAP_MAX),
             "auto_sort_used": _count(raw.get("auto_sort_used"), 0, 0, 10**6) if used_today else 0,
-            "last_synced_at": synced}
+            "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort"))}
 
 
 def sync_query(base: str, filter_text: str) -> str:
@@ -132,3 +153,12 @@ def mark_synced(agent_id: int, when: datetime | None = None) -> None:
     current = load(agent_id)
     current["last_synced_at"] = (when or datetime.now(UTC)).isoformat()
     _write(agent_id, current)
+
+
+def record_sort(agent_id: int, *, state: str, requested: int, sorted: int, followup: bool, thread_id: int | None = None) -> dict:
+    """Remember what the latest sort run did: how many of the `requested` tickets left review (`sorted`)."""
+    current = load(agent_id)
+    current["last_sort"] = {"state": state, "requested": max(0, requested), "sorted": max(0, min(sorted, requested)),
+                            "followup": bool(followup), "at": datetime.now(UTC).isoformat()}
+    _write(agent_id, current)
+    return current

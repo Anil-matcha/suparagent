@@ -311,6 +311,8 @@ def _choose(active: list[Account], alias: str | None, app: str, prefer: str | No
     names = sorted(a.alias or a.id for a in active)
     if alias is not None:
         match = [a for a in active if (a.alias or "").lower() == alias.lower()]
+        if not match:  # the account id (as the Tickets sort lines show it) names an account too; `active` is already the permitted set
+            match = [a for a in active if a.id == alias]
         if len(match) != 1:
             return None, {"error": "No connected account has that name. Connected: " + ", ".join(names), "code": "unknown_account"}
         return match[0], None
