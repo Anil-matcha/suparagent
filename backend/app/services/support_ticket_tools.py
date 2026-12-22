@@ -526,7 +526,12 @@ async def draft_reply(db, owner_id: str, agent: Agent, allowed: list[str], args:
                                       "changes": [{"ticket_id": ticket.id, "subject": support_tickets._clean_line(ticket.subject, 80), "old": {}, "new": {}}]})
     return {"drafted": True, "ticket_id": ticket.id, "draft_id": draft_id, "receipt_id": receipt, "drafts_url": link, "text": text,
             **({"knowledge_id": knowledge_id} if knowledge_id is not None else {}),
-            "note": "Tell the owner the draft is waiting in Gmail drafts (and give the link); it is not sent and cannot be undone from here."}
+            "note": "Tell the owner the draft is waiting in Gmail drafts (and give the link); it is not sent and cannot be undone from here.",
+            "next": NEXT_AFTER_DRAFT}
+
+
+NEXT_AFTER_DRAFT = ("End your message with one short question: Resolve it now, Wait for their reply, or Leave it open (the likelier one first). "
+                    "Change nothing until the owner answers; never send mail.")
 
 
 def _prefs(agent_id: int) -> dict:

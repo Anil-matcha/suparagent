@@ -5,12 +5,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import {
-  accountChoices, accountLabel, AUTO_DRAFT_LABEL, autoDraftText, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, gmailLevel, lastSyncedAt, parseTicketList,
+  accountChoices, accountLabel, CUT_MARK, CUT_NOTE, draftSavedLine, messageShown, parseReceipts, type TicketReceipt, AUTO_DRAFT_LABEL, autoDraftText, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, gmailLevel, lastSyncedAt, parseTicketList,
   parseTicketSettings, parseTicketSort, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
   STATUS_LINE_MS, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
 import { TicketsChatBox } from "./TicketsChatBox";
+
+function MessageBody({ message }: { message: { text: string; truncated: boolean } }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = messageShown(message, expanded);
+  return (
+    <>
+      <p className="mt-1 whitespace-pre-wrap break-words">{shown.text || "(no text)"}{shown.cut ? CUT_MARK : ""}</p>
+      {shown.folded && <button type="button" className="mt-1 cursor-pointer text-xs font-medium text-accent hover:underline" onClick={() => setExpanded((v) => !v)}>{expanded ? "Show less" : "Show more"}</button>}
+      {shown.cut && <p className="mt-1 text-xs text-muted">{CUT_NOTE}</p>}
+    </>
+  );
+}
 
 const BUTTON = "cursor-pointer rounded-field border border-line px-2.5 py-1 text-xs font-medium hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60";
 const FIELD = "rounded-field border border-line bg-transparent px-2 py-1 text-xs";
@@ -99,6 +111,18 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const counts = useMemo(() => countsFor(tickets, activeAccount), [tickets, activeAccount]);
   const rows = useMemo(() => visibleTickets(tickets, filter, query, activeAccount, order), [tickets, filter, query, activeAccount, order]);
   const selected = tickets.find((t) => t.id === selectedId) ?? null;
+  const detailTop = useRef<HTMLDivElement>(null);
+  const [receipts, setReceipts] = useState<TicketReceipt[] | null>(null);
+  // Opening a ticket starts at the top of its conversation, whatever the list's scroll position was.
+  useEffect(() => { if (selectedId !== null) detailTop.current?.scrollIntoView({ block: "start" }); }, [selectedId]);
+  // The newest receipts, to say when a draft is waiting in Gmail for an open ticket.
+  useEffect(() => {
+    if (selectedId === null) return;
+    let alive = true;
+    api.getTicketReceipts(agentId).then((raw) => { if (alive) setReceipts(parseReceipts(raw)); }, () => {});
+    return () => { alive = false; };
+  }, [agentId, selectedId, data]);
+  const draftLine = selected ? draftSavedLine(selected, receipts) : null;
   const labelOf = (id: string) => accountLabel(accounts.map((a) => ({ id: a.id, alias: a.alias, label: accountName(a) === a.id ? null : accountName(a) })), id);
 
   // Read the conversation of the selected ticket (read-only; the server checks the share again).
@@ -212,7 +236,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const chat = (
     <TicketsChatBox
       agentId={agentId} agentName={agent.name} gmailLevel={gmailLevel(agent.connector_scopes)} threadId={chatThread} onThread={setChatThread} onChanged={() => { void reload(); }}
-      context={selected ? { id: selected.id, subject: selected.subject, accountLabel: choices.length > 0 ? labelOf(selected.account_id) : null } : null}
+      context={selected ? { id: selected.id, subject: selected.subject, status: selected.status, accountLabel: choices.length > 0 ? labelOf(selected.account_id) : null } : null}
     />
   );
 
@@ -221,8 +245,8 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     const view = thread && thread.id === selected.id ? thread : null;
     const latestCustomer = view?.value ? [...view.value.messages].reverse().find((m) => !m.from_owner) : undefined;
     return (
-      <div className="text-sm">
-        <div className={`${STICKY_TOP} py-1.5`}>
+      <div ref={detailTop} className="scroll-mt-14 text-sm">
+        <div className="py-1.5">
           <button type="button" className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted hover:text-ink" onClick={() => setSelectedId(null)}>
             <ArrowLeft size={14} aria-hidden="true" /> Back to tickets
           </button>
@@ -244,6 +268,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
           {selected.status === "resolved" && selected.summary && (
             <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Summary{selected.summary_by === "agent" ? " (by the worker)" : ""}:</span> {selected.summary}</p>
           )}
+          {draftLine && <p className="text-xs text-muted">{draftLine}</p>}
           <section aria-label="Conversation" className="space-y-2">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Conversation</h4>
             {!view && <p className="text-xs text-muted">Reading the conversation…</p>}
@@ -253,10 +278,10 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
             {view?.value?.messages.map((m, i) => (
               <article key={i} className={`rounded-field border p-3 ${m === latestCustomer ? "border-ink/30 bg-hover/60" : "border-line"}`}>
                 <p className="break-words text-xs text-muted">{m.from_owner ? "You" : (m.sender ?? "Unknown sender")}{m.at ? ` · ${new Date(m.at).toLocaleString()}` : ""}{m === latestCustomer ? " · latest from the customer" : ""}</p>
-                <p className="mt-1 whitespace-pre-wrap break-words">{m.text || "(no text)"}{m.truncated ? " …" : ""}</p>
+                <MessageBody message={m} />
               </article>
             ))}
-            <p className="text-xs text-muted">To resolve, move or rank this ticket, or to draft a reply, ask the agent below. Nothing is sent; statuses are kept here only.</p>
+            <p className="text-xs text-muted">Ask the agent below to resolve, move or draft. Nothing is sent.</p>
           </section>
         </div>
         {chat}

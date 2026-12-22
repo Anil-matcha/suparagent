@@ -125,7 +125,7 @@ async def test_chat_receipts_and_undo_routes(client, sessions, owner, rt):
     rid = support_ticket_receipts.add(agent["id"], {"at": "2026-01-01T00:00:00+00:00", "by": "agent", "kind": "fields", "text": "1 ticket moved to open",
                                                     "undoable": True, "changes": [{"ticket_id": ticket_id, "old": {"status": "review"}, "new": {"status": "open"}}]})
     listed = (await client.get(base + "/receipts")).json()["receipts"]
-    assert listed == [{"id": rid, "at": "2026-01-01T00:00:00+00:00", "by": "agent", "text": "1 ticket moved to open", "tickets": 1, "undoable": True, "undone": False}]
+    assert listed == [{"id": rid, "at": "2026-01-01T00:00:00+00:00", "by": "agent", "text": "1 ticket moved to open", "tickets": 1, "undoable": True, "undone": False, "kind": "fields", "ticket_ids": [ticket_id]}]
     assert support_settings.load(agent["id"])["chat_thread_id"] is None
 
 

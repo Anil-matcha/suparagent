@@ -8,11 +8,12 @@ import { chatRouteHref } from "@/lib/panel";
 import { GmailDraftsCard } from "@/components/chat/GmailDraftsCard";
 import { draftsRequestOf, type DraftsRequest } from "@/lib/gmail-drafts";
 import {
-  ALLOW_DRAFTS_CHIP, chatLines, chipMessage, draftsAllowed, examplePrompts, type GmailLevel, freshReceipt, parseReceipts, parseTicketChat, receiptText, undoResultText, withContext,
+  AFTER_DRAFT_LEAVE, afterDraftChips, afterDraftKey, afterDraftMessage, ALLOW_DRAFTS_CHIP, chatLines, draftedTicketOf, type DraftSeen, type TicketStatus, chipMessage, draftsAllowed, examplePrompts, type GmailLevel, freshReceipt, parseReceipts, parseTicketChat, receiptText, undoResultText, withContext,
   type TicketReceipt,
 } from "@/lib/support-tickets";
 
-type Context = { id: number; subject: string | null; accountLabel: string | null } | null;
+const clock = (): number => Date.now();
+type Context = { id: number; subject: string | null; status: TicketStatus; accountLabel: string | null } | null;
 
 // The chat box of the Tickets tab. Every ticket action is a message to the agent's one Tickets conversation: the agent changes
 // tickets with its own tools, and this shows its last few messages and, after a change, a receipt line with Undo. The full chat
@@ -32,6 +33,11 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
   const level: GmailLevel | null = allowedNow ? "write" : gmailLevel;
   const [request, setRequest] = useState<DraftsRequest | null>(null);
   const [chipPanel, setChipPanel] = useState(false);
+  // The newest turn's saved draft (from the stored events), the after-draft chips' dismissal, and the open ticket's folded recent turns.
+  const [draft, setDraft] = useState<DraftSeen | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const events = useRef<{ type: string; turn_id?: number | null; data: Record<string, unknown> }[]>([]);
   const live = useRef(true);
   const sentAt = useRef(0);
   const follow = useRef(0);
@@ -58,7 +64,15 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
   useEffect(() => {
     if (threadId === null) return;
     const stop = new AbortController();
-    void api.streamThread(threadId, null, (event) => { const found = draftsRequestOf(event); if (found && live.current) setRequest(found); }, stop.signal).catch(() => {});
+    events.current = [];
+    void api.streamThread(threadId, null, (event) => {
+      const found = draftsRequestOf(event);
+      if (found && live.current) setRequest(found);
+      if (["turn.started", "tool.started", "tool.completed"].includes(event.type)) {
+        events.current = [...events.current.slice(-399), event];
+        if (live.current) setDraft(draftedTicketOf(events.current));
+      }
+    }, stop.signal).catch(() => {});
     return () => stop.abort();
   }, [threadId]);
 
@@ -84,7 +98,7 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     const body = message.trim();
     if (!body || working) return false;
     setError(null); setUndoNote(null); setReceipt(null);
-    sentAt.current = Date.now();
+    sentAt.current = clock();
     setWorking(true);
     try {
       const chat = parseTicketChat(await api.ticketsChat(agentId, withContext(body, context ? { id: context.id, subject: context.subject } : null, context?.accountLabel ?? null)));
@@ -100,6 +114,14 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     }
   };
 
+  // A chip sends its plain message (the agent's own tool does the work); "Leave it open" only hides the chips.
+  const chooseAfterDraft = async (chip: string) => {
+    if (!draft) return;
+    setDismissed(afterDraftKey(draft));
+    const message = afterDraftMessage(chip);
+    if (message) await send(message);
+  };
+
   const undo = async () => {
     if (!receipt) return;
     try {
@@ -111,19 +133,25 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     onChanged();
   };
 
-  const lines = chatLines(turns, 2);
+  const allLines = chatLines(turns, 2);
+  // In one ticket's view the recent turns fold to the newest agent line, so the email keeps the height.
+  const folded = context !== null && !showAll && allLines.length > 0;
+  const lines = folded ? allLines.slice(-1) : allLines;
+  const chips = working ? [] : afterDraftChips(draft, context ? { id: context.id, status: context.status } : null, dismissed);
+
   const mayDraft = draftsAllowed(level);
   const examples = examplePrompts(context !== null, mayDraft);
   const showRequest = request !== null && !mayDraft && !working;
   return (
     <section aria-label="Ask the agent about tickets" className="sticky bottom-0 z-10 -mx-4 space-y-1.5 border-t border-line bg-surface px-4 pb-2 pt-2 text-xs">
       {lines.length > 0 && (
-        <div className="max-h-32 space-y-1 overflow-y-auto rounded-field bg-inset p-2" aria-live="polite">
+        <div className={`${folded ? "max-h-16" : "max-h-32"} space-y-1 overflow-y-auto rounded-field bg-inset p-2`} aria-live="polite">
           {lines.map((line, i) => (
-            <p key={i} className={`whitespace-pre-wrap break-words ${line.who === "you" ? "text-muted" : line.failed ? "text-danger" : "text-ink"}`}>
+            <p key={i} className={`whitespace-pre-wrap break-words ${folded ? "line-clamp-2" : ""} ${line.who === "you" ? "text-muted" : line.failed ? "text-danger" : "text-ink"}`}>
               <span className="font-medium">{line.who === "you" ? "You: " : "Agent: "}</span>{line.running && !line.text ? "working…" : line.text}
             </p>
           ))}
+          {context !== null && allLines.length > 1 && <button type="button" className="mr-2 cursor-pointer text-accent hover:underline" onClick={() => setShowAll((v) => !v)}>{showAll ? "Show less" : "Show recent messages"}</button>}
           {threadId !== null && <Link href={chatRouteHref(`thread=${threadId}`, null)} className="inline-block text-accent hover:underline">Open full chat</Link>}
         </div>
       )}
@@ -134,6 +162,13 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
         </p>
       )}
       {error && <p role="alert" className="text-danger">{error}</p>}
+      {chips.length > 0 && (
+        <div className="flex flex-wrap gap-1" aria-label="What to do with this ticket">
+          {chips.map((chip) => (
+            <button key={chip} type="button" className={`cursor-pointer rounded-full border px-2 py-0.5 hover:bg-hover ${chip === AFTER_DRAFT_LEAVE ? "border-line text-muted hover:text-ink" : "border-ink/40 text-ink"}`} onClick={() => void chooseAfterDraft(chip)}>{chip}</button>
+          ))}
+        </div>
+      )}
       {showRequest && (
         <GmailDraftsCard key={request.requestId} requestId={request.requestId} agentId={request.agentId || agentId} agentName={request.agentName || agentName}
           reason={request.reason} onDone={(allowed) => { if (allowed) setAllowedNow(true); }} onContinue={send} />

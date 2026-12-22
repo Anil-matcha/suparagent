@@ -64,6 +64,8 @@ async def test_a_draft_goes_to_the_threads_customer_through_the_draft_action_and
     assert not [e for e in mail.executes if e["slug"] in ("GMAIL_SEND_EMAIL", "GMAIL_MODIFY_THREAD_LABELS", "GMAIL_DELETE_THREAD")]
     receipt = support_ticket_receipts.find(agent.id, out["receipt_id"])
     assert receipt["kind"] == "draft" and receipt["undoable"] is False and receipt["draft_id"] == "d1" and BODY not in str(receipt)
+    assert receipt["ticket_id"] == tid and support_ticket_receipts.public(receipt)["ticket_ids"] == [tid] and support_ticket_receipts.public(receipt)["kind"] == "draft"
+    assert "Resolve it now" in out["next"] and "Wait for their reply" in out["next"] and "Leave it open" in out["next"] and "until the owner answers" in out["next"]
     assert (await tickets(sessions))["t1"].status == "review"     # the ticket itself is unchanged
     assert (await call(sessions, owner, agent.id, tools.UNDO, {"receipt_id": out["receipt_id"]}))["code"] == "not_undoable"
     again = await call(sessions, owner, agent.id, tools.DRAFT, {"ticket_id": tid, "body": BODY})
@@ -284,3 +286,13 @@ async def test_the_sort_never_moves_into_or_touches_a_skipped_ticket(world, mail
 
 def test_a_merge_ranks_skipped_like_resolved():
     assert support_tickets._ADVANCE["skipped"] == support_tickets._ADVANCE["resolved"] > support_tickets._ADVANCE["open"]
+
+
+def test_every_ticket_prompt_names_the_three_choices_and_never_resolves_without_the_owners_answer():
+    from app.templates import catalog
+    from app.services import memory_bridge
+    sample = type("T", (), {"id": 1, "account_id": "a", "thread_id": "t", "subject": "s", "status": "open"})()
+    for text in (memory_bridge.TICKET_NOTE, support_tickets.QUEUE_STARTER, support_tickets.starter_prompt(sample), str(catalog.__dict__ and open(catalog.__file__).read())):
+        for choice in ("Resolve it now", "Wait for their reply", "Leave it open"):
+            assert choice in text
+        assert "never resolve, wait or save anything without the owner's answer" in text

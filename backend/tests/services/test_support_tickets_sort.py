@@ -181,8 +181,41 @@ def test_plain_text_drops_markup_and_quoted_history_and_the_caps_hold():
     rows = [{"messageId": str(n), "sender": CUSTOMER, "internalDate": str(1_700_000_000_000 + n * 1000), "messageText": "x" * 5000}
             for n in range(30)]
     shown, dropped = support_tickets.thread_messages(rows, OWNER)
-    assert len(shown) == 20 and dropped is True and len(shown[0]["text"]) == 4000 and shown[0]["truncated"] is True
+    assert len(shown) == 20 and dropped is True and len(shown[0]["text"]) == 5000 and shown[0]["truncated"] is False
     assert [m["at"] for m in shown] == sorted(m["at"] for m in shown)
+
+
+def test_wrapped_autolink_and_anchor_text_are_kept_whole():
+    body = "Discover us on YouTube <https://www.youtube.com/@nikani369?sub_c\nonfirmation=1>\nBye <ada@example.com>"
+    text = support_tickets.plain_text(body)
+    assert "https://www.youtube.com/@nikani369?sub_confirmation=1" in text and "ada@example.com" in text and text.endswith("Bye ada@example.com")
+    page = '<p>See <a href="https://x.test/a?b=1&amp;c=2">our page</a> or <a href="https://y.test">https://y.test</a></p><br>last line'
+    assert support_tickets.plain_text(page) == "See our page https://x.test/a?b=1&c=2 or https://y.test\n\nlast line"
+    assert support_tickets.plain_text("1 < 2 and 3 > 2") == "1 < 2 and 3 > 2"
+
+
+def test_long_quoted_and_snippet_only_bodies_report_whether_they_were_cut():
+    row = {"messageId": "1", "sender": CUSTOMER, "internalDate": "1790000000000"}
+    long_body = "line\n" * 3000
+    shown, _ = support_tickets.thread_messages([{**row, "messageText": long_body}], OWNER)
+    assert len(shown[0]["text"]) < len(long_body) and shown[0]["truncated"] is False
+    huge, _ = support_tickets.thread_messages([{**row, "messageText": "y" * 30000}], OWNER)
+    assert len(huge[0]["text"]) == 20000 and huge[0]["truncated"] is True
+    clipped, _ = support_tickets.thread_messages([{**row, "messageText": "partial", "messageText_cut": True}], OWNER)
+    assert clipped[0]["truncated"] is True
+    quoted, _ = support_tickets.thread_messages([{**row, "messageText": "New part\n> old\n> older"}], OWNER)
+    assert quoted[0]["text"] == "New part" and quoted[0]["truncated"] is False
+    only_snippet, _ = support_tickets.thread_messages([{**row, "snippet": "A short preview"}], OWNER)
+    assert only_snippet[0]["text"] == "A short preview" and only_snippet[0]["truncated"] is True
+
+
+def test_fetch_thread_keeps_a_long_body_and_marks_a_cut_one():
+    tool = composio_tools.BY_NAME["gmail_fetch_thread"]
+    data = {"messages": [{"messageId": "a", "messageText": "x" * 5000}, {"messageId": "b", "messageText": "z" * 15000}]}
+    out = composio_tools.project(tool, data)
+    first, second = out["result"]
+    assert len(first["messageText"]) == 5000 and "messageText_cut" not in first
+    assert len(second["messageText"]) == 12000 and second["messageText_cut"] is True
 
 
 class ThreadFake(MailFake):
