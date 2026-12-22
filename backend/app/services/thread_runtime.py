@@ -410,6 +410,10 @@ class ThreadApprovalGate:
                 auto = ("denied", "routine_tool_not_granted")
         if getattr(run, "tickets_only", False) and not tool.startswith("mcp__") and (auto is None or auto[0] != "denied"):
             auto = ("denied", "tickets_turn_no_workspace_tools")
+        if getattr(run, "tickets_only", False) and (auto is None or auto[0] != "denied"):
+            from app.services import reference_guard
+            if reference_guard.refusal(tool, input, run.agent_id) is not None:
+                auto = ("denied", "ticket_reference_source")   # the owner chose reference sources: no GitHub read outside them
         if auto is None and getattr(run, "no_approval_cards", False):
             auto = ("denied", "needs_approval_unattended")
             if tool not in run.needed_approval:

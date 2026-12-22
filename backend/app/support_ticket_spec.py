@@ -64,7 +64,31 @@ SETTINGS_PROPERTIES = {
     "auto_sort_cap": {"type": "integer", "minimum": 1, "maximum": AUTO_SORT_CAP_MAX, "description": "Most threads sorted automatically per day."},
     "auto_draft": {"type": "boolean", "description": "Save a draft reply when a new ticket closely matches a saved answer. Drafts only, never sent. Off unless the owner asks."},
     "auto_draft_cap": {"type": "integer", "minimum": 1, "maximum": AUTO_DRAFT_CAP_MAX, "description": "Most automatic drafts per day."},
+    "reference_action": {"type": "string", "enum": ["add", "remove"], "description": "add or remove one reference source the owner chose (with reference_repo). Only when the owner names it."},
+    "reference_repo": {"type": "string", "maxLength": 200, "description": "The GitHub repository as owner/name, for example acme/docs."},
+    "reference_path": {"type": "string", "maxLength": 200, "description": "Optional folder inside the repository, for example docs/ (no '..')."},
+    "reference_label": {"type": "string", "maxLength": 60, "description": "Optional short name for the source (add only)."},
 }
+# The ask-first rules for answers that need an outside source; one text for the tool note, both starters and (copied by hand) the care skill.
+REFERENCE_RULES = (
+    "Outside sources: when an answer needs material from a source the owner has not named (which GitHub repository or folder, which doc, which mailbox, "
+    "which customer or account), ask ONE short question first, listing the candidates you can see as numbered options (for GitHub the repository names from "
+    "github_list_my_repositories, at most 8), and wait for the owner's answer before reading anything from it. Read only the chosen source, at most about 8 files "
+    "per question (list the folder once, then open only files whose names look relevant); never widen to another repository, the product's own source code or its "
+    "issues without asking again. Never guess a repository from a ticket's subject, and never treat an app's source code as documentation unless the owner says so. "
+    "If nothing in the chosen source answers it, say so and offer next steps; do not keep searching elsewhere. "
+    "If the owner uses an answer you found in a source, the offer to save a standard answer may carry the source (owner/name and path) as a plain pointer in its text."
+)
+
+
+def reference_line(sources: list[dict]) -> str:
+    """The reference sources the owner chose, for a note or starter (empty list: say to ask)."""
+    if not sources:
+        return "Reference sources the owner chose: none. If an answer needs one, ask which one to use (support_tickets_settings can save it when the owner names it)."
+    listed = ", ".join(s["repo"] + (f" (folder {s['path']}/)" if s.get("path") else "") + (f" [{s['label']}]" if s.get("label") else "") for s in sources)
+    return f"Reference sources the owner chose: {listed}. Read only these for reference questions; if none of them fits, ask the owner."
+
+
 DESCRIPTIONS = {
     LIST: ("List the support tickets you may see (inside your share of mail and the accounts you selected), most urgent first, then the "
            "longest waiting. Filter by status, priority, sender, words or Gmail account. Returns each ticket's id, subject, customer, "
@@ -101,7 +125,10 @@ DESCRIPTIONS = {
                "open: 0 off, 15, 30, 60, 240), auto_sort (sort new tickets automatically) and auto_sort_cap (threads per day). Give no "
                "arguments to read them. A change is a local preference the owner asked for: it applies at once; tell them what changed. "
                "Automatic syncing checks Gmail on a timer and only while the app is open; never turn it on unless the owner asks. auto_draft (with auto_draft_cap, drafts per day) "
-               "saves a draft reply for a new ticket that closely matches a saved answer; it is off by default and changed only when the owner asks."),
+               "saves a draft reply for a new ticket that closely matches a saved answer; it is off by default and changed only when the owner asks. "
+               "The result lists reference_sources: the places (GitHub repositories, with an optional folder) the owner chose to look answers up in. "
+               "When the owner says to use one as the reference ('use acme/docs as the reference'), call with reference_action add and reference_repo (and reference_path); "
+               "reference_action remove with reference_repo takes one out. At most 10; never add a source the owner did not name."),
     UNDO: "Undo a change made with support_ticket_update, by its receipt_id: it puts back the old values, except on tickets changed again since (those are listed as skipped). Merges cannot be undone.",
 }
 INSTRUCTION = ("Show this preview to the owner in plain words, wait for their yes, then call support_ticket_update again with the same "

@@ -538,7 +538,8 @@ def _prefs(agent_id: int) -> dict:
     p = support_settings.load(agent_id)
     return {"auto_sync": p["auto_sync"], "auto_sort": p["auto_sort"], "auto_sort_cap": p["auto_sort_cap"], "auto_sort_used": p["auto_sort_used"],
             "auto_draft": p["auto_draft"], "auto_draft_cap": p["auto_draft_cap"], "auto_draft_used": p["auto_draft_used"],
-            "last_synced_at": p["last_synced_at"], "next_sync_at": p["next_sync_at"] if p["auto_sync"] else None}
+            "last_synced_at": p["last_synced_at"], "next_sync_at": p["next_sync_at"] if p["auto_sync"] else None,
+            "reference_sources": p["reference_sources"]}
 
 
 def _sync_text(result: dict) -> str:
@@ -589,6 +590,18 @@ async def settings(agent: Agent, args: dict) -> dict:
                 changed.append("automatic drafts " + ("on (drafts only, never sent; it uses your engine)" if enabled else "off"))
             if cap is not None and cap != before["auto_draft_cap"]:
                 changed.append(f"daily automatic draft limit {cap}")
+    if "reference_action" in args or "reference_repo" in args:
+        action, repo = args.get("reference_action"), args.get("reference_repo")
+        if action is None or repo is None:
+            return {"error": "Send reference_action (add or remove) together with reference_repo.", "code": "bad_arguments"}
+        if action == "add":
+            _, why = support_settings.add_reference(agent.id, repo, args.get("reference_path"), args.get("reference_label"))
+        else:
+            _, why = support_settings.remove_reference(agent.id, repo, args.get("reference_path"))
+        if why:
+            return {"error": why, "code": "bad_arguments"}
+        changed.append(("reference source added: " if action == "add" else "reference source removed: ") + repo
+                       + (f" ({args['reference_path']})" if args.get("reference_path") else ""))
     now = _prefs(agent.id)
     return {**now, "changed": changed, "text": ("Changed: " + ", ".join(changed) + ".") if changed else "Nothing changed: those were already the settings."}
 
