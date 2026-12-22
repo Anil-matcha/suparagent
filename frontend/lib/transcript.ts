@@ -97,7 +97,7 @@ export type TranscriptItem =
   | { kind: "skill_change"; key: string; turnId: number | null; requestId: string; name: string; action: string; description: string; previousDescription: string | null; warnings: string[]; note: string }
   | { kind: "routine_change"; key: string; turnId: number | null; requestId: string; routineId: number; name: string; action: string; paused: boolean; note: string }
   | { kind: "setting_request"; key: string; turnId: number | null; requestId: string; setting: SettingName; reason: string; agentId: number; agentName: string }
-  | { kind: "app_connection"; key: string; turnId: number | null; requestId: string; app: string; state: "needs_key" | "needs_connection" | "needs_access" | "ready"; reason: string; agentId: number; agentName: string; another?: boolean }
+  | { kind: "app_connection"; key: string; turnId: number | null; requestId: string; app: string; state: "needs_key" | "needs_connection" | "needs_access" | "ready"; reason: string; agentId: number; agentName: string; another?: boolean; level?: "read" | "write" }
   | { kind: "agent_created"; key: string; turnId: number | null; agentId: number; name: string; title: string }
   | { kind: "user"; key: string; turnId: number | null; text: string; attachments: AttachmentRef[]; skills?: string[]; ts?: string; person?: string }
   | {
