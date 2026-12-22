@@ -24,6 +24,8 @@ logger = get_logger(__name__)
 
 SERVER = "memory"
 TOOL_PREFIX = f"mcp__{SERVER}__"
+# Memory-server tools the owner must approve on a card each time (Codex is told to ask; the bridge consumes the card).
+CARD_TOOLS = ("support_ticket_draft_reply",)
 SUPPORT_TOOLS = ("support_ticket_classify", "support_ticket_close")
 TICKET_TOOLS = ("support_tickets_list", "support_ticket_update", "support_ticket_undo", "support_ticket_read_thread", "support_tickets_sync",
                 "support_tickets_settings", "support_ticket_draft_reply", "support_request_setting", "support_knowledge_save")

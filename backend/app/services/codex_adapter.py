@@ -564,6 +564,8 @@ class _CodexTurn:
                 "command": launch.command, "args": list(launch.args), "env": dict(launch.env),
                 # Only the two read-only tools, and Codex does not ask about them (no card).
                 "enabled_tools": list(memory_bridge.TOOLS), "default_tools_approval_mode": "approve",
+                # The one tool that writes to Gmail (a draft) asks the owner on a card each time; the bridge refuses without that card.
+                "tools": {name: {"approval_mode": "prompt"} for name in memory_bridge.CARD_TOOLS},
             }})
             instructions = f"{instructions}\n\n{memory_bridge.TOOL_NOTE}" if instructions else memory_bridge.TOOL_NOTE
         pages = self.ctx.pages_launch
@@ -1043,11 +1045,12 @@ class _CodexTurn:
             and params.get("serverName") == community_mcp_bridge.SERVER
             and self.ctx.community_launch is not None
         )
+        memory_call = kind == "mcp" and params.get("serverName") == memory_bridge.SERVER and self.ctx.memory_launch is not None
         computer_call = kind == "mcp" and params.get("serverName") == COMPUTER_SERVER and self.computer is not None
         browser_call = kind == "mcp" and params.get("serverName") == COMPUTER_SERVER and self.ctx.browser is not None
         motion_call = kind == "mcp" and params.get("serverName") == MOTION_SERVER and self.ctx.host_motion is not None
         # Attached MCP policy decides reads versus mutations with local tools off.
-        if not (team_call or composio_call or community_call or computer_call or browser_call or motion_call) and (not self.tools or self.mode == "plan"):
+        if not (team_call or composio_call or community_call or computer_call or browser_call or motion_call or memory_call) and (not self.tools or self.mode == "plan"):
             self.rpc.respond(rid, payload(False))
             return
 
@@ -1121,6 +1124,14 @@ class _CodexTurn:
                 name, tool_input = found
                 tool = composio_bridge.PREFIX + name
                 approval_kind = "other"
+                summary = summarize_tool(tool, tool_input)
+            elif memory_call:
+                found = self._computer_call(server, text, meta)
+                if found is None or found[0] not in memory_bridge.CARD_TOOLS or self.mode == "plan":
+                    self.rpc.respond(rid, payload(False))
+                    return
+                name, tool_input = found
+                tool, approval_kind = memory_bridge.TOOL_PREFIX + name, "other"
                 summary = summarize_tool(tool, tool_input)
             elif community_call:
                 found = self._computer_call(server, text, meta)
