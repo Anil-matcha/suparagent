@@ -1585,6 +1585,8 @@ export const api = {
   setTicketFilter: (agentId: number, filter: string) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`, { method: "PUT", body: JSON.stringify({ filter }) }),
   setTicketAutoSort: (agentId: number, enabled: boolean, dailyCap?: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sort`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
+  setTicketAutoSync: (agentId: number, minutes: number) =>
+    request<TicketSettings>(`/agents/${agentId}/tickets/auto-sync`, { method: "PUT", body: JSON.stringify({ minutes }) }),
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
   // The chat box of the Tickets tab: one message to the agent's single Tickets conversation (created on first use).
   ticketsChat: (agentId: number, message: string) => request<TicketChatResponse>(`/agents/${agentId}/tickets/chat`, { method: "POST", body: JSON.stringify({ message }) }),

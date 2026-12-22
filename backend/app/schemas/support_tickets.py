@@ -41,6 +41,12 @@ class TicketList(BaseModel):
     tickets: list[TicketResponse]
 
 
+class TicketSyncSort(BaseModel):
+    state: Literal["none", "off", "started", "limit", "busy", "failed"] = "none"
+    count: int = 0       # threads sent to the worker to sort
+    waiting: int = 0     # review tickets left (over the daily limit, or while another sort runs)
+
+
 class TicketSync(BaseModel):
     created: int
     reopened: int
@@ -49,6 +55,7 @@ class TicketSync(BaseModel):
     accounts: int
     partial: bool
     error: str | None
+    sort: TicketSyncSort | None = None
 
 
 class TicketStatusRequest(BaseModel):
@@ -82,6 +89,7 @@ class TicketThread(BaseModel):
 
 class TicketSortResult(BaseModel):
     state: Literal["running", "done", "unknown"]
+    reason: str | None = None   # e.g. 'needs approval for memory.x': the run was refused a tool that would need the owner
     requested: int
     sorted: int
     followup: bool = False
@@ -91,12 +99,18 @@ class TicketSortResult(BaseModel):
 class TicketSettings(BaseModel):
     filter: str
     ignored_senders: list[str]
-    auto_sort: bool = False
+    auto_sort: bool = True
+    auto_sync: int = 0
+    next_sync_at: str | None = None
     auto_sort_cap: int = 50
     auto_sort_used: int = 0
     last_synced_at: str | None = None
     last_sort: TicketSortResult | None = None
     chat_thread_id: int | None = None
+
+
+class TicketAutoSyncRequest(BaseModel):
+    minutes: Literal[0, 15, 30, 60, 240]
 
 
 class TicketAutoSortRequest(BaseModel):

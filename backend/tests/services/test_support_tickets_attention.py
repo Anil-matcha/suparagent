@@ -65,7 +65,11 @@ def test_every_tool_schema_carries_the_new_verdict_and_the_new_scales():
     assert memory["inputSchema"]["properties"]["items"] == tool.properties["items"]
     for text in (tool.description, memory["description"], support_tickets.sort_prompt([])):
         assert "needs_attention" in text and "API balance" in text and "request for credit, a grant or a discount" in text
-        assert "already stopped" in text and "gmail_fetch_thread" in text
+        assert "already stopped" in text
+    # the connected-apps tool names the Gmail tool; the memory server (no connected-apps server in a sort run) names its own
+    assert "gmail_fetch_thread" in tool.description and "support_ticket_read_thread" not in tool.description
+    assert "support_ticket_read_thread" in memory["description"] and "gmail_fetch_thread" not in memory["description"]
+    assert "support_ticket_read_thread" in support_tickets.sort_prompt([])
 
 
 async def test_the_memory_path_records_the_new_verdict_too(world, mail, sessions, owner):
@@ -111,7 +115,7 @@ async def test_a_not_support_verdict_on_a_generic_subject_that_blames_the_subjec
         await db.commit()
     bad = await classify(sessions, owner, agent, [item("t1", "not_support", "The subject alone does not show a customer asking for help.", priority=None),
                                                   item("t2", "not_support", "The subject alone is unclear.", priority=None)])
-    assert bad["code"] == "read_thread_first" and "t1" in bad["error"] and "t2" not in bad["error"] and len(bad["error"]) < 140
+    assert bad["code"] == "read_thread_first" and "t1" in bad["error"] and "t2" not in bad["error"] and len(bad["error"]) < 220 and "support_ticket_read_thread" in bad["error"]
     assert {t.status for t in (await tickets(sessions)).values()} == {"review"}   # nothing recorded
     fine = await classify(sessions, owner, agent, [item("t1", "not_support", "After reading the thread: a thank-you note, no ask.", priority=None),
                                                    item("t2", "not_support", "The subject is a promo.", priority=None)])
@@ -130,7 +134,7 @@ def test_the_prompt_demands_reading_and_marks_generic_lines_and_shows_the_snippe
             SupportTicket(id=2, owner_id="o", agent_id=1, account_id="ca_a", thread_id="t2", status="review", customer=CUSTOMER, subject="A long clear subject line")]
     links = {"aliases": {}, "snippets": {"1": "Hi, any update on my invoice?"}}
     text = support_tickets.sort_prompt(rows, None, links)
-    assert "you MUST read the thread with gmail_fetch_thread" in text and "may not give not_support with a reason that says the subject is unclear" in text
+    assert "you MUST read the thread with support_ticket_read_thread" in text and "may not give not_support with a reason that says the subject is unclear" in text
     first, second = [l for l in text.splitlines() if l.startswith("- thread_id")]
     assert "READ THE THREAD FIRST" in first and "latest_message_preview=Hi, any update on my invoice?" in first
     assert "READ THE THREAD FIRST" not in second and "latest_message_preview" not in second

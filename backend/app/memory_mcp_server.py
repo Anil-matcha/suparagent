@@ -31,7 +31,7 @@ def _support_tool(name):
     tool = composio_tools.BY_NAME[name]
     return {
         "name": name,
-        "description": tool.description + " This is the only way a sort or a close counts: a table or a notes file does not record anything.",
+        "description": tool.description.replace(composio_tools.READ_RULE, composio_tools.READ_RULE_MEMORY) + " This is the only way a sort or a close counts: a table or a notes file does not record anything.",
         "inputSchema": _schema({**tool.properties, "account": {**composio_tools.ACCOUNT, "description": "The Gmail account id shown on the thread's line. Leave it out when only one Gmail account is connected."}}, tool.required),
     }
 
@@ -108,10 +108,11 @@ TOOLS += [_support_tool("support_ticket_classify"), _support_tool("support_ticke
 
 
 def _ticket_tools():
-    """The three chat tools for the Tickets queue (services/support_ticket_tools.py owns their arguments and rules)."""
+    """The chat tools for the Tickets queue (services/support_ticket_tools.py owns their arguments and rules)."""
     from app import support_ticket_spec as t
 
-    props = {t.LIST: t.LIST_PROPERTIES, t.UPDATE: t.UPDATE_PROPERTIES, t.UNDO: t.UNDO_PROPERTIES}
+    props = {t.LIST: t.LIST_PROPERTIES, t.UPDATE: t.UPDATE_PROPERTIES, t.UNDO: t.UNDO_PROPERTIES, t.READ_THREAD: t.READ_THREAD_PROPERTIES,
+             t.SYNC: t.SYNC_PROPERTIES, t.SETTINGS: t.SETTINGS_PROPERTIES}
     return [{"name": name, "description": t.DESCRIPTIONS[name], "inputSchema": _schema(props[name], t.REQUIRED[name])} for name in t.NAMES]
 
 

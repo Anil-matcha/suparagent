@@ -5,9 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import {
-  accountChoices, accountLabel, autoSortText, chipStatuses, countsFor, errorText, lastSyncedAt, parseTicketList, parseTicketSettings, parseTicketSort,
-  parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortConfirmText, sortCount, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
-  STATUS_LINE_MS, syncedShort, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
+  accountChoices, accountLabel, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, lastSyncedAt, parseTicketList,
+  parseTicketSettings, parseTicketSort, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
+  STATUS_LINE_MS, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
 import { TicketsChatBox } from "./TicketsChatBox";
@@ -55,8 +55,8 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [confirmSort, setConfirmSort] = useState(false);
   const [sorting, setSorting] = useState(false);
+  const overLimit = useRef(0); // tickets the last sync left in To review because of the daily limit; told again when the sort ends
   const [chatThread, setChatThread] = useState<number | null>(null);
   const [refreshedAt, setRefreshedAt] = useState<number | null>(() => readRefreshed(agentId));
   const [now, setNow] = useState(() => Date.now());
@@ -117,7 +117,12 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void reload();
-      api.getTicketSettings(agentId).then((raw) => { const s = parseTicketSettings(raw); if (live.current && s) setSettings(s); }, () => {});
+      api.getTicketSettings(agentId).then((raw) => {
+        const s = parseTicketSettings(raw);
+        if (!live.current || !s) return;
+        setSettings(s);
+        if (s.last_sort?.state === "running" && Date.now() - s.last_sort.at < 2 * 3600_000) setSorting(true); // a sort the server started on its own
+      }, () => {});
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [agentId, reload]);
@@ -135,7 +140,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
         if (!live.current || !s) return;
         setSettings(s);
         serverRunning = s.last_sort?.state === "running" && s.last_sort.at >= started - 5000;
-        if (s.last_sort && s.last_sort.state !== "running" && s.last_sort.at >= started - 5000) { setSorting(false); setStatus(sortResultText(s.last_sort)); }
+        if (s.last_sort && s.last_sort.state !== "running" && s.last_sort.at >= started - 5000) { setSorting(false); setStatus(sortResultText(s.last_sort, overLimit.current)); overLimit.current = 0; }
       }, () => {});
       if (Date.now() - started > (serverRunning ? 45 * 60_000 : 120_000)) setSorting(false);
     }, 5000);
@@ -162,7 +167,8 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     if (!live.current) return;
     setRefreshedAt(stamp); setNow(stamp);
     setStatus(result ? syncText(result) : "The refresh came back in a form this tab does not read.");
-    if (result && result.created > 0) { setFilter("review"); setConfirmSort(true); }
+    if (result && result.created > 0) setFilter("review");
+    if (result?.sort?.state === "started") { overLimit.current = result.sort.waiting; setSorting(true); } // the server started the sort run itself
   });
   // Settings autosave when they change.
   const allowSender = (sender: string) => act(`a${sender}`, async () => {
@@ -180,13 +186,17 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     const s = parseTicketSettings(await api.setTicketAutoSort(agentId, enabled, cap));
     if (live.current && s) { setSettings(s); setCapDraft(null); }
   });
+  const saveAutoSync = (minutes: number) => act("autosync", async () => {
+    const s = parseTicketSettings(await api.setTicketAutoSync(agentId, minutes));
+    if (live.current && s) setSettings(s);
+  });
   const saveCap = () => {
     if (!settings || capDraft === null) return;
     if (/^\d+$/.test(capDraft) && Number(capDraft) >= 1 && Number(capDraft) <= 500 && Number(capDraft) !== settings.auto_sort_cap) void saveAutoSort(settings.auto_sort, Number(capDraft));
     else setCapDraft(null);
   };
+  // The '…' menu: sort what is left in To review (for example what was over the daily limit).
   const sort = () => act("sort", async () => {
-    setConfirmSort(false);
     const result = parseTicketSort(await api.sortTickets(agentId));
     if (!live.current) return;
     if (!result) setError("The sort came back in a form this tab does not read.");
@@ -275,8 +285,8 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
                     {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                   </select>
                 )}
-                <button type="button" className={`${BUTTON} w-full text-left`} disabled={busy !== null || sorting || review === 0} onClick={() => { setFilter("review"); setConfirmSort(true); setMenuOpen(false); }}>
-                  {sorting ? `Sorting… ${review} left` : review > 0 ? `Sort ${plural(review, "ticket")} in To review…` : "Nothing to sort"}
+                <button type="button" className={`${BUTTON} w-full text-left`} disabled={busy !== null || sorting || review === 0} onClick={() => { setFilter("review"); setMenuOpen(false); void sort(); }}>
+                  {sorting ? `Sorting… ${review} left` : review > 0 ? `Sort ${plural(review, "ticket")} in To review` : "Nothing to sort"}
                 </button>
               </div>
             )}
@@ -296,13 +306,6 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
           <p role="status" className="flex items-center justify-between gap-2 text-xs text-muted"><span className="min-w-0">{status}</span>
             <button type="button" aria-label="Dismiss" className="shrink-0 cursor-pointer hover:text-ink" onClick={() => setStatus(null)}><X size={12} aria-hidden="true" /></button></p>
         )}
-        {confirmSort && review > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-field border border-line p-1.5 text-xs">
-            <span className="min-w-0 flex-1">{sortConfirmText(review)}</span>
-            <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void sort()}>Sort {plural(sortCount(review), "thread")}</button>
-            <button type="button" className={BUTTON} onClick={() => setConfirmSort(false)}>Cancel</button>
-          </div>
-        )}
         {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       </div>
       {STATUS_HINT[filter] && <p className="px-1 pb-1 text-xs text-muted">{STATUS_HINT[filter]}</p>}
@@ -310,7 +313,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
         {!data && !error && <li className="p-3 text-muted">Loading…</li>}
         {data && rows.length === 0 && (
           <li className="p-3 text-muted">
-            {tickets.length === 0 ? "No tickets yet. Use the refresh icon to turn recent mail into tickets to review." : query ? "No ticket matches that search." : `Nothing in ${STATUS_LABEL[filter]}.`}
+            {tickets.length === 0 ? "No tickets yet. Use the refresh icon to turn recent mail into tickets; new ones are sorted for you." : query ? "No ticket matches that search." : `Nothing in ${STATUS_LABEL[filter]}.`}
           </li>
         )}
         {rows.map((ticket) => (
@@ -333,10 +336,21 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
         <div className="mt-2 space-y-3">
           {settings && (
             <div className="space-y-1">
+              <label className="flex flex-wrap items-center gap-2 font-medium" htmlFor="auto-sync">Sync automatically
+                <select id="auto-sync" className={`${FIELD} w-auto`} value={settings.auto_sync} disabled={busy !== null} onChange={(e) => void saveAutoSync(Number(e.target.value))}>
+                  {AUTO_SYNC_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label}</option>)}
+                </select>
+              </label>
+              <p className="text-muted">{AUTO_SYNC_HELP}</p>
+              {syncScheduleText(settings, refreshedAt, now) && <p className="text-muted" aria-live="polite">{syncScheduleText(settings, refreshedAt, now)}</p>}
+            </div>
+          )}
+          {settings && (
+            <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-2 font-medium">
                   <input type="checkbox" checked={settings.auto_sort} disabled={busy !== null} onChange={(e) => void saveAutoSort(e.target.checked)} />
-                  Sort new mail automatically
+                  Sort new tickets automatically
                 </label>
                 <label className="flex items-center gap-1 text-muted" htmlFor="auto-sort-cap">Daily limit
                   <input id="auto-sort-cap" type="number" min={1} max={500} className={`${FIELD} w-20`} value={capDraft ?? String(settings.auto_sort_cap)}
@@ -344,8 +358,10 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
                 </label>
               </div>
               <p className="text-muted" aria-live="polite">{autoSortText(settings, counts.review)}</p>
+              <p className="text-muted">{AUTO_SORT_COST_NOTE}</p>
             </div>
           )}
+          <p className="text-muted">Syncing and sorting automatically happen only while Open Dots is open. Closed, nothing runs and the next sync catches up once.</p>
           <div className="space-y-1">
             <label className="block text-muted" htmlFor="support-filter">Support mail filter: a Gmail search, for example label:support or to:support@example.com. It is added to every refresh; the worker&apos;s share still applies.</label>
             <input id="support-filter" className={`${FIELD} w-full`} maxLength={200} value={filterDraft} onChange={(e) => setFilterDraft(e.target.value)}

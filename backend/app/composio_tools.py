@@ -48,7 +48,10 @@ PRIORITY_HELP = (
     "stopped or an expiry within days; high = will stop soon; normal or low otherwise.")
 READ_RULE = (
     "If a thread's subject is generic (it starts with Re: or Fwd:, is very short, or is missing) you MUST read the thread with "
-    "gmail_fetch_thread before you give a verdict, and you may not give not_support with a reason that says the subject is unclear.")
+    "gmail_fetch_thread before you give a verdict, and you may not give not_support with a reason that says the subject is unclear. "
+    "If the thread cannot be read, give needs_attention with the reason 'could not read the thread' and never stop to ask the owner.")
+# The same rule for the memory server, which has its own read-only thread tool (the connected-apps server is not mounted in a sort run).
+READ_RULE_MEMORY = READ_RULE.replace("gmail_fetch_thread", "support_ticket_read_thread")
 CLASSIFY_MAX_ITEMS = 25
 # Learning from the owner's past replies (BL-174; services/history_reader.py and services/history_learning.py). Neither
 # tool is a plain Composio call, and both are refused unless the owner turned the learning on for the account.

@@ -748,7 +748,8 @@ _SUBJECT_ONLY = re.compile(
     r"\b(subject|title)\b.{0,60}\b(alone|only|unclear|not clear|vague|generic|not enough|insufficient|nothing|no (clear )?(indication|ask|request)|"
     r"(does not|doesn't|do not|cannot|can't|can not|not) (show|say|tell|indicate|suggest|reveal))"
     r"|\b(alone|only|unclear|vague|generic|based on|judging by)\b.{0,30}\b(subject|title)\b", re.I)
-READ_FIRST = "Read the thread with gmail_fetch_thread before marking {ids} not_support: its subject says too little to decide on."
+READ_FIRST = ("Read the thread with support_ticket_read_thread before marking {ids} not_support: its subject says too little. "
+              "If it cannot be read, record needs_attention (reason 'could not read the thread'); do not ask the owner.")
 
 
 def generic_subject(subject: str | None) -> bool:
@@ -948,11 +949,14 @@ def sort_prompt(tickets: list[SupportTicket], targets: dict[int, tuple[str, str]
         "Verdicts: needs_reply, needs_attention, waiting_on_customer (the owner already answered and the customer owes a reply), "
         "not_support. Give every item a short reason. " + composio_tools.PRIORITY_HELP + " Give a short priority_reason.\n\n"
         "READING THREADS: the line is often enough (a sender such as a bank, a receipt or a newsletter needs no reading). "
-        + composio_tools.READ_RULE + " Lines marked READ THE THREAD FIRST are of that kind. Otherwise, when the line is not enough, read the thread "
-        "ONLY with this product's own Gmail tool `gmail_fetch_thread` (from the connected-apps server, "
-        "usually named suparagent_composio), passing the thread_id and `account` set to the account id of that thread's line. "
-        "Do NOT use any other Gmail or mail connector or app you may have: they can see mailboxes and threads this worker was "
-        "not given, and they cannot record a sort.\n\n"
+        + composio_tools.READ_RULE_MEMORY + " Lines marked READ THE THREAD FIRST are of that kind. Otherwise, when the line is not enough, read the thread "
+        "ONLY with the memory tool `support_ticket_read_thread` (pass the thread_id and `account` set to the account id of that "
+        "thread's line; it is read-only and needs no approval). Where this product's connected-apps server is mounted, its "
+        "`gmail_fetch_thread` does the same. Do NOT use any other Gmail or mail connector or app you may have: they can see "
+        "mailboxes and threads this worker was not given, and they cannot record a sort.\n"
+        "THIS RUN IS UNATTENDED: nobody is there to answer. Never ask the owner to enable, approve or connect a tool and never "
+        "stop to ask a question. If a thread cannot be read for any reason, record it as needs_attention with the reason "
+        "'could not read the thread' and a normal priority, and go on.\n\n"
         f"RECORDING: call `support_ticket_classify` once per batch of at most {CLASSIFY_BATCH} threads of the SAME account, "
         "passing `account` (the account id above) and one item per thread with its thread_id, verdict, reason and, for needs_reply "
         "and needs_attention, priority. Do not send or draft anything and do not change Gmail.\n\n" + "\n".join(lines)
@@ -983,12 +987,13 @@ async def sort_with_worker(rt, agent_id: int, *, send_turn=None, limit: int | No
             .order_by(SupportTicket.last_message_at.desc(), SupportTicket.id.desc()).limit(500))).scalars())
         links = support_links.load(agent_id)
         targets = {t.id: r for t in rows if (r := readable(agent, t, links)) is not None}
-        picked = [t for t in rows if t.id in targets][:max(0, min(SORT_CAP, limit) if limit is not None else SORT_CAP)]
+        eligible = [t for t in rows if t.id in targets]
+        picked = eligible[:max(0, min(SORT_CAP, limit) if limit is not None else SORT_CAP)]
         prompt = sort_prompt(picked, targets, links) if picked else ""
     if not picked:
-        return {"thread_id": None, "count": 0, "batches": 0, "started": False}
+        return {"thread_id": None, "count": 0, "batches": 0, "started": False, "in_review": len(eligible)}
     if only_if_idle and sort_busy(rt, agent_id):   # no await between this check and the claim below
-        return {"thread_id": None, "count": 0, "batches": 0, "started": False, "busy": True}
+        return {"thread_id": None, "count": 0, "batches": 0, "started": False, "busy": True, "in_review": len(eligible)}
     _SORT_THREADS[agent_id] = None
     try:
         thread = await rt.create_thread(agent_id=agent_id, title="Sorting support mail"[:120])
@@ -999,7 +1004,7 @@ async def sort_with_worker(rt, agent_id: int, *, send_turn=None, limit: int | No
     started = False
     send = send_turn or rt.send_turn
     try:
-        await send(thread.id, prompt, setup_allowed=False, configuration_allowed=False, builtin_apps_off=True)
+        await send(thread.id, prompt, setup_allowed=False, configuration_allowed=False, builtin_apps_off=True, no_approval_cards=True)
         started = True
     except Exception:  # noqa: BLE001  the engine may be unavailable; the owner is told and can try again
         started = False
@@ -1009,7 +1014,8 @@ async def sort_with_worker(rt, agent_id: int, *, send_turn=None, limit: int | No
         task = asyncio.get_running_loop().create_task(_after_sort(rt, agent_id, thread.id, ids, send))
         _WATCH[agent_id] = task
         task.add_done_callback(lambda done, a=agent_id: _WATCH.pop(a, None) if _WATCH.get(a) is done else None)
-    return {"thread_id": thread.id, "count": len(picked), "batches": -(-len(picked) // CLASSIFY_BATCH), "started": started}
+    return {"thread_id": thread.id, "count": len(picked), "batches": -(-len(picked) // CLASSIFY_BATCH), "started": started,
+            "in_review": len(eligible)}
 
 
 _WATCH: dict[int, asyncio.Task] = {}   # agent id -> the task reading the result of its latest sort run
@@ -1046,12 +1052,16 @@ async def _after_sort(rt, agent_id: int, thread_id: int, ids: list[int], send) -
             followup = True
             support_settings.record_sort(agent_id, state="running", requested=len(ids), sorted=len(ids) - left, followup=True, thread_id=thread_id)
             try:
-                await send(thread_id, FOLLOW_UP.format(n=left), setup_allowed=False, configuration_allowed=False, builtin_apps_off=True)
+                await send(thread_id, FOLLOW_UP.format(n=left), setup_allowed=False, configuration_allowed=False, builtin_apps_off=True,
+                           no_approval_cards=True)
                 await _wait_idle(rt, thread_id)
             except Exception:  # noqa: BLE001  the engine may be gone; the result below says what was recorded
                 logger.warning("the sort follow-up could not be sent", agent_id=agent_id)
             left = await _still_in_review(rt, ids)
-        support_settings.record_sort(agent_id, state="done", requested=len(ids), sorted=len(ids) - left, followup=followup, thread_id=thread_id)
+        refused = getattr(rt, "approval_refusals", {}).pop(thread_id, [])
+        reason = ("needs approval for " + ", ".join(t.removeprefix("mcp__").replace("__", ".") for t in refused[:3])) if refused else None
+        support_settings.record_sort(agent_id, state="done", requested=len(ids), sorted=len(ids) - left, followup=followup,
+                                     thread_id=thread_id, reason=reason)
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001
@@ -1080,11 +1090,20 @@ async def set_filter(rt, agent_id: int, text: str) -> dict | None:
 
 
 async def set_auto_sort(rt, agent_id: int, enabled: bool, cap: int | None = None) -> dict | None:
-    """The owner's switch 'Sort new mail automatically' (off by default) and its daily cap. Local settings only."""
+    """The owner's switch 'Sort new tickets automatically' (on by default) and its daily cap. Local settings only."""
     async with rt.session() as db:
         if await _agent(db, rt, agent_id) is None:
             return None
     return support_settings.set_auto_sort(agent_id, enabled, cap)
+
+
+async def set_auto_sync(rt, agent_id: int, minutes: int) -> dict | None:
+    """The owner's 'Sync automatically' choice (0 off, 15, 30, 60, 240 minutes). Local settings only; the scheduler
+    (support_sync_scheduler.py) reads it."""
+    async with rt.session() as db:
+        if await _agent(db, rt, agent_id) is None:
+            return None
+    return support_settings.set_auto_sync(agent_id, minutes)
 
 
 async def ignore_sender(rt, agent_id: int, ticket_id: int) -> dict | None:

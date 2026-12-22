@@ -16,6 +16,7 @@ FILTER_MAX = 200
 SENDERS_MAX = 200
 AUTO_SORT_CAP_DEFAULT = 50          # threads the worker may sort by itself per day (UTC), per agent
 AUTO_SORT_CAP_MAX = 500
+AUTO_SYNC_MINUTES = (0, 15, 30, 60, 240)   # 0 = off (the default); the owner's choice of "sync automatically"
 _ADDR = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+$")
 
 
@@ -53,6 +54,20 @@ SORT_STATES = ("running", "done", "unknown")
 SORT_RUNNING_STALE_SECONDS = 2 * 3600   # a "running" mark this old was lost with a restart; it is not shown as running
 
 
+def _reason(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())[:120]
+    return text or None
+
+
+def _time(value: object) -> str | None:
+    try:
+        return datetime.fromisoformat(value).isoformat() if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
 def _last_sort(raw: object) -> dict | None:
     if not isinstance(raw, dict) or raw.get("state") not in SORT_STATES:
         return None
@@ -66,15 +81,19 @@ def _last_sort(raw: object) -> dict | None:
     state = raw["state"]
     if state == "running" and (datetime.now(UTC) - at).total_seconds() > SORT_RUNNING_STALE_SECONDS:
         state = "unknown"
-    return {"state": state, "requested": requested, "sorted": done, "followup": raw.get("followup") is True, "at": at.isoformat()}
+    return {"state": state, "requested": requested, "sorted": done, "followup": raw.get("followup") is True, "at": at.isoformat(),
+            "reason": _reason(raw.get("reason"))}
 
 
 def load(agent_id: int) -> dict:
     """The agent's support settings; a missing or damaged file means defaults.
 
-    {"filter", "ignored_senders", "auto_sort" (off by default), "auto_sort_cap" (threads per day), "auto_sort_used"
-    (threads sorted automatically today, UTC), "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
-    (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at; or None),
+    {"filter", "ignored_senders", "auto_sort" (ON unless the owner chose otherwise: `auto_sort_chosen` is true once the
+    owner set it, and only then is the saved value used; a file written before that key existed counts as not chosen),
+    "auto_sort_cap" (threads per day), "auto_sort_used" (threads sorted automatically today, UTC), "auto_sync" (minutes
+    between automatic syncs: 0 off (default), 15, 30, 60 or 240), "next_sync_at" (ISO time the scheduler planned the next
+    automatic sync, or None), "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
+    (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at, reason; or None),
     "chat_thread_id" (the agent's one Tickets conversation, or None)}."""
     try:
         raw = json.loads(_path(agent_id).read_text(encoding="utf-8"))
@@ -83,14 +102,13 @@ def load(agent_id: int) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     text = check_filter(raw.get("filter")) if isinstance(raw.get("filter"), str) else ""
     senders = [x for x in raw.get("ignored_senders", []) if isinstance(x, str) and _ADDR.match(x)][:SENDERS_MAX]
-    synced = raw.get("last_synced_at")
-    try:
-        synced = datetime.fromisoformat(synced).isoformat() if isinstance(synced, str) else None
-    except ValueError:
-        synced = None
+    synced = _time(raw.get("last_synced_at"))
+    chosen = raw.get("auto_sort_chosen") is True
     used_today = raw.get("auto_sort_day") == _today()
     return {"filter": text or "", "ignored_senders": sorted(set(senders)),
-            "auto_sort": raw.get("auto_sort") is True,
+            "auto_sort": raw.get("auto_sort") is True if chosen else True, "auto_sort_chosen": chosen,
+            "auto_sync": raw["auto_sync"] if raw.get("auto_sync") in AUTO_SYNC_MINUTES and type(raw.get("auto_sync")) is int else 0,
+            "next_sync_at": _time(raw.get("next_sync_at")),
             "auto_sort_cap": _count(raw.get("auto_sort_cap"), AUTO_SORT_CAP_DEFAULT, 1, AUTO_SORT_CAP_MAX),
             "auto_sort_used": _count(raw.get("auto_sort_used"), 0, 0, 10**6) if used_today else 0,
             "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort")),
@@ -144,11 +162,30 @@ def save(agent_id: int, *, filter: str | None = None, add_ignored: str | None = 
 def set_auto_sort(agent_id: int, enabled: bool, cap: int | None = None) -> dict:
     """Turn automatic sorting on or off and optionally change the daily cap (1 to 500). Keeps today's count."""
     current = load(agent_id)
-    current["auto_sort"] = bool(enabled)
+    current["auto_sort"], current["auto_sort_chosen"] = bool(enabled), True
     if cap is not None:
         current["auto_sort_cap"] = _count(cap, current["auto_sort_cap"], 1, AUTO_SORT_CAP_MAX)
     _write(agent_id, current)
     return current
+
+
+def set_auto_sync(agent_id: int, minutes: int) -> dict:
+    """The owner's 'Sync automatically' choice: 0 (off), 15, 30, 60 or 240 minutes. Turning it off clears the planned time;
+    changing it makes the scheduler plan again from now."""
+    if minutes not in AUTO_SYNC_MINUTES or type(minutes) is not int:
+        raise ValueError("not an allowed interval")
+    current = load(agent_id)
+    if current["auto_sync"] != minutes:
+        current["auto_sync"], current["next_sync_at"] = minutes, None
+        _write(agent_id, current)
+    return current
+
+
+def set_next_sync(agent_id: int, when: datetime | None) -> None:
+    """The scheduler's planned time of the next automatic sync (None: none planned)."""
+    current = load(agent_id)
+    current["next_sync_at"] = when.isoformat() if when else None
+    _write(agent_id, current)
 
 
 def add_auto_sorted(agent_id: int, count: int) -> dict:
@@ -165,10 +202,11 @@ def mark_synced(agent_id: int, when: datetime | None = None) -> None:
     _write(agent_id, current)
 
 
-def record_sort(agent_id: int, *, state: str, requested: int, sorted: int, followup: bool, thread_id: int | None = None) -> dict:
+def record_sort(agent_id: int, *, state: str, requested: int, sorted: int, followup: bool, thread_id: int | None = None,
+                reason: str | None = None) -> dict:
     """Remember what the latest sort run did: how many of the `requested` tickets left review (`sorted`)."""
     current = load(agent_id)
     current["last_sort"] = {"state": state, "requested": max(0, requested), "sorted": max(0, min(sorted, requested)),
-                            "followup": bool(followup), "at": datetime.now(UTC).isoformat()}
+                            "followup": bool(followup), "at": datetime.now(UTC).isoformat(), "reason": _reason(reason)}
     _write(agent_id, current)
     return current

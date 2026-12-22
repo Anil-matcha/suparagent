@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   accountChoices, accountLabel, autoSortText, sortResultText, lastSyncedAt, lastSyncedText, countsFor, errorText, FILTERS, inState, parseTicketChat, parseTicketList, parseTicketSettings, parseTicketSort,
-  parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortConfirmText, sortTickets, STATUS_LABEL, syncText,
+  AUTO_SYNC_OPTIONS, autoSyncLabel, syncScheduleText, AUTO_SYNC_HELP, AUTO_SORT_COST_NOTE,
+  parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortTickets, STATUS_LABEL, syncText,
   STATUS_HINT, ticketAgents, titleOf, visibleTickets,
   chipStatuses, relativeAge, syncedShort, contextPrefix, withContext, displayPrompt, examplePrompts, parseReceipts, freshReceipt, receiptText, undoResultText, chatLines,
   EXAMPLES_QUEUE, EXAMPLES_TICKET,
@@ -38,7 +39,7 @@ test('titles, grouping and sort', () => {
 
 test('sync and chat answers are checked', () => {
   const sync = { created: 2, reopened: 1, waiting: 0, checked: 9, accounts: 1, partial: false, error: null };
-  assert.deepEqual(parseTicketSync(sync), sync);
+  assert.deepEqual(parseTicketSync(sync), { ...sync, sort: null });
   assert.equal(parseTicketSync({ ...sync, partial: 'no' }), null);
   assert.deepEqual(parseTicketChat({ thread_id: 5, created: true, started: false }), { thread_id: 5, created: true, started: false });
   assert.equal(parseTicketChat({ thread_id: '5', created: true, started: false }), null);
@@ -46,7 +47,7 @@ test('sync and chat answers are checked', () => {
 
 test('refresh text says what changed and what could not be read', () => {
   const base = { created: 2, reopened: 1, waiting: 0, checked: 9, accounts: 1, partial: false, error: null };
-  assert.equal(syncText(base), '2 new tickets, 1 ticket reopened by a customer reply.');
+  assert.equal(syncText(base), 'Synced: 2 new tickets, 1 ticket reopened by a customer reply.');
   assert.match(syncText({ ...base, partial: true }), /newest mail/);
   assert.match(syncText({ ...base, error: 'unavailable' }), /could not be read/);
   assert.match(syncText({ ...base, error: 'no_gmail' }), /Turn on Gmail/);
@@ -139,17 +140,12 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, last_sort: null, chat_thread_id: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, chat_thread_id: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
 });
 
-test('the sort question says how many threads one click sends', () => {
-  assert.match(sortConfirmText(63), /^Sort 63 threads with the worker\?/);
-  assert.match(sortConfirmText(250), /^Sort 100 threads with the worker\?.*150 more/);
-  assert.match(sortConfirmText(1), /^Sort 1 thread with/);
-});
 
 test('automatic sorting is off unless the server says it is on, with a cap and a last-synced time', () => {
   const off = parseTicketSettings({ filter: '', ignored_senders: [] });
@@ -159,6 +155,7 @@ test('automatic sorting is off unless the server says it is on, with a cap and a
   assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: 'yes', auto_sort_cap: 9999 }).auto_sort, false);
   assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort_cap: 9999 }).auto_sort_cap, 50);
   assert.match(autoSortText(off, 3), /off\. 3 tickets waiting in To review/);
+  assert.match(autoSortText(off, 0), /New tickets wait in To review/);
   assert.match(autoSortText(on, 0), /on: 5 of 20 threads sorted today\.$/);
   assert.match(autoSortText({ ...on, auto_sort_used: 20 }, 0), /until tomorrow/);
 });
@@ -283,4 +280,62 @@ test('the Tickets tab has no per-ticket action buttons any more: it is a viewer 
     assert.equal(source.includes(gone), false, gone);
   }
   assert.ok(source.includes('TicketsChatBox') && source.includes('Tickets settings') && source.includes('Stop ignoring'));
+});
+
+test('after a refresh the line says Synced and Sorting…, and what waits for the daily limit', () => {
+  const base = { created: 3, reopened: 0, waiting: 0, checked: 9, accounts: 1, partial: false, error: null };
+  const sort = (state, count, waiting) => ({ ...base, sort: { state, count, waiting } });
+  assert.equal(syncText(sort('started', 3, 0)), 'Synced: 3 new tickets. Sorting…');
+  assert.equal(syncText({ ...base, created: 1, sort: { state: 'started', count: 1, waiting: 0 } }), 'Synced: 1 new ticket. Sorting…');
+  assert.equal(syncText(sort('started', 12, 8)), "Synced: 3 new tickets. Sorting… 8 wait for tomorrow's limit or ask me to sort them.");
+  assert.equal(syncText(sort('limit', 0, 5)), "Synced: 3 new tickets. 5 wait for tomorrow's limit or ask me to sort them.");
+  assert.match(syncText(sort('busy', 0, 3)), /already running/);
+  assert.match(syncText(sort('failed', 0, 3)), /could not start/);
+  assert.match(syncText(sort('off', 0, 3)), /Automatic sorting is off/);
+  assert.equal(syncText({ ...base, created: 0, sort: { state: 'none', count: 0, waiting: 0 } }), 'Synced: 0 new tickets.');
+  assert.equal(syncText(base), 'Synced: 3 new tickets.'); // an older server: no sort answer
+});
+
+test('the sync answer is parsed strictly', () => {
+  const ok = { created: 1, reopened: 0, waiting: 0, checked: 1, accounts: 1, partial: false, error: null };
+  assert.equal(parseTicketSync({ ...ok, sort: { state: 'started', count: 1, waiting: 0 } }).sort.state, 'started');
+  assert.equal(parseTicketSync({ ...ok, sort: { state: 'bogus', count: 1, waiting: 0 } }).sort, null);
+  assert.equal(parseTicketSync({ ...ok, sort: { state: 'limit', count: -1, waiting: 0 } }).sort, null);
+  assert.equal(parseTicketSync(ok).sort, null);
+});
+
+test('the final sort line uses the sort result and adds what waits for the limit or why the run stopped', () => {
+  const at = '2026-12-22T10:00:00+00:00';
+  const read = (over) => parseTicketSettings({ filter: '', ignored_senders: [], last_sort: { state: 'done', requested: 12, sorted: 12, followup: false, at, ...over } }).last_sort;
+  assert.equal(sortResultText(read({}), 8), "Sorted 12 of 12 threads. 8 wait for tomorrow's limit or ask me to sort them.");
+  assert.equal(sortResultText(read({}), 0), 'Sorted 12 of 12 threads.');
+  assert.equal(sortResultText(read({ sorted: 5, reason: 'needs approval for chrome.open_url' })), 'Sorted 5 of 12 threads. 7 still wait in To review. Stopped: needs approval for chrome.open_url.');
+  assert.equal(sortResultText(read({ sorted: 0, reason: 'needs approval for Bash' })), 'The worker could not sort: needs approval for Bash.');
+  assert.equal(read({ reason: 'x'.repeat(500) }).reason, null);
+});
+
+test('automatic sync: the interval choices, the helper text and the last/next line', () => {
+  assert.deepEqual(AUTO_SYNC_OPTIONS.map((o) => o.minutes), [0, 15, 30, 60, 240]);
+  assert.deepEqual(AUTO_SYNC_OPTIONS.map((o) => o.label), ['Off', 'Every 15 minutes', 'Every 30 minutes', 'Every hour', 'Every 4 hours']);
+  assert.equal(autoSyncLabel(30), 'Every 30 minutes');
+  assert.equal(autoSyncLabel(7), 'Off');
+  assert.match(AUTO_SYNC_HELP, /on a timer/);
+  assert.match(AUTO_SYNC_HELP, /only while the app is open/);
+  assert.match(AUTO_SORT_COST_NOTE, /engine/);
+  const now = Date.parse('2026-12-22T10:00:00+00:00');
+  const read = (over) => parseTicketSettings({ filter: '', ignored_senders: [], auto_sync: 15, last_synced_at: new Date(now - 6 * 60_000).toISOString(), next_sync_at: new Date(now + 9 * 60_000).toISOString(), ...over });
+  assert.equal(syncScheduleText(read({}), null, now), 'Last synced 6 minutes ago · next sync in 9 minutes');
+  assert.equal(syncScheduleText(read({ auto_sync: 0 }), null, now), null);
+  assert.equal(syncScheduleText(null, null, now), null);
+  assert.equal(syncScheduleText(read({ next_sync_at: null }), null, now), 'Last synced 6 minutes ago · next sync soon');
+  assert.equal(syncScheduleText(read({ last_synced_at: null }), null, now), 'Not synced yet · next sync in 9 minutes');
+  assert.equal(syncScheduleText(read({ last_synced_at: new Date(now - 30_000).toISOString(), next_sync_at: new Date(now + 20_000).toISOString() }), null, now), 'Last synced just now · next sync in under a minute');
+  assert.equal(syncScheduleText(read({ last_synced_at: new Date(now - 3 * 3600_000).toISOString(), next_sync_at: new Date(now + 2 * 3600_000).toISOString() }), null, now), 'Last synced 3 hours ago · next sync in 2 hours');
+  assert.equal(syncScheduleText(read({ last_synced_at: new Date(now - 3 * 3600_000).toISOString() }), now - 60_000, now), 'Last synced 1 minute ago · next sync in 9 minutes'); // this screen's own refresh is newer
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sync: 7 }).auto_sync, 0); // not one of the choices
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sync: 240 }).auto_sync, 240);
+});
+
+test('the example prompts cover sync, the sync interval and automatic sorting', () => {
+  for (const text of ['Sync my tickets', 'Sync every 30 minutes', 'Stop automatic sorting']) assert.ok(EXAMPLES_QUEUE.includes(text), text);
 });

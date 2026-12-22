@@ -168,7 +168,7 @@ async def test_sorting_starts_one_turn_with_at_most_100_threads_as_data(world, m
 async def test_nothing_to_sort_starts_nothing(world, mail, sessions):
     runtime, engine, agent = world
     await grant(sessions, agent, {})
-    assert await support_tickets.sort_with_worker(runtime, agent.id) == {"thread_id": None, "count": 0, "batches": 0, "started": False}
+    assert await support_tickets.sort_with_worker(runtime, agent.id) == {"thread_id": None, "count": 0, "batches": 0, "started": False, "in_review": 0}
 
 
 # -- the ticket's thread -----------------------------------------------------------------------------------------------
@@ -268,7 +268,7 @@ async def test_the_filter_reaches_the_search_and_the_share_still_applies(world, 
     inside, outside = thread_in(r), thread_in(r, False)
     await grant(sessions, agent, {"gmail": {ACCOUNT: entry(50)}})
     found = await support_tickets.set_filter(runtime, agent.id, "label:support")
-    assert (found["filter"], found["ignored_senders"], found["auto_sort"]) == ("label:support", [], False)
+    assert (found["filter"], found["ignored_senders"], found["auto_sort"]) == ("label:support", [], True)
     assert (await support_tickets.set_filter(runtime, agent.id, "a) OR (b"))["code"] == "bad_filter"
     mail.rows = [message(inside, 1), message(outside, 2)]
     await support_tickets.sync(runtime, agent.id)
