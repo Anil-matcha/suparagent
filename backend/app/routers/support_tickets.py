@@ -23,7 +23,7 @@ POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email see
 POST /api/v1/agents/{id}/tickets/send-to-review          move open tickets back to review
 POST /api/v1/agents/{id}/tickets/sort                    ask the worker to sort the tickets waiting for review
 
-POST /api/v1/agents/{id}/tickets/chat                    one message to the agent's single Tickets conversation (the chat box)
+POST /api/v1/agents/{id}/tickets/chat                    one message from the chat box: to the named ticket's own conversation (body.ticket_id) or, without one, the agent's queue Tickets conversation
 GET  /api/v1/agents/{id}/tickets/receipts                the latest changes made by chat, each with an Undo
 POST /api/v1/agents/{id}/tickets/receipts/{receipt}/undo undo one of them (the same undo as the support_ticket_undo tool)
 
@@ -272,13 +272,15 @@ async def set_ticket_priority(agent_id: int, ticket_id: int, body: TicketPriorit
 @router.post("/{agent_id}/tickets/chat", response_model=TicketChat)
 async def tickets_chat(agent_id: int, body: TicketChatMessage, rt: ThreadRuntime = Depends(get_runtime)):
     try:
-        found = await support_tickets.chat(rt, agent_id, body.message)
+        found = await support_tickets.chat(rt, agent_id, body.message, ticket_id=body.ticket_id)
     except store.ThreadBusy:
         raise HTTPException(status_code=409, detail={"error_code": "turn_running", "message": "The agent is still working on your last message."})
     except Exception:  # noqa: BLE001  the engine is unavailable, not signed in, and so on
         raise HTTPException(status_code=503, detail={"error_code": "engine_unavailable", "message": "The agent could not start. Its engine may be unavailable; try again in a moment."})
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    if found.get("code") == "ticket_not_found":
+        raise _missing()
     return found
 
 
