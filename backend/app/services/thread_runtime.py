@@ -209,6 +209,9 @@ class ActiveRun:
     # switch is the approval for those drafts, so only the draft, read, list and knowledge tools are allowed (tool_policy.py) and a draft is
     # accepted only for a listed ticket, within the daily cap, and with a knowledge entry the agent may read (memory_bridge.py).
     auto_draft: dict | None = None
+    # The headless "suggested reply" turn (support_suggestions.py): {"tickets": [ids]}. Only the thread, list, knowledge and suggest tools and GitHub file reads of
+    # the owner's reference repositories are allowed (tool_policy.py, reference_guard.py), and a suggestion is stored only for a listed ticket.
+    suggest_run: dict | None = None
     needed_approval: list[str] = field(default_factory=list)
     # The turn watchdog: when the engine last did anything (event loop time),
     # and whether the watchdog stopped it for doing nothing for too long.
@@ -806,6 +809,7 @@ class ThreadRuntime:
         no_approval_cards: bool = False,
         tickets_only: bool = False,
         auto_draft: dict | None = None,
+        suggest_run: dict | None = None,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -1056,6 +1060,7 @@ class ThreadRuntime:
             no_approval_cards=no_approval_cards,
             tickets_only=tickets_only,
             auto_draft=auto_draft,
+            suggest_run=suggest_run,
             engine_id=thread.provider,
             fallback=None if draft_only else _fallback_of(agent, thread.provider),
             continues=turn.seq > 1,

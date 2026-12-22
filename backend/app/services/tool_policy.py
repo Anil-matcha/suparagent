@@ -159,6 +159,12 @@ def automatic(tool, mode, run, arguments):
     if getattr(run, 'auto_draft', None) is not None and tool not in AUTO_DRAFT_TOOLS:
         # The automatic draft run (support_autodraft.py) may only read, list, look in the knowledge base and save drafts.
         return 'denied', 'auto_draft_scope'
+    if getattr(run, 'suggest_run', None) is not None:
+        # The suggested-reply run (support_suggestions.py) may only read the thread, list, look in the knowledge base, store a suggestion and read files of
+        # the owner's chosen reference repositories; never the drafts, the settings or anything else.
+        from app.services import reference_guard
+        if reference_guard.suggest_refusal(tool, arguments, run.agent_id) is not None:
+            return 'denied', 'suggest_scope'
     if tool.startswith('mcp__pages__'):
         # Only renders a sandboxed page in the chat (pages_bridge.py); never in a draft-only run (refused above).
         return ('allowed', 'pages_show') if tool in ('mcp__pages__show_page', 'mcp__pages__update_page') else ('denied', 'unknown_pages_tool')
@@ -207,6 +213,9 @@ def automatic(tool, mode, run, arguments):
                 # The owner switched automatic drafts on: that is the approval (support_autodraft.py); the server still checks the ticket, the cap and the entry.
                 return 'allowed', 'auto_draft_owner_switch'
             return ('allowed', 'outbound_policy_allow') if getattr(run, 'outbound_policy', 'ask') == 'allow' else None
+        if tool == 'mcp__memory__support_ticket_suggest_reply':
+            # Stores text in this app only (support_suggestions.py); never Gmail, so no card. A plan changes nothing.
+            return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_suggest_reply')
         if tool == 'mcp__memory__support_request_setting':
             # Only shows a card; the owner's own click on it changes the setting (setting_request.py), so no approval card of its own. A plan changes nothing.
             return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_setting_request')
