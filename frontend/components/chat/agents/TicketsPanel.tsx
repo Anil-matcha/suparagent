@@ -28,7 +28,7 @@ export function TicketsPanel({ agentId, connectorScopes, isSupportWorker, onOpen
       <h3 className="font-semibold">Tickets</h3>
       <p className="text-xs text-muted">
         {counts
-          ? `${plural(counts.review, "ticket")} to review, ${counts.open} open, ${counts.waiting} waiting on the customer, ${counts.resolved} resolved, ${counts.ignored} not support.`
+          ? `${plural(counts.review, "ticket")} to review, ${counts.open} open, ${counts.waiting} waiting on the customer, ${counts.resolved} resolved, ${counts.ignored} not support${counts.skipped > 0 ? `, ${counts.skipped} skipped` : ""}.`
           : "Support mail from Gmail as tickets."}
       </p>
       {onOpenTickets && <button type="button" onClick={onOpenTickets} className="cursor-pointer text-xs font-medium underline">Open the Tickets tab</button>}
