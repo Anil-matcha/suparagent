@@ -454,6 +454,9 @@ def serve_pipe():
     """One private parent-child pipe, including on systems without Unix sockets."""
     browser = Browser()
     try:
+        ready = os.environ.get("OD_BROWSER_READY")
+        if ready:
+            Path(ready).write_text("ready")
         for line in sys.stdin.buffer:
             try:
                 reply = browser.run(json.loads(line))
