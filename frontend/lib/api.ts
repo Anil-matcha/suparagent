@@ -1009,6 +1009,21 @@ export type ThreadDetail = Thread & {
   active_turn_id: number | null;
 };
 
+export type MeetingAction = { text: string; owner: string | null };
+export type Meeting = {
+  id: string;
+  thread_id: number;
+  provider: "meet";
+  title: string;
+  url: string;
+  state: "queued" | "joining" | "waiting" | "live" | "ended" | "failed" | "cancelled";
+  transcript_path: string | null;
+  recap: { summary: string; actions: MeetingAction[] } | null;
+  failure: string | null;
+  created_at: string;
+  ended_at: string | null;
+};
+
 // One frame of a thread's stream. Stored events have a seq and a timestamp;
 // typing frames (text.delta) and runtime.status have neither.
 export type ThreadEvent = {
@@ -1838,6 +1853,16 @@ export const api = {
     request<Thread[]>(`/threads${includeArchived ? "?include_archived=true" : ""}`),
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
+
+  createMeeting: (threadId: number, url: string, title?: string) =>
+    request<Meeting>(`/threads/${threadId}/meetings`, {
+      method: "POST",
+      body: JSON.stringify({ url, ...(title?.trim() ? { title: title.trim() } : {}) }),
+    }),
+  listMeetings: (threadId: number) =>
+    request<{ meetings: Meeting[] }>(`/threads/${threadId}/meetings`),
+  cancelMeeting: (threadId: number, meetingId: string) =>
+    request<Meeting>(`/threads/${threadId}/meetings/${encodeURIComponent(meetingId)}/cancel`, { method: "POST" }),
 
   // What the agent did in one turn (the newest unless one is named), read-only.
   getThreadTrace: (threadId: number, turnId?: number | null) =>

@@ -34,6 +34,7 @@ import { ComputerView } from "./ComputerPanel";
 import { ApprovalsPanel } from "@/components/approvals/ApprovalsPanel";
 import type { Remembered } from "./items";
 import { Composer } from "./Composer";
+import { MeetingCard } from "./MeetingCard";
 import { Conversation } from "./Conversation";
 import { ForkPanel } from "./ForkPanel";
 import { WaitingRoutineQuestions } from "./WaitingRoutineQuestions";
@@ -2219,6 +2220,7 @@ export function ChatApp() {
             onEdit={editFailedSend}
             onDismiss={dismissFailedSend}
           />
+          <MeetingCard threadId={threadId} enabled={thread?.agent_id != null} />
           <Composer
             draftKey={threadId === null ? "new" : String(threadId)}
             focusRequested={focusComposer}

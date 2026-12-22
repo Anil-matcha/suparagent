@@ -37,6 +37,7 @@ from app.db.models.agent_service import (
 from app.db.models.workflow import Workflow, WorkflowRun
 from app.db.models.check_back import CheckBack
 from app.db.models.saved_app import SavedApp
+from app.db.models.meeting import Meeting
 
 __all__ = [
     "SupportTicket",
@@ -82,6 +83,7 @@ __all__ = [
     "ShadowFeedback",
     "CheckBack",
     "SavedApp",
+    "Meeting",
     "WorkerLabel",
     "WorkerLabelAction",
     "AppEventTrigger",

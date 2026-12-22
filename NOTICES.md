@@ -1,5 +1,10 @@
 # Notices
 
+Google Meet notes install `rerun-meet@0.1.0` at runtime on the hosted Linux desktop. The package is
+licensed under Apache-2.0 and includes a modified Vexa meeting bot; see the package's
+[NOTICE](https://github.com/rerun-build/rerun-meet/blob/main/package/NOTICE) and
+[LICENSE](https://github.com/rerun-build/rerun-meet/blob/main/package/LICENSE).
+
 Portions adapted from a third-party MIT-licensed project (Copyright (c) 2026 Mark Fulton).
 
 MIT License. Copyright (c) 2026 Mark Fulton. Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
