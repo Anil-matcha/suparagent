@@ -115,6 +115,9 @@ export function AppConnectionCard({ item, threadId, onContinue, sendDisabled = f
         try { for (const id of learnAccountIds(found, item.app, connectedId)) await api.updateHistoryLearning(agent.id, id, { enabled: true, query }); }
         catch (err) { if (live.current) setError(`Access saved, but learning from your past replies was not turned on: ${fail(err, "try again in the agent's settings.")}`); }
       }
+      // Other conversations of this agent that stopped to ask for this access go on too. Saving already worked,
+      // so a failure here only leaves them waiting for an answer as before.
+      void api.resumeJobsAfterAccess(agent.id, threadId ?? null).catch(() => {});
       if (live.current) { setAccounts(found); setGranted(true); setAuto(true); }
     } catch (err) { if (live.current) setError(fail(err, err instanceof Error ? err.message : "Could not save the access.")); }
     finally { if (live.current) setBusy(null); }

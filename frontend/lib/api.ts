@@ -1916,6 +1916,9 @@ export const api = {
   draftAgent: (description: string, provider?: string | null) =>
     request<AgentDraft>("/agents/draft", { method: "POST", body: JSON.stringify({ description, ...(provider ? { provider } : {}) }) }),
 
+  // After the person allowed an app from a card: the agent's other jobs that were waiting for it go on.
+  resumeJobsAfterAccess: (agentId: number, threadId: number | null) =>
+    request<{ continued: number[] }>("/team/jobs/access-granted", { method: "POST", body: JSON.stringify({ agent_id: agentId, thread_id: threadId }) }),
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
     request<Agent>(`/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(change) }),
