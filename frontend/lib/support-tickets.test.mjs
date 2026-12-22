@@ -5,7 +5,7 @@ import {
   AUTO_SYNC_OPTIONS, autoSyncLabel, syncScheduleText, AUTO_SYNC_HELP, AUTO_SORT_COST_NOTE,
   parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortTickets, STATUS_LABEL, syncText,
   STATUS_HINT, ticketAgents, titleOf, visibleTickets,
-  chipStatuses, relativeAge, syncedShort, contextPrefix, withContext, displayPrompt, examplePrompts, parseReceipts, freshReceipt, receiptText, undoResultText, chatLines,
+  chipStatuses, parseConversations, boxThreadFor, withConversation, ownConversationLine, openConversationsText, relativeAge, syncedShort, contextPrefix, withContext, displayPrompt, examplePrompts, parseReceipts, freshReceipt, receiptText, undoResultText, chatLines,
   EXAMPLES_QUEUE, EXAMPLES_TICKET, parseReferenceSources, referenceSourceText, referenceSourcesText, REFERENCE_HELP, REFERENCE_MAX,
 } from './support-tickets.ts';
 
@@ -140,7 +140,7 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 200, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], suggest_replies: 'on_sort', suggest_cap: 100, suggest_used: 0, chat_thread_id: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 200, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], suggest_replies: 'on_sort', suggest_cap: 100, suggest_used: 0, chat_thread_id: null, ticket_conversations: [], open_conversations: 0 });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -565,4 +565,40 @@ test('the settings carry the suggested reply mode and cap', () => {
   const s = parseTicketSettings({ ...base, suggest_replies: 'off', suggest_cap: 5, suggest_used: 2 });
   assert.deepEqual([s.suggest_replies, s.suggest_cap, s.suggest_used], ['off', 5, 2]);
   assert.equal(parseTicketSettings({ ...base, suggest_replies: 'x', suggest_cap: 500 }).suggest_replies, 'on_sort');
+});
+
+// -- one conversation per ticket ----------------------------------------------------------------------------------------------
+
+test('the box follows the open ticket\'s own conversation, or the queue conversation when none is open', () => {
+  const list = [{ ticket_id: 156, thread_id: 41, closed: false }, { ticket_id: 7, thread_id: 12, closed: true }];
+  assert.equal(boxThreadFor(156, list, 5), 41);
+  assert.equal(boxThreadFor(7, list, 5), 12);      // a closed one is still readable
+  assert.equal(boxThreadFor(99, list, 5), null);   // no conversation yet: the first message creates it, never the queue's
+  assert.equal(boxThreadFor(null, list, 5), 5);
+  assert.equal(boxThreadFor(null, list, null), null);
+});
+
+test('a new conversation replaces the ticket\'s old one in the list', () => {
+  const list = [{ ticket_id: 156, thread_id: 41, closed: true }, { ticket_id: 7, thread_id: 12, closed: false }];
+  assert.deepEqual(withConversation(list, 156, 50), [{ ticket_id: 7, thread_id: 12, closed: false }, { ticket_id: 156, thread_id: 50, closed: false }]);
+  assert.equal(boxThreadFor(156, withConversation(list, 156, 50), null), 50);
+  assert.deepEqual(withConversation([], 3, 9), [{ ticket_id: 3, thread_id: 9, closed: false }]);
+});
+
+test('the conversations from the server are read defensively', () => {
+  assert.deepEqual(parseConversations(undefined), []);
+  assert.deepEqual(parseConversations([{ ticket_id: 1, thread_id: 2 }, { ticket_id: 0, thread_id: 2 }, { ticket_id: 1, thread_id: 'x' }, null, { ticket_id: 3, thread_id: 4, closed: true }]),
+    [{ ticket_id: 1, thread_id: 2, closed: false }, { ticket_id: 3, thread_id: 4, closed: true }]);
+  const base = { filter: '', ignored_senders: [] };
+  assert.deepEqual(parseTicketSettings({ ...base, ticket_conversations: [{ ticket_id: 1, thread_id: 2, closed: false }], open_conversations: 1 }).ticket_conversations, [{ ticket_id: 1, thread_id: 2, closed: false }]);
+  assert.equal(parseTicketSettings({ ...base, open_conversations: -3 }).open_conversations, 0);
+});
+
+test('the muted line and the open-conversations count', () => {
+  assert.equal(ownConversationLine(false, false), null);
+  assert.equal(ownConversationLine(true, true), 'This ticket has its own conversation.');
+  assert.match(ownConversationLine(true, false), /first message starts/);
+  assert.equal(openConversationsText(0), 'No ticket has an open conversation.');
+  assert.equal(openConversationsText(1), '1 ticket has an open conversation.');
+  assert.equal(openConversationsText(3), '3 tickets have an open conversation.');
 });

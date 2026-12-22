@@ -31,6 +31,8 @@ export type TicketSyncResult = {
   created: number; reopened: number; waiting: number; checked: number; accounts: number; partial: boolean; error: string | null;
   sort: { state: SyncSortState; count: number; waiting: number } | null;
 };
+// One ticket's own conversation (kept by the server; `closed`: the ticket was resolved, skipped or ignored, so the next message after a reopen starts a fresh one).
+export type TicketConversation = { ticket_id: number; thread_id: number; closed: boolean };
 export type TicketChat = { thread_id: number; created: boolean; started: boolean };
 export type ThreadMessage = { sender: string | null; at: string | null; from_owner: boolean; text: string; truncated: boolean };
 export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
@@ -47,7 +49,9 @@ export type TicketSettings = {
   auto_sync: number; // minutes between automatic syncs while the app is open: 0 (off), 15, 30, 60 or 240
   next_sync_at: number | null; // epoch ms the server planned the next automatic sync (only while auto_sync is on)
   last_sort: TicketSortResult | null;
-  chat_thread_id: number | null; // the agent's one Tickets conversation, once it has started
+  chat_thread_id: number | null; // the agent's one queue-wide Tickets conversation, once it has started
+  ticket_conversations: TicketConversation[]; // each ticket's own conversation
+  open_conversations: number; // how many of them are not closed
 };
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
@@ -162,7 +166,45 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     last_sort: parseSortResult(r.last_sort),
     reference_sources: parseReferenceSources(r.reference_sources),
     chat_thread_id: typeof r.chat_thread_id === "number" && Number.isInteger(r.chat_thread_id) && r.chat_thread_id > 0 ? r.chat_thread_id : null,
+    ticket_conversations: parseConversations(r.ticket_conversations),
+    open_conversations: count(r.open_conversations) ? r.open_conversations : 0,
   };
+}
+
+export function parseConversations(raw: unknown): TicketConversation[] {
+  if (!Array.isArray(raw)) return [];
+  const found: TicketConversation[] = [];
+  for (const item of raw.slice(0, 5000)) {
+    if (typeof item !== "object" || item === null) continue;
+    const c = item as Record<string, unknown>;
+    if (typeof c.ticket_id === "number" && Number.isInteger(c.ticket_id) && c.ticket_id > 0 && typeof c.thread_id === "number" && Number.isInteger(c.thread_id) && c.thread_id > 0) {
+      found.push({ ticket_id: c.ticket_id, thread_id: c.thread_id, closed: c.closed === true });
+    }
+  }
+  return found;
+}
+
+// Which conversation the chat box shows and polls: with a ticket open, THAT ticket's own conversation (none yet: nothing to show, the first
+// message creates it); with no ticket open, the one queue conversation.
+export function boxThreadFor(ticketId: number | null, conversations: TicketConversation[], queueThread: number | null): number | null {
+  if (ticketId === null) return queueThread;
+  return conversations.find((c) => c.ticket_id === ticketId)?.thread_id ?? null;
+}
+
+// After a message: the conversation a ticket now has (a new one replaces a closed or rolled-over one).
+export function withConversation(conversations: TicketConversation[], ticketId: number, threadId: number): TicketConversation[] {
+  return [...conversations.filter((c) => c.ticket_id !== ticketId), { ticket_id: ticketId, thread_id: threadId, closed: false }];
+}
+
+// The small muted line in the box: which conversation a message goes to.
+export function ownConversationLine(ticketOpen: boolean, hasThread: boolean): string | null {
+  if (!ticketOpen) return null;
+  return hasThread ? "This ticket has its own conversation." : "Your first message starts this ticket's own conversation.";
+}
+
+// In the Tickets settings: how many tickets have a conversation that is not closed.
+export function openConversationsText(n: number): string {
+  return n === 0 ? "No ticket has an open conversation." : `${plural(n, "ticket")} ${n === 1 ? "has" : "have"} an open conversation.`;
 }
 
 const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
