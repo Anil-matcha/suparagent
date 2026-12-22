@@ -497,3 +497,18 @@ def test_ui_browser_refuses_to_start_when_host_execution_is_disabled(tmp_path, m
     monkeypatch.setattr(host_exec, "disabled", lambda: True)
     with pytest.raises(host_exec.HostExecutionDisabled):
         local_browser._ensure_locked(tmp_path, 9)
+
+
+def test_a_broker_that_dies_at_start_says_why(tmp_path, monkeypatch):
+    broker = tmp_path / "broken-broker"
+    broker.write_text("import a_module_that_is_not_installed\n")
+    monkeypatch.setenv(local_browser.BROKER_ENV, str(broker))
+    monkeypatch.setattr(local_browser.host_exec, "ensure_allowed", lambda *_: None)
+    browser = local_browser.LocalBrowser(tmp_path / "profiles", "agent-1", chrome="/bin/true")
+    with pytest.raises(local_browser.LocalBrowserError, match="a_module_that_is_not_installed"):
+        browser.start()
+    assert browser.runtime is None
+
+
+def test_the_browser_brokers_library_is_installed():
+    import playwright.sync_api  # noqa: F401  (desktop-image/od-browser imports it at start)
