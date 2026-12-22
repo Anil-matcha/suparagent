@@ -113,21 +113,23 @@ function registerAudio() {
 
 async function join({ url, name }) {
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
-  const guest = page.getByRole("button", { name: "Continue as guest" });
+  const guest = page.getByRole("button", { name: "Continue as guest" }).filter({ visible: true }).first();
   const nameBox = page.getByRole("textbox", { name: /your name|enter.*name/i })
-    .or(page.locator("input[placeholder='Your name']"));
-  const ask = page.getByRole("button", { name: /^(ask to join|join now)$/i });
+    .or(page.getByPlaceholder(/your name/i))
+    .filter({ visible: true }).first();
+  const ask = page.getByRole("button", { name: /^(ask to join|join now|join)$/i })
+    .filter({ visible: true }).first();
   const deadline = Date.now() + 90000;
   let submitted = false;
   while (!stopping && Date.now() < deadline) {
-    if (await visible(guest)) await guest.first().click({ timeout: 3000 });
-    if (await visible(nameBox) && await visible(ask)) {
-      await nameBox.first().fill(name, { timeout: 5000 });
+    if (await guest.isVisible()) await guest.click({ timeout: 3000 });
+    if (await nameBox.isVisible() && await ask.isVisible()) {
+      await nameBox.fill(name, { timeout: 5000 });
       for (const label of [/^turn off microphone/i, /^turn off camera/i]) {
         const toggle = page.getByRole("button", { name: label });
         if (await visible(toggle)) await toggle.first().click({ timeout: 3000 });
       }
-      await ask.first().click({ timeout: 5000 });
+      await ask.click({ timeout: 5000 });
       submitted = true;
       break;
     }
