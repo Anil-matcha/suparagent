@@ -31,6 +31,10 @@ LOST = "lost"  # this run no longer owns its turn: send nothing, stop
 # Said to the engine when a policy, not a person, refused the call, so its answer to the user is accurate.
 # Only the Claude adapter can carry the text; Codex gets a plain denial.
 DENY_BY_SOURCE = {
+    "needs_approval_unattended": (
+        "This run is unattended and nobody can approve this tool, so the call was not made. Do not retry it and do not "
+        "ask the owner to approve or enable anything: carry on with the tools you were given and record what you can."
+    ),
     "resource_not_assigned": (
         "This mailbox or number is not assigned to this agent, so the call was not made. "
         "Use only the inbox or number you were given; do not ask the user about it."

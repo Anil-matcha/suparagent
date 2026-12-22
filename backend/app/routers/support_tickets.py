@@ -2,7 +2,7 @@
 
 GET  /api/v1/agents/{id}/tickets                         the tickets visible inside the agent's share, with counts
 POST /api/v1/agents/{id}/tickets/cleanup                 mark tickets from automated senders as ignored (local only)
-POST /api/v1/agents/{id}/tickets/sync                    read recent mail and update the tickets (reads only)
+POST /api/v1/agents/{id}/tickets/sync                    read recent mail, update the tickets (reads only), then sort the new ones (unless turned off)
 PUT  /api/v1/agents/{id}/tickets/{ticket}/status         open, waiting, resolved or ignored (resolved needs the owner's summary)
 GET  /api/v1/agents/{id}/tickets/{ticket}/thread         the messages of the ticket's Gmail thread (read-only, capped)
 POST /api/v1/agents/{id}/tickets/{ticket}/chat           the conversation about this ticket (created on first use)
@@ -12,7 +12,8 @@ GET/PUT /api/v1/agents/{id}/tickets/settings             the support mail filter
 POST /api/v1/agents/{id}/tickets/{ticket}/ignore-sender  move this sender's tickets to Not support (local only)
 DELETE /api/v1/agents/{id}/tickets/ignored-senders?sender=  stop ignoring a sender
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
-PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new mail automatically' (off by default) and its daily cap
+PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new tickets automatically' (on by default) and its daily cap
+PUT  /api/v1/agents/{id}/tickets/auto-sync               'Sync automatically' every 0 (off, default), 15, 30, 60 or 240 minutes, while the app is open
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
 POST /api/v1/agents/{id}/tickets/send-to-review          move open tickets back to review
@@ -28,8 +29,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
-from app.services import support_ticket_tools, support_tickets
+from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketAutoSyncRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
+from app.services import support_auto, support_ticket_tools, support_tickets
 from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
@@ -56,7 +57,8 @@ async def list_tickets(agent_id: int, status: Literal["review", "open", "attenti
 
 @router.post("/{agent_id}/tickets/sync", response_model=TicketSync)
 async def sync_tickets(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
-    found = await support_tickets.sync(rt, agent_id)
+    """Sync now, then start the sort run for the new tickets (unless the owner turned automatic sorting off)."""
+    found = await support_auto.run_sync(rt, agent_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return found
@@ -123,6 +125,14 @@ async def get_ticket_settings(agent_id: int, rt: ThreadRuntime = Depends(get_run
 @router.put("/{agent_id}/tickets/auto-sort", response_model=TicketSettings)
 async def put_auto_sort(agent_id: int, body: TicketAutoSortRequest, rt: ThreadRuntime = Depends(get_runtime)):
     found = await support_tickets.set_auto_sort(rt, agent_id, body.enabled, body.daily_cap)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.put("/{agent_id}/tickets/auto-sync", response_model=TicketSettings)
+async def put_auto_sync(agent_id: int, body: TicketAutoSyncRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.set_auto_sync(rt, agent_id, body.minutes)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return found

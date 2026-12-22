@@ -1,5 +1,6 @@
 """Tickets stay current without Refresh: a new-mail event runs the ticket sync (debounced, per agent, failure-safe),
-and, only when the owner switched it on, starts the sort run within a daily cap and never over a running sort.
+and, unless the owner switched automatic sorting off (it is on by default), starts the sort run within a daily cap and never
+over a running sort. Every sync path (button, chat tool, new-mail event, timer) ends in support_auto.sync_and_sort.
 Gmail and the engine are fakes; no real mailbox is read."""
 import asyncio
 
@@ -112,16 +113,39 @@ async def test_a_synced_agent_gets_a_last_synced_time_and_only_its_own_tickets_c
 
 # -- automatic sorting --------------------------------------------------------------------------------------------------
 
-async def test_automatic_sorting_is_off_by_default_so_new_tickets_wait_in_review(world, mail, sessions):
+async def test_automatic_sorting_is_on_by_default_so_a_sync_that_found_tickets_sorts_them(world, mail, sessions):
     runtime, engine, agent = world
     await grant(sessions, agent, {})
     prefs = support_settings.load(agent.id)
-    assert prefs["auto_sort"] is False and prefs["auto_sort_cap"] == 50 and prefs["auto_sort_used"] == 0
+    assert prefs["auto_sort"] is True and prefs["auto_sort_chosen"] is False and prefs["auto_sort_cap"] == 50 and prefs["auto_sort_used"] == 0
     sent, send_turn = recorder()
     mail.rows = [message("t1", 1), message("t2", 2)]
     result = await support_auto.run_sync(runtime, agent.id, send_turn)
-    assert result["created"] == 2 and sent == []
+    assert result["created"] == 2 and len(sent) == 1 and sent[0].count("thread_id=t") == 2
+    assert result["sort"] == {"state": "started", "count": 2, "waiting": 0}
+    assert support_settings.load(agent.id)["auto_sort_used"] == 2
+
+
+async def test_an_owner_who_turned_automatic_sorting_off_keeps_it_off(world, mail, sessions):
+    runtime, engine, agent = world
+    await grant(sessions, agent, {})
+    await support_tickets.set_auto_sort(runtime, agent.id, False)
+    sent, send_turn = recorder()
+    mail.rows = [message("t1", 1), message("t2", 2)]
+    result = await support_auto.run_sync(runtime, agent.id, send_turn)
+    assert result["created"] == 2 and sent == [] and result["sort"]["state"] == "off"
     assert {t.status for t in (await tickets(sessions)).values()} == {"review"}
+    assert support_settings.save(agent.id, filter="label:x")["auto_sort"] is False   # another save does not turn it back on
+
+
+async def test_a_file_written_before_the_choice_existed_counts_as_not_chosen(tmp_path, monkeypatch):
+    from app.services import local_claude_runner
+    monkeypatch.setattr(local_claude_runner, "workspace_dir", lambda: tmp_path)
+    (tmp_path / "agents" / "5").mkdir(parents=True)
+    (tmp_path / "agents" / "5" / "support-settings.json").write_text('{"auto_sort": false, "auto_sort_cap": 20}')
+    assert support_settings.load(5)["auto_sort"] is True and support_settings.load(5)["auto_sort_cap"] == 20
+    support_settings.set_auto_sort(5, False)
+    assert support_settings.load(5)["auto_sort"] is False and support_settings.load(5)["auto_sort_chosen"] is True
 
 
 async def test_when_on_a_sync_that_created_tickets_starts_the_sort_run_and_counts_the_threads(world, mail, sessions):
@@ -145,10 +169,10 @@ async def test_the_daily_cap_limits_threads_and_stops_further_sorting_until_tomo
     await review_tickets(sessions, agent, 10)
     sent, send_turn = recorder()
     out = await support_auto.maybe_auto_sort(runtime, agent.id, send_turn)
-    assert out["count"] == 3 and sent[0].count("thread_id=n") == 3
+    assert out == {"state": "started", "count": 3, "waiting": 7} and sent[0].count("thread_id=n") == 3
     assert support_settings.load(agent.id)["auto_sort_used"] == 3
     support_tickets._SORT_THREADS.clear()
-    assert await support_auto.maybe_auto_sort(runtime, agent.id, send_turn) is None   # cap reached: nothing more today
+    assert await support_auto.maybe_auto_sort(runtime, agent.id, send_turn) == {"state": "limit", "count": 0, "waiting": 10}   # cap reached (the fake sort recorded nothing, so all 10 are still in review): nothing more today
     assert len(sent) == 1
     # a new day resets the count
     import json
@@ -170,10 +194,10 @@ async def test_automatic_sorting_never_overlaps_a_running_sort_but_the_button_st
     assert first["started"] is True
     monkeypatch.setattr(runtime, "is_running", lambda thread_id: thread_id == first["thread_id"])
     out = await support_auto.maybe_auto_sort(runtime, agent.id, send_turn)
-    assert out["started"] is False and out["busy"] is True and len(sent) == 1
+    assert out["state"] == "busy" and len(sent) == 1
     assert support_settings.load(agent.id)["auto_sort_used"] == 0   # nothing was spent from the cap
     monkeypatch.setattr(runtime, "is_running", lambda thread_id: False)   # the first run has finished
-    assert (await support_auto.maybe_auto_sort(runtime, agent.id, send_turn))["started"] is True
+    assert (await support_auto.maybe_auto_sort(runtime, agent.id, send_turn))["state"] == "started"
 
 
 def test_the_auto_sort_setting_is_validated_and_stored_with_the_other_support_settings(tmp_path, monkeypatch):
@@ -183,4 +207,4 @@ def test_the_auto_sort_setting_is_validated_and_stored_with_the_other_support_se
     assert support_settings.set_auto_sort(5, True, 20)["auto_sort_cap"] == 20
     assert support_settings.save(5, filter="label:x")["auto_sort"] is True        # other saves keep it
     (tmp_path / "agents" / "5" / "support-settings.json").write_text("not json")
-    assert support_settings.load(5)["auto_sort"] is False                         # damaged file: defaults, off
+    assert support_settings.load(5)["auto_sort"] is True                          # damaged file: defaults (on)

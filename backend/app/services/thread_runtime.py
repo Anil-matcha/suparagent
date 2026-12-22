@@ -199,6 +199,10 @@ class ActiveRun:
     # Seconds an approval waits before it expires (is denied); None means the
     # LOCAL_APPROVAL_TIMEOUT_SECONDS setting. Routines set their own.
     approval_timeout: float | None = None
+    # An unattended turn (the headless ticket sort): a call that would need a person's card is denied at once instead of
+    # waiting for one, and its tool name is kept in `needed_approval` for the caller to report.
+    no_approval_cards: bool = False
+    needed_approval: list[str] = field(default_factory=list)
     # The turn watchdog: when the engine last did anything (event loop time),
     # and whether the watchdog stopped it for doing nothing for too long.
     last_activity: float = 0.0
@@ -397,6 +401,11 @@ class ThreadApprovalGate:
                 auto = routine_auto
             elif auto is None and getattr(run, "uninterrupted_access", False):
                 auto = ("denied", "routine_tool_not_granted")
+        if auto is None and getattr(run, "no_approval_cards", False):
+            auto = ("denied", "needs_approval_unattended")
+            if tool not in run.needed_approval:
+                run.needed_approval.append(tool)
+                runtime.approval_refusals.setdefault(run.thread_id, []).append(tool)
         if auto is not None:
             status, source = auto
             if source == "routine_uninterrupted_grant":
@@ -546,6 +555,8 @@ class ThreadRuntime:
     owner_id: str = LOCAL_OWNER_ID
     _runs: TenantMap[int, ActiveRun] = field(default_factory=TenantMap)
     _waiters: dict[str, asyncio.Future] = field(default_factory=dict)
+    # thread id -> tools an unattended turn (no_approval_cards) needed a card for and was refused (the sort run reads it).
+    approval_refusals: dict[int, list[str]] = field(default_factory=dict)
     _status_cache: dict[str, tuple[float, ProviderStatus]] = field(default_factory=dict)
     _session_factory: object | None = None
     # Agent computers (app/computers/service.py), sharing this runtime's
@@ -779,6 +790,7 @@ class ThreadRuntime:
         effort_override: str | None = None,
         works_on_override: str | None = None,
         builtin_apps_off: bool = False,
+        no_approval_cards: bool = False,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -1026,6 +1038,7 @@ class ThreadRuntime:
             ctx=ctx,
             agent_id=agent.id if agent is not None else None,
             approval_timeout=approval_timeout,
+            no_approval_cards=no_approval_cards,
             engine_id=thread.provider,
             fallback=None if draft_only else _fallback_of(agent, thread.provider),
             continues=turn.seq > 1,

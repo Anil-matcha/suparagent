@@ -188,8 +188,15 @@ def automatic(tool, mode, run, arguments):
         if tool in ('mcp__memory__support_ticket_classify', 'mcp__memory__support_ticket_close'):
             # Records in this app's own ticket list only, never Gmail (support_tickets.run_from_memory); a plan changes nothing.
             return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')
-        if tool == 'mcp__memory__support_tickets_list':
+        if tool in ('mcp__memory__support_tickets_list', 'mcp__memory__support_ticket_read_thread'):
+            # Reads only (the thread read goes through the same door as the Tickets screen: grant, share and account checked again).
             return ('allowed', 'support_ticket_read')
+        if tool == 'mcp__memory__support_tickets_sync':
+            # A read-only Gmail sync plus the local sort run; nothing is sent or changed in Gmail. A plan changes nothing.
+            return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')
+        if tool == 'mcp__memory__support_tickets_settings':
+            # Local owner preferences (sync interval, automatic sorting); reading them needs no change, so a plan may read.
+            return ('allowed', 'support_ticket_read') if not arguments else (('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket'))
         if tool in ('mcp__memory__support_ticket_update', 'mcp__memory__support_ticket_undo'):
             # Local ticket records only, never Gmail; the server itself refuses bulk, ignore-sender and merge changes until the owner confirmed (support_ticket_tools.py).
             return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')

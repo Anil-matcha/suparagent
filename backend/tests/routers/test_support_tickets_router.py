@@ -127,3 +127,18 @@ async def test_chat_receipts_and_undo_routes(client, sessions, owner, rt):
     listed = (await client.get(base + "/receipts")).json()["receipts"]
     assert listed == [{"id": rid, "at": "2026-01-01T00:00:00+00:00", "by": "agent", "text": "1 ticket moved to open", "tickets": 1, "undoable": True, "undone": False}]
     assert support_settings.load(agent["id"])["chat_thread_id"] is None
+
+
+async def test_settings_show_the_new_defaults_and_the_auto_sync_route_validates_the_interval(client):
+    agent = await made(client)
+    base = f"/api/v1/agents/{agent['id']}/tickets"
+    shown = (await client.get(f"{base}/settings")).json()
+    assert shown["auto_sort"] is True and shown["auto_sync"] == 0 and shown["next_sync_at"] is None and shown["auto_sort_cap"] == 50
+    for minutes in (15, 30, 60, 240, 0):
+        response = await client.put(f"{base}/auto-sync", json={"minutes": minutes})
+        assert response.status_code == 200 and response.json()["auto_sync"] == minutes
+    assert (await client.put(f"{base}/auto-sync", json={"minutes": 7})).status_code == 422
+    assert (await client.put("/api/v1/agents/987654/tickets/auto-sync", json={"minutes": 15})).status_code == 404
+    off = (await client.put(f"{base}/auto-sort", json={"enabled": False})).json()
+    assert off["auto_sort"] is False
+    assert (await client.put(f"{base}/auto-sync", json={"minutes": 30})).json()["auto_sort"] is False   # the explicit choice is kept
