@@ -382,6 +382,12 @@ test('a saved draft is found in the newest turn only, for its ticket, and a fail
   assert.equal(draftedTicketOf(other), null);
 });
 
+test('a draft is also recognised from the memory server text line', () => {
+  const text = [ev('turn.started', 9, {}), ev('tool.started', 9, { call_id: 'q', name: 'mcp:memory.support_ticket_draft_reply', input: { ticket_id: 156 } }),
+    ev('tool.completed', 9, { call_id: 'q', ok: true, output: 'Saved a Gmail draft reply for ticket #156 (nothing was sent; the owner reviews and sends it from Gmail drafts).\nEnd your message with one short question.' })];
+  assert.deepEqual(draftedTicketOf(text), { turnId: 9, ticketId: 156 });
+});
+
 test('the three chips show only for the drafted open ticket until dismissed', () => {
   const draft = { turnId: 3, ticketId: 152 };
   assert.deepEqual(afterDraftChips(draft, { id: 152, status: 'open' }, null), ['Resolve it now', 'Wait for their reply', 'Leave it open']);

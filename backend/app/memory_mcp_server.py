@@ -157,6 +157,14 @@ class Server:
             params = message.get("params") or {}
             body = self.call(params.get("name"), params.get("arguments") or {})
             text = body.get("text") if isinstance(body.get("text"), str) else json.dumps(body, ensure_ascii=False)
+            if isinstance(body.get("text"), str):
+                # A result that carries instructions for the agent (note, next, the drafts link) must not lose them behind its text line.
+                extra = [body[key] for key in ("note", "next") if isinstance(body.get(key), str) and body[key]]
+                link = body.get("drafts_url")
+                if isinstance(link, str) and link:
+                    extra.insert(0, f"Gmail drafts: {link}")
+                if extra:
+                    text = text + "\n" + "\n".join(extra)
             result = {"content": [{"type": "text", "text": text}], "isError": bool(body.get("error"))}
         else:
             return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32601, "message": "Unknown method"}}

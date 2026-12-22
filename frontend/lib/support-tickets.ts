@@ -481,8 +481,9 @@ export function draftedTicketOf(events: StoredEvent[]): DraftSeen | null {
       calls.set(e.data.call_id, typeof input?.ticket_id === "number" ? input.ticket_id : null);
     } else if (e.type === "tool.completed" && typeof e.data.call_id === "string" && calls.has(e.data.call_id) && e.data.ok !== false) {
       const output = typeof e.data.output === "string" ? e.data.output : "";
-      if (!/"drafted"\s*:\s*true/.test(output)) continue;
-      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output);
+      // The memory server returns the result's text line (the JSON form is accepted too).
+      if (!/"drafted"\s*:\s*true/.test(output) && !/^Saved a Gmail draft reply for ticket #\d+/.test(output)) continue;
+      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output) ?? /^Saved a Gmail draft reply for ticket #(\d+)/.exec(output);
       const id = fromOutput ? Number(fromOutput[1]) : calls.get(e.data.call_id) ?? null;
       if (id !== null) found = { turnId: turn, ticketId: id };
     }

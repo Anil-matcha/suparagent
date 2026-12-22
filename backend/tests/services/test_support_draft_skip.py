@@ -296,3 +296,16 @@ def test_every_ticket_prompt_names_the_three_choices_and_never_resolves_without_
         for choice in ("Resolve it now", "Wait for their reply", "Leave it open"):
             assert choice in text
         assert "never resolve, wait or save anything without the owner's answer" in text
+
+
+def test_the_memory_server_keeps_the_notes_and_the_next_step_behind_a_results_text_line(tmp_path):
+    server = memory_mcp_server.Server(tmp_path)
+    server.call = lambda name, arguments: {"text": "Saved a Gmail draft reply for ticket #5.", "note": "Tell the owner.", "next": "Ask: Resolve it now?",
+                                           "drafts_url": "https://mail.google.com/mail/?authuser=a@b.c#drafts"}
+    answer = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "support_ticket_draft_reply", "arguments": {}}})
+    text = answer["result"]["content"][0]["text"]
+    assert text.startswith("Saved a Gmail draft reply for ticket #5.")
+    assert "Tell the owner." in text and "Ask: Resolve it now?" in text and "#drafts" in text
+    server.call = lambda name, arguments: {"text": "Plain result."}
+    plain = server.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "support_tickets_list", "arguments": {}}})
+    assert plain["result"]["content"][0]["text"] == "Plain result."
