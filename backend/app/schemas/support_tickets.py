@@ -104,6 +104,12 @@ class TicketReferenceSource(BaseModel):
     label: str | None = None
 
 
+class TicketConversation(BaseModel):
+    ticket_id: int
+    thread_id: int
+    closed: bool = False
+
+
 class TicketSettings(BaseModel):
     filter: str
     ignored_senders: list[str]
@@ -122,6 +128,8 @@ class TicketSettings(BaseModel):
     last_sort: TicketSortResult | None = None
     reference_sources: list[TicketReferenceSource] = []
     chat_thread_id: int | None = None
+    ticket_conversations: list[TicketConversation] = []
+    open_conversations: int = 0
 
 
 class TicketAutoSyncRequest(BaseModel):
@@ -168,6 +176,7 @@ class TicketMerged(BaseModel):
 
 class TicketChatMessage(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    ticket_id: int | None = Field(default=None, ge=1, le=2**62)   # the ticket open in the box: its own conversation (omitted: the queue conversation)
 
 
 class TicketReceipt(BaseModel):

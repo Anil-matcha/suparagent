@@ -63,7 +63,7 @@ TICKET_NOTE = (
     "general question pattern and answer (with a link if one was used) from the real reply, with no customer name, email address, phone, "
     "ticket or order number, and call support_knowledge_save: it saves nothing and returns a preview (needs_confirmation); show it, and only "
     "after the owner says yes in a later message call it again with the same text and confirm true (undo with support_ticket_undo and the "
-    "receipt id). Never write "
+    "receipt id). Do not paste long thread text back into your replies: summarise it. Never write "
     "replies or findings into notes, memory or workspace files, and never write claims about the mailbox that the owner has not "
     "confirmed. " + REFERENCE_RULES + " support_tickets_settings (no arguments) lists the reference sources the owner chose; read only those for reference questions, and if none is set and an answer needs one, ask. "
     + SUGGEST_RULES + " If knowledge_list returns nothing there is no shared knowledge yet: say so and draft from the thread alone. support_tickets_settings can also read or change auto_draft (save a draft "
@@ -211,7 +211,7 @@ class MemoryBridge:
     async def support(self, db, agent, name: str, args: dict) -> dict:
         """Sort or close support tickets as this turn's agent, with the same checks as the connected-app tools of the
         same name (support_tickets.run_from_memory). The agent is the turn's; nothing in `args` can name another."""
-        from app.services import support_ticket_tools, support_tickets, tool_policy, tool_scope as tool_scope_svc
+        from app.services import support_ticket_threads, support_ticket_tools, support_tickets, tool_policy, tool_scope as tool_scope_svc
 
         run = self.run
         if not tool_scope_svc.tool_allowed(getattr(run, "tool_scope", None), tool_policy.qualify_tool_name(TOOL_PREFIX + name, args)):
@@ -221,6 +221,8 @@ class MemoryBridge:
         extra = {}
         if name in TICKET_TOOLS:
             extra["rt"] = self.runtime
+            if name == "support_ticket_read_thread":   # a ticket's own conversation keeps what it reads: smaller reads there
+                extra["compact"] = support_ticket_threads.is_ticket_thread(getattr(run, "agent_id", None), getattr(run, "thread_id", None))
             if name == "support_ticket_suggest_reply":
                 extra["suggest_run"] = getattr(run, "suggest_run", None)
         if name == "support_request_setting":

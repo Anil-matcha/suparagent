@@ -10,6 +10,7 @@ import tempfile
 from datetime import UTC, datetime
 
 from app.services.agent_memory import agent_home
+from app.services import support_ticket_threads
 
 FILE = "support-settings.json"
 FILTER_MAX = 200
@@ -189,7 +190,9 @@ def load(agent_id: int) -> dict:
     "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
     (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at, reason; or None),
     "reference_sources" (up to 10 {kind: github, repo: owner/name, path?, label?} the owner chose for reference questions),
-    "chat_thread_id" (the agent's one Tickets conversation, or None)}."""
+    "chat_thread_id" (the agent's one queue-wide Tickets conversation, or None),
+    "ticket_conversations" ([{ticket_id, thread_id, closed}]: each ticket's own conversation, support_ticket_threads.py) and
+    "open_conversations" (how many of them are not closed)}."""
     try:
         raw = json.loads(_path(agent_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -200,7 +203,10 @@ def load(agent_id: int) -> dict:
     synced = _time(raw.get("last_synced_at"))
     chosen = raw.get("auto_sort_chosen") is True
     used_today = raw.get("auto_sort_day") == _today()
+    conversations = support_ticket_threads.load(agent_id)
     return {"filter": text or "", "ignored_senders": sorted(set(senders)),
+            "ticket_conversations": [{"ticket_id": t, "thread_id": e["thread_id"], "closed": e["closed"]} for t, e in sorted(conversations.items())],
+            "open_conversations": sum(1 for e in conversations.values() if not e["closed"]),
             "auto_sort": raw.get("auto_sort") is True if chosen else True, "auto_sort_chosen": chosen,
             "auto_sync": raw["auto_sync"] if raw.get("auto_sync") in AUTO_SYNC_MINUTES and type(raw.get("auto_sync")) is int else 0,
             "next_sync_at": _time(raw.get("next_sync_at")),

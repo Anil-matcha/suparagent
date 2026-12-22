@@ -9,6 +9,7 @@ import {
   parseTicketSettings, parseTicketSort, REFERENCE_HELP, referenceSourcesText, referenceSourceText, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
   STATUS_LINE_MS, parseSuggestion, suggestionEligible, suggestionPollAction, suggestionView, SUGGEST_HELP, SUGGEST_MODES, SUGGEST_POLL_MS, suggestSettingText, draftsAllowed, type Suggestion, type SuggestMode, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
+  boxThreadFor, withConversation, openConversationsText, type TicketConversation,
 } from "@/lib/support-tickets";
 import { copyToClipboard } from "@/lib/clipboard";
 import { SuggestedReplyCard } from "./SuggestedReplyCard";
@@ -71,7 +72,8 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [sorting, setSorting] = useState(false);
   const overLimit = useRef(0); // tickets the last sync left in To review because of the daily limit; told again when the sort ends
-  const [chatThread, setChatThread] = useState<number | null>(null);
+  const [chatThread, setChatThread] = useState<number | null>(null);   // the queue conversation
+  const [conversations, setConversations] = useState<TicketConversation[]>([]);   // each ticket's own conversation
   const [refreshedAt, setRefreshedAt] = useState<number | null>(() => readRefreshed(agentId));
   const [now, setNow] = useState(() => Date.now());
   const live = useRef(true);
@@ -103,7 +105,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void reload();
-    api.getTicketSettings(agentId).then((raw) => { const s = parseTicketSettings(raw); if (live.current && s) { setSettings(s); setFilterDraft(s.filter); setChatThread(s.chat_thread_id); } }, () => {});
+    api.getTicketSettings(agentId).then((raw) => { const s = parseTicketSettings(raw); if (live.current && s) { setSettings(s); setFilterDraft(s.filter); setChatThread(s.chat_thread_id); setConversations(s.ticket_conversations); } }, () => {});
     api.listComposioAccounts().then((list) => { if (live.current) setAccounts(list.filter((a) => a.toolkit === "gmail")); }, () => {});
   }, [agentId, reload]);
 
@@ -288,7 +290,10 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
 
   const chat = (
     <TicketsChatBox
-      agentId={agentId} agentName={agent.name} gmailLevel={gmailLevel(agent.connector_scopes)} threadId={chatThread} onThread={setChatThread} onChanged={() => { void reload(); rereadSuggestion(); }}
+      key={selected?.id ?? 0}
+      agentId={agentId} agentName={agent.name} gmailLevel={gmailLevel(agent.connector_scopes)} threadId={boxThreadFor(selected?.id ?? null, conversations, chatThread)}
+      onThread={(id) => (selected ? setConversations((list) => withConversation(list, selected.id, id)) : setChatThread(id))}
+      openConversations={conversations.filter((c) => !c.closed).length} onChanged={() => { void reload(); rereadSuggestion(); }}
       command={command} onBusy={setChatBusy} onDraftsAllowed={() => setDraftsOn(true)}
       context={selected ? { id: selected.id, subject: selected.subject, status: selected.status, accountLabel: choices.length > 0 ? labelOf(selected.account_id) : null } : null}
     />
@@ -478,6 +483,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
               <p className="text-muted" aria-live="polite">{suggestSettingText(settings)}</p>
             </div>
           )}
+          <p className="text-muted" aria-live="polite">Each ticket you ask about has its own conversation. {openConversationsText(conversations.filter((c) => !c.closed).length)}</p>
           <p className="text-muted">Syncing and sorting automatically happen only while Open Dots is open. Closed, nothing runs and the next sync catches up once.</p>
           <div className="space-y-1">
             <label className="block text-muted" htmlFor="support-filter">Support mail filter: a Gmail search, for example label:support or to:support@example.com. It is added to every refresh; the worker&apos;s share still applies.</label>

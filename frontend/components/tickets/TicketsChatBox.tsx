@@ -8,20 +8,22 @@ import { chatRouteHref } from "@/lib/panel";
 import { GmailDraftsCard } from "@/components/chat/GmailDraftsCard";
 import { draftsRequestOf, type DraftsRequest } from "@/lib/gmail-drafts";
 import {
-  AFTER_DRAFT_LEAVE, afterDraftChips, approvalPreview, approvalTitle, boxStatusLine, pendingApprovalOf, type PendingApproval, afterDraftKey, afterDraftMessage, ALLOW_DRAFTS_CHIP, chatLines, draftedTicketOf, type DraftSeen, type TicketStatus, chipMessage, draftsAllowed, examplePrompts, type GmailLevel, freshReceipt, parseReceipts, parseTicketChat, receiptText, undoResultText, withContext,
-  type TicketReceipt,
+  AFTER_DRAFT_LEAVE, afterDraftChips, approvalPreview, approvalTitle, boxStatusLine, pendingApprovalOf, type PendingApproval, afterDraftKey, afterDraftMessage, ALLOW_DRAFTS_CHIP, chatLines, draftedTicketOf, type DraftSeen, type TicketStatus, chipMessage, draftsAllowed, examplePrompts, type GmailLevel, freshReceipt, parseReceipts, parseTicketChat, receiptText, undoResultText,
+  type TicketReceipt, ownConversationLine, openConversationsText,
 } from "@/lib/support-tickets";
 
 const clock = (): number => Date.now();
 type Context = { id: number; subject: string | null; status: TicketStatus; accountLabel: string | null } | null;
 
-// The chat box of the Tickets tab. Every ticket action is a message to the agent's one Tickets conversation: the agent changes
+// The chat box of the Tickets tab. Every ticket action is a message to the agent: with a ticket open it goes to THAT ticket's own
+// conversation (`threadId` is that conversation, or null before the first message), otherwise to the one queue conversation. The agent changes
 // tickets with its own tools, and this shows its last few messages and, after a change, a receipt line with Undo. The full chat
 // view (streaming, tool cards) is not embedded in this narrow drawer; "Open full chat" goes to it.
 export type BoxCommand = { seq: number; kind: "send" | "allow-drafts"; message?: string } | null;
 
-export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, context, onThread, onChanged, command = null, onBusy, onDraftsAllowed }: {
+export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, context, onThread, onChanged, command = null, onBusy, onDraftsAllowed, openConversations = null }: {
   agentId: number; agentName: string; gmailLevel: GmailLevel | null; threadId: number | null; context: Context; onThread: (id: number) => void; onChanged: () => void;
+  openConversations?: number | null; // how many tickets have an open conversation (shown in the queue view)
   // A message or the Allow-drafts card asked for by the ticket view (the suggested reply's buttons); `seq` makes each one new.
   command?: BoxCommand; onBusy?: (busy: boolean) => void; onDraftsAllowed?: () => void;
 }) {
@@ -113,7 +115,8 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     sentAt.current = clock();
     setWorking(true);
     try {
-      const chat = parseTicketChat(await api.ticketsChat(agentId, withContext(body, context ? { id: context.id, subject: context.subject } : null, context?.accountLabel ?? null)));
+      // A ticket's own conversation already knows the ticket: no [Ticket #…] line there.
+      const chat = parseTicketChat(await api.ticketsChat(agentId, body, context?.id ?? null));
       if (!chat) { setError("The chat came back in a form this tab does not read."); setWorking(false); return false; }
       setText("");
       onThread(chat.thread_id);
@@ -148,7 +151,7 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     } finally { if (live.current) setAnswering(false); }
   };
 
-  const lastCommand = useRef(0);
+  const lastCommand = useRef(command?.seq ?? 0);   // a command that was already there when this box appeared is not sent again
   const [seenSeq, setSeenSeq] = useState(0);
   useEffect(() => { onBusy?.(working); }, [working, onBusy]);
   // The ticket view's request for the Allow-drafts card is taken during render (it only changes this box's own state)...
@@ -255,6 +258,8 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
         </button>
       </form>
       {statusLine && <p className="text-muted" aria-live="polite">{statusLine}</p>}
+      {context !== null && <p className="text-[11px] text-muted">{ownConversationLine(true, threadId !== null)}</p>}
+      {context === null && openConversations !== null && openConversations > 0 && <p className="text-[11px] text-muted">{openConversationsText(openConversations)}</p>}
     </section>
   );
 }

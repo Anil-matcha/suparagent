@@ -116,6 +116,8 @@ async def test_chat_receipts_and_undo_routes(client, sessions, owner, rt):
     agent = await made(client)
     base = f"/api/v1/agents/{agent['id']}/tickets"
     assert (await client.post(base + "/chat", json={"message": ""})).status_code == 422
+    assert (await client.post(base + "/chat", json={"message": "hi", "ticket_id": 999999})).status_code == 404   # no such ticket
+    assert (await client.post(base + "/chat", json={"message": "hi", "ticket_id": 0})).status_code == 422
     assert (await client.get(base + "/receipts")).json() == {"receipts": []}
     missing = await client.post(base + "/receipts/nope/undo")
     assert missing.status_code == 422 and (missing.json()["detail"]["error_code"] in ("not_allowed", "receipt_not_found"))
