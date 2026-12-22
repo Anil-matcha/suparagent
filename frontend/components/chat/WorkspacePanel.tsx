@@ -3,7 +3,7 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { CalendarClock, ChevronLeft, ChevronRight, Database, Globe, ListChecks, Monitor, Settings, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useT } from "@/lib/use-i18n";
@@ -267,7 +267,7 @@ export function WorkspacePanel({
       )}
       {activeTab === "routines" && (
         <div {...workspacePanelAriaProps("routines")} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
-          {agent ? <WorkspaceRoutines agent={agent} /> : noAgentNotice}
+          {agent ? <WorkspaceRoutines key={agent.id} agent={agent} /> : noAgentNotice}
         </div>
       )}
       {activeTab === "trace" && (
@@ -275,7 +275,7 @@ export function WorkspacePanel({
           <TracePanel threadId={threadId} agentId={threadAgentId} refreshKey={traceRefreshKey} canRun={canRunRecorded} onRun={onRunRecorded} />
         </div>
       )}
-      {activeTab === "data" && (
+      <Activity mode={activeTab === "data" ? "visible" : "hidden"}>
         <div {...workspacePanelAriaProps("data")} className="flex min-h-0 flex-1 flex-col outline-none">
           {agent ? (
             <DataPanel
@@ -288,7 +288,7 @@ export function WorkspacePanel({
             noAgentNotice
           )}
         </div>
-      )}
+      </Activity>
     </div>
   );
 

@@ -12,6 +12,7 @@ import {
 } from "@/lib/browser-pip";
 import {
   EMPTY_NAV_STATE,
+  browserUploadError,
   canDrive,
   historyMessage,
   keyMessage,
@@ -771,8 +772,14 @@ export function BrowserPanel({
 
   const handleUploadFiles = async (files: File[]) => {
     const chooser = fileChooser;
-    setFileChooser(null);
     if (!chooser || files.length === 0) return;
+    const validationError = browserUploadError(files);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError(null);
+    setFileChooser(null);
     try {
       const encoded = await Promise.all(
         files.map(async (f) => ({ name: f.name, data_base64: await fileToBase64(f) })),

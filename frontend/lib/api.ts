@@ -458,7 +458,7 @@ export function browserDownloadUrl(agentId: number, guid: string, fileName: stri
 }
 
 export type BrowserProfileMode = "persistent" | "guest";
-export type BrowserProfileInfo = { mode: BrowserProfileMode; running: boolean };
+export type BrowserProfileInfo = { mode: BrowserProfileMode; running: boolean; shared: boolean };
 
 export type ComputerKind = "shell" | "desktop";
 
@@ -2185,7 +2185,7 @@ export const api = {
     }),
   getBrowserProfile: (agentId: number) =>
     request<BrowserProfileInfo>(`/agents/${agentId}/browser/profile`),
-  updateBrowserProfile: (agentId: number, payload: { action: "switch" | "reset"; mode?: BrowserProfileMode }) =>
+  updateBrowserProfile: (agentId: number, payload: { action: "switch" | "reset" | "share" | "unshare"; mode?: BrowserProfileMode }) =>
     request<{ mode: BrowserProfileMode; running?: boolean; cleared?: boolean; restarted?: boolean }>(`/agents/${agentId}/browser/profile`, {
       method: "POST",
       body: JSON.stringify(payload),
