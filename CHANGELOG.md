@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.16 - 2026-12-22
+
+Desktop 0.8.16 adds support tickets with draft and suggested replies, a shared knowledge base and Recorded runs (experimental, off by default). Installed apps pick it up from Settings → App updates.
+
 ### Added
 
 - Tickets, follow-up: a new sort verdict **Needs your attention** (status `attention`: a vendor's balance or usage paused or low, a failed payment, an account, legal or domain notice; it needs a priority and stays there on new mail); the same email in two connected Gmail accounts is one ticket (the other account's thread is kept as an alias in the agent's `support-links.json`, no migration) with a **Merge duplicates** button (`POST /api/v1/agents/{id}/tickets/merge-duplicates`); the worker must read the thread when the subject is generic (`Re:`, `Fwd:`, very short, none) and the server refuses a not_support reason that blames the subject; sort lines carry a short preview of the latest message when the mail search returned one; and requests for credit, a grant or a discount are now normal priority, not urgent. Not tried against a real mailbox or engine.
