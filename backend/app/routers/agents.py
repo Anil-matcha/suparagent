@@ -371,11 +371,13 @@ async def _check_connector_scopes(rt: ThreadRuntime, scopes: dict | None, provid
 
 
 async def _check_connector_account_scopes(rt: ThreadRuntime, account_scopes: dict | None,
-                                          app_scopes: dict | None) -> dict[str, list[str]]:
+                                          app_scopes: dict | None, stored: dict | None = None) -> dict[str, list[str]]:
     """Validate exact account IDs against this owner's active Composio links.
 
     Account IDs are the authority; aliases are mutable labels and are never
-    accepted as grants. An empty map denies all accounts.
+    accepted as grants. An empty map denies all accounts. An ID the agent already
+    had (`stored`) that is no longer connected is dropped, not refused: it grants
+    nothing, and refusing it would block every later change to the agent's access.
     """
     from app.services import composio_bridge, composio_service
 
@@ -402,9 +404,15 @@ async def _check_connector_account_scopes(rt: ThreadRuntime, account_scopes: dic
     except composio_service.UserError as exc:
         raise _error(exc.status, exc.code, exc.message) from None
     active = {(account.toolkit, account.id) for account in accounts if account.status == "ACTIVE"}
-    if any((app, account_id) not in active for app, ids in requested.items() for account_id in ids):
+    had = composio_bridge.accounts_for(stored)
+    if any((app, account_id) not in active and account_id not in had.get(app, [])
+           for app, ids in requested.items() for account_id in ids):
         raise bad
-    return dict(sorted(requested.items()))
+    # Only IDs Composio no longer lists go. One that is listed but expired stays: the
+    # person can renew it, and every call checks that it is active anyway.
+    listed = {(account.toolkit, account.id) for account in accounts}
+    kept = {app: [i for i in ids if (app, i) in listed] for app, ids in requested.items()}
+    return {app: ids for app, ids in sorted(kept.items()) if ids}
 
 
 def _settle_connector_shares(agent, changes: dict, seeds: dict | None = None) -> dict:
@@ -718,7 +726,8 @@ async def _apply_update(
         await _check_connector_scopes(rt, agent.connector_scopes, changes["provider"], agent.connector_scopes)
     if account_scopes_submitted:
         changes["connector_account_scopes"] = await _check_connector_account_scopes(
-            rt, changes["connector_account_scopes"], changes.get("connector_scopes", agent.connector_scopes))
+            rt, changes["connector_account_scopes"], changes.get("connector_scopes", agent.connector_scopes),
+            agent.connector_account_scopes)
     changes = _settle_connector_shares(agent, changes, share_seeds)
     if "fallback_provider" in changes and changes["fallback_provider"] != agent.fallback_provider:
         changes.setdefault("fallback_model", None)  # the old fallback's model means nothing to the new one
