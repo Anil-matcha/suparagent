@@ -167,6 +167,8 @@ class TicketReceipt(BaseModel):
     tickets: int
     undoable: bool
     undone: bool
+    kind: str | None = None
+    ticket_ids: list[int] = []
 
 
 class TicketReceipts(BaseModel):

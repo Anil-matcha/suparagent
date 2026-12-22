@@ -57,7 +57,7 @@ TICKET_NOTE = (
     "with gmail_drafts: the owner gets a card with the buttons Allow drafts and Not now (drafts only; it never sends mail and never "
     "changes, labels, archives or deletes anything), you end your turn and wait, and when you are continued you call "
     "support_ticket_draft_reply again; ask once per request, and never tell the owner to open settings. If a draft cannot be created, "
-    "say so plainly in chat and show the reply text there. After the owner resolves a ticket or uses a draft you may "
+    "say so plainly in chat and show the reply text there. After a draft is saved, end your message with ONE short question offering exactly three choices, the likelier one first: 'Resolve it now' (one reply closes it, such as a link or a how-to), 'Wait for their reply' (status waiting) or 'Leave it open'. A draft is not an answer until the owner sends it, so never resolve, wait or save anything without the owner's answer, and never send mail. If the owner also asked something that fits a standard answer and knowledge_list has no matching entry, add one more short offer to save it as a standard answer (confirm first). Keep the message short. After the owner resolves a ticket or uses a draft you may "
     "offer ONCE to save a standard answer: call knowledge_list first and do not offer when an entry on the topic exists; then write ONE "
     "general question pattern and answer (with a link if one was used) from the real reply, with no customer name, email address, phone, "
     "ticket or order number, and call support_knowledge_save: it saves nothing and returns a preview (needs_confirmation); show it, and only "

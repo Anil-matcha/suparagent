@@ -72,4 +72,5 @@ def public(receipt: dict) -> dict:
     """What the screen and the agent see of a receipt: no stored ticket values."""
     return {"id": receipt["id"], "at": receipt.get("at"), "by": receipt.get("by"), "text": str(receipt.get("text") or "")[:300],
             "tickets": len(receipt["changes"]), "undoable": receipt.get("undoable") is True and not receipt.get("undone_at"),
-            "undone": bool(receipt.get("undone_at"))}
+            "undone": bool(receipt.get("undone_at")), "kind": receipt.get("kind"),
+            "ticket_ids": sorted({c["ticket_id"] for c in receipt["changes"] if isinstance(c, dict) and isinstance(c.get("ticket_id"), int)})[:50]}
