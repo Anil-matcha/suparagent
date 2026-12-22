@@ -7,11 +7,11 @@ so a bot never starts capturing a call without telling its participants.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 
 MEET_HOST = "meet.google.com"
@@ -50,11 +50,37 @@ class MeetingJoinRequest(BaseModel):
 
     url: str = Field(min_length=1, max_length=2048)
     title: str | None = Field(default=None, max_length=160)
+    join_at: AwareDatetime | None = None
+    reply_name: str | None = Field(default=None, min_length=2, max_length=80)
 
     @field_validator("url")
     @classmethod
     def google_meet_only(cls, value: str) -> str:
         return normalize_meet_url(value)
+
+    @field_validator("join_at")
+    @classmethod
+    def future_time(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value <= datetime.now(UTC):
+            raise ValueError("Choose a start time in the future.")
+        return value
+
+
+    @field_validator("reply_name")
+    @classmethod
+    def clean_reply_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        name = " ".join(value.split())
+        if len(name) < 2 or not any(character.isalnum() for character in name):
+            raise ValueError("Enter the name participants will use to address the assistant.")
+        return name
+
+
+class MeetingInviteRequest(BaseModel):
+    invite: str = Field(min_length=1, max_length=128_000)
+    time_zone: str | None = Field(default=None, max_length=100)
+
 
 class MeetingAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -78,9 +104,12 @@ class MeetingResponse(BaseModel):
     provider: Literal["meet"] = "meet"
     title: str
     url: str
-    state: Literal["queued", "joining", "waiting", "live", "ended", "failed", "cancelled"]
+    state: Literal["scheduled", "queued", "joining", "waiting", "live", "ended", "failed", "cancelled"]
+    join_at: datetime | None = None
+    reply_name: str | None = None
     transcript_path: str | None = None
     recap: MeetingRecap | None = None
+    recap_status: Literal["pending", "running", "ready", "failed"] | None = None
     failure: str | None = None
     created_at: datetime
     ended_at: datetime | None = None
@@ -88,21 +117,3 @@ class MeetingResponse(BaseModel):
 
 class MeetingListResponse(BaseModel):
     meetings: list[MeetingResponse]
-
-
-class MeetingUpdate(BaseModel):
-    """Small provider-neutral status event emitted by the isolated bot process."""
-
-    kind: Literal["state", "transcript", "chat", "chat_sent", "retract"]
-    at: datetime
-    state: Literal["joining", "waiting", "live", "ended", "failed"] | None = None
-    text: str | None = Field(default=None, max_length=12_000)
-    speaker: str | None = Field(default=None, max_length=160)
-
-    @model_validator(mode="after")
-    def require_payload(self) -> "MeetingUpdate":
-        if self.kind == "state" and self.state is None:
-            raise ValueError("State updates need a state.")
-        if self.kind in {"transcript", "chat", "chat_sent"} and not self.text:
-            raise ValueError("Text updates need text.")
-        return self

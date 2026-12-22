@@ -150,7 +150,7 @@ async def _serving(app: FastAPI):
         asyncio.create_task(run_every(settings.ROUTINE_POLL_SECONDS, per_tenant(routines.tick))),
         # The owner's optional 'Sync automatically' timer for support workers (off by default; opt-in polling, see the module).
         asyncio.create_task(run_every(SUPPORT_SYNC_TICK_SECONDS, per_tenant(_desktop_account_job(_support_sync_tick)))),
-        # Resume meeting polling after a backend restart without starting a second bot.
+        # Dispatch scheduled meetings and recover unfinished meeting recaps.
         asyncio.create_task(run_every(BACKGROUND_INTERVAL_SECONDS, per_tenant(_desktop_account_job(_meeting_tick)))),
         # Task board auto-dispatch, snoozed follow-up wakes, and lease recovery.
         asyncio.create_task(run_every(settings.ROUTINE_POLL_SECONDS, per_tenant(_desktop_account_job(_work_dispatcher_tick)))),

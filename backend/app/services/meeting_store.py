@@ -1,11 +1,9 @@
-"""Owner-scoped persistence and state transitions for meeting sessions."""
+"""Owner-scoped meeting state and atomic start/recap claims."""
 
-from datetime import UTC, datetime
-import hashlib
-import secrets
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,51 +11,49 @@ from app.db.models import Meeting
 from app.db.transactions import begin_write
 
 ACTIVE_STATES = ("queued", "joining", "waiting", "live")
-ALLOWED_TRANSITIONS = {
-    "queued": {"joining", "failed", "cancelled"},
-    "joining": {"waiting", "live", "failed", "cancelled"},
-    "waiting": {"joining", "live", "failed", "cancelled"},
-    "live": {"joining", "waiting", "ended", "failed", "cancelled"},
-    "ended": set(),
-    "failed": set(),
-    "cancelled": set(),
+TERMINAL_STATES = ("ended", "failed", "cancelled")
+TRANSITIONS = {
+    "scheduled": {"joining", "cancelled", "failed"},
+    "queued": {"joining", "cancelled", "failed"},
+    "joining": {"waiting", "live", "cancelled", "failed"},
+    "waiting": {"live", "cancelled", "failed"},
+    "live": {"ended", "failed", "cancelled"},
 }
+LEASE = timedelta(minutes=5)
 
 
 class MeetingConflict(Exception):
     pass
 
 
-def utcnow() -> datetime:
-    return datetime.now(UTC)
+async def get(db: AsyncSession, owner_id: str, meeting_id: str) -> Meeting | None:
+    return await db.scalar(select(Meeting).where(Meeting.owner_id == owner_id, Meeting.id == meeting_id))
 
 
-async def create(
-    db: AsyncSession,
-    *,
-    owner_id: str,
-    agent_id: int,
-    thread_id: int,
-    title: str,
-    url: str,
-    disclosure: str,
-) -> tuple[Meeting, str]:
+async def _locked(db: AsyncSession, owner_id: str, meeting_id: str) -> Meeting | None:
     await begin_write(db)
-    active = await db.scalar(
-        select(Meeting.id).where(
-            Meeting.owner_id == owner_id,
-            Meeting.agent_id == agent_id,
-            Meeting.state.in_(ACTIVE_STATES),
-        ).limit(1)
+    return await db.scalar(
+        select(Meeting).where(Meeting.owner_id == owner_id, Meeting.id == meeting_id)
+        .with_for_update().execution_options(populate_existing=True)
     )
-    if active is not None:
-        await db.rollback()
-        raise MeetingConflict("This agent already has an active meeting.")
-    token = secrets.token_urlsafe(32)
+
+
+async def create(db: AsyncSession, *, owner_id: str, agent_id: int, thread_id: int,
+                 title: str, url: str, disclosure: str, join_at: datetime | None,
+                 reply_name: str | None) -> Meeting:
+    await begin_write(db)
+    if join_at is None:
+        active = await db.scalar(select(Meeting).where(
+            Meeting.owner_id == owner_id, Meeting.agent_id == agent_id, Meeting.state.in_(ACTIVE_STATES)
+        ))
+        if active is not None:
+            if active.url == url and active.thread_id == thread_id:
+                return active
+            raise MeetingConflict("This agent already has an active meeting.")
     row = Meeting(
         id=str(uuid4()), owner_id=owner_id, agent_id=agent_id, thread_id=thread_id,
-        title=title, url=url, disclosure=disclosure,
-        transcription_token_hash=hashlib.sha256(token.encode()).hexdigest(), state="queued", events=[],
+        title=title, url=url, disclosure=disclosure, join_at=join_at, reply_name=reply_name,
+        state="scheduled" if join_at else "queued", events=[],
     )
     db.add(row)
     try:
@@ -66,136 +62,83 @@ async def create(
         await db.rollback()
         raise MeetingConflict("This agent already has an active meeting.") from None
     await db.refresh(row)
-    return row, token
+    return row
 
 
-async def get_for_transcription(db: AsyncSession, meeting_id: str, token: str) -> Meeting | None:
-    digest = hashlib.sha256(token.encode()).hexdigest()
-    return await db.scalar(
-        select(Meeting).where(
-            Meeting.id == meeting_id,
-            Meeting.transcription_token_hash == digest,
-            Meeting.notice_posted_at.is_not(None),
-            Meeting.state.in_(ACTIVE_STATES),
-        )
-    )
+async def list_for_thread(db: AsyncSession, owner_id: str, thread_id: int) -> list[Meeting]:
+    return list(await db.scalars(select(Meeting).where(
+        Meeting.owner_id == owner_id, Meeting.thread_id == thread_id,
+    ).order_by(
+        Meeting.state.in_((*ACTIVE_STATES, "scheduled")).desc(),
+        Meeting.created_at.desc(), Meeting.id.desc(),
+    ).limit(50)))
 
 
-async def get_for_notice(db: AsyncSession, meeting_id: str, token: str) -> Meeting | None:
-    digest = hashlib.sha256(token.encode()).hexdigest()
-    return await db.scalar(
-        select(Meeting).where(
-            Meeting.id == meeting_id,
-            Meeting.transcription_token_hash == digest,
-            Meeting.notice_posted_at.is_(None),
-            Meeting.state.in_(ACTIVE_STATES),
-        )
-    )
+async def work(db: AsyncSession, owner_id: str, now: datetime) -> list[Meeting]:
+    return list(await db.scalars(select(Meeting).where(
+        Meeting.owner_id == owner_id,
+        or_(
+            (Meeting.state == "scheduled") & (Meeting.join_at <= now),
+            Meeting.state.in_(ACTIVE_STATES) & (Meeting.updated_at < now - LEASE),
+            Meeting.recap_status == "pending",
+            (Meeting.recap_status == "running") & (Meeting.updated_at < now - LEASE),
+        ),
+    ).order_by(Meeting.join_at, Meeting.created_at)))
 
 
-async def confirm_notice(db: AsyncSession, meeting_id: str, token: str) -> bool:
-    digest = hashlib.sha256(token.encode()).hexdigest()
-    await begin_write(db)
-    row = await db.scalar(select(Meeting).where(Meeting.id == meeting_id).with_for_update())
-    if (
-        row is None
-        or row.transcription_token_hash != digest
-        or row.notice_posted_at is not None
-        or row.state not in ACTIVE_STATES
-    ):
-        await db.rollback()
-        return False
-    now = utcnow()
-    event = {"kind": "notice_posted", "at": now.isoformat()}
-    await db.execute(
-        update(Meeting).where(Meeting.id == meeting_id).values(
-            notice_posted_at=now, events=[*(row.events or []), event], updated_at=now
-        )
-    )
-    await db.commit()
-    return True
-
-
-async def get(db: AsyncSession, owner_id: str, meeting_id: str) -> Meeting | None:
-    return await db.scalar(select(Meeting).where(Meeting.owner_id == owner_id, Meeting.id == meeting_id))
-
-
-async def list_for_thread(db: AsyncSession, owner_id: str, thread_id: int, *, limit: int = 50) -> list[Meeting]:
-    rows = await db.scalars(
-        select(Meeting)
-        .where(Meeting.owner_id == owner_id, Meeting.thread_id == thread_id)
-        .order_by(Meeting.created_at.desc(), Meeting.id.desc())
-        .limit(limit)
-    )
-    return list(rows)
-
-
-async def list_active(db: AsyncSession, owner_id: str) -> list[Meeting]:
-    rows = await db.scalars(select(Meeting).where(Meeting.owner_id == owner_id, Meeting.state.in_(ACTIVE_STATES)))
-    return list(rows)
-
-
-async def transition(
-    db: AsyncSession,
-    owner_id: str,
-    meeting_id: str,
-    target: str,
-    *,
-    patch: dict | None = None,
-) -> Meeting | None:
-    await begin_write(db)
-    row = await db.scalar(
-        select(Meeting).where(Meeting.owner_id == owner_id, Meeting.id == meeting_id).with_for_update()
-    )
-    if row is None:
-        await db.rollback()
+async def transition(db: AsyncSession, owner_id: str, meeting_id: str, target: str, *,
+                     values: dict | None = None, stale_before: datetime | None = None) -> Meeting | None:
+    row = await _locked(db, owner_id, meeting_id)
+    if row is None or (stale_before is not None and row.updated_at >= stale_before):
         return None
-    if target not in ALLOWED_TRANSITIONS.get(row.state, set()):
-        await db.rollback()
+    if target not in TRANSITIONS.get(row.state, ()):
         raise MeetingConflict(f"Meeting cannot move from {row.state} to {target}.")
-    now = utcnow()
-    changes = {**(patch or {}), "state": target, "updated_at": now}
+    now = datetime.now(UTC)
+    row.state = target
+    row.updated_at = now
     if target == "live":
-        changes["live_at"] = now
-    if target in {"ended", "failed", "cancelled"}:
-        changes["ended_at"] = now
-    await db.execute(
-        update(Meeting)
-        .where(Meeting.id == meeting_id, Meeting.owner_id == owner_id)
-        .values(**changes)
-    )
-    await db.commit()
-    return await get(db, owner_id, meeting_id)
-
-
-async def patch(db: AsyncSession, owner_id: str, meeting_id: str, values: dict) -> Meeting | None:
-    await begin_write(db)
-    row = await db.scalar(
-        select(Meeting).where(Meeting.owner_id == owner_id, Meeting.id == meeting_id).with_for_update()
-    )
-    if row is None:
+        row.live_at = now
+    if target in TERMINAL_STATES:
+        row.ended_at = now
+    for name, value in (values or {}).items():
+        setattr(row, name, value)
+    try:
+        await db.commit()
+    except IntegrityError:
         await db.rollback()
-        return None
-    changes = {**values, "updated_at": utcnow()}
-    await db.execute(
-        update(Meeting).where(Meeting.id == meeting_id, Meeting.owner_id == owner_id).values(**changes)
-    )
-    await db.commit()
-    return await get(db, owner_id, meeting_id)
+        raise MeetingConflict("The agent is already in another meeting.") from None
+    return row
 
 
-async def append_event(db: AsyncSession, owner_id: str, meeting_id: str, event: dict) -> Meeting | None:
-    await begin_write(db)
-    row = await db.scalar(
-        select(Meeting).where(Meeting.owner_id == owner_id, Meeting.id == meeting_id).with_for_update()
-    )
-    if row is None:
-        await db.rollback()
+async def update_active(db: AsyncSession, owner_id: str, meeting_id: str,
+                        *, values: dict | None = None, event: dict | None = None) -> Meeting | None:
+    row = await _locked(db, owner_id, meeting_id)
+    if row is None or row.state not in ACTIVE_STATES:
         return None
-    await db.execute(
-        update(Meeting)
-        .where(Meeting.id == meeting_id, Meeting.owner_id == owner_id)
-        .values(events=[*(row.events or []), event], updated_at=utcnow())
-    )
+    for name, value in (values or {}).items():
+        setattr(row, name, value)
+    if event is not None:
+        row.events = [*row.events, event]
+    row.updated_at = datetime.now(UTC)
     await db.commit()
-    return await get(db, owner_id, meeting_id)
+    return row
+
+
+async def claim_recap(db: AsyncSession, owner_id: str, meeting_id: str) -> Meeting | None:
+    row = await _locked(db, owner_id, meeting_id)
+    now = datetime.now(UTC)
+    if row is None or not (
+        row.recap_status == "pending" or (row.recap_status == "running" and row.updated_at < now - LEASE)
+    ):
+        return None
+    row.recap_status = "running"
+    row.updated_at = now
+    await db.commit()
+    return row
+
+
+async def update_recap(db: AsyncSession, owner_id: str, meeting_id: str, **values) -> None:
+    await db.execute(update(Meeting).where(
+        Meeting.owner_id == owner_id, Meeting.id == meeting_id, Meeting.recap_status == "running",
+    ).values(**values, updated_at=datetime.now(UTC)))
+    await db.commit()

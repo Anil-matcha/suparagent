@@ -17,7 +17,7 @@ from app.routers.history_learning import router as history_learning_router
 from app.routers.agent_skills import router as agent_skills_router
 from app.routers.agent_workflows import router as agent_workflows_router
 from app.routers.threads import router as threads_router
-from app.routers.meetings import router as meetings_router, transcription_router as meeting_transcription_router
+from app.routers.meetings import router as meetings_router
 from app.routers.settings import router as settings_router
 from app.routers.decisions import router as decisions_router
 from app.routers.approval_rules import router as approval_rules_router
@@ -81,7 +81,6 @@ router.include_router(agent_skills_router)
 router.include_router(agent_workflows_router)
 router.include_router(threads_router)
 router.include_router(meetings_router)
-router.include_router(meeting_transcription_router)
 router.include_router(settings_router)
 router.include_router(decisions_router)
 router.include_router(approval_rules_router)

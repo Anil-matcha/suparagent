@@ -1016,7 +1016,10 @@ export type Meeting = {
   provider: "meet";
   title: string;
   url: string;
-  state: "queued" | "joining" | "waiting" | "live" | "ended" | "failed" | "cancelled";
+  state: "scheduled" | "queued" | "joining" | "waiting" | "live" | "ended" | "failed" | "cancelled";
+  join_at: string | null;
+  reply_name: string | null;
+  recap_status: "pending" | "running" | "ready" | "failed" | null;
   transcript_path: string | null;
   recap: { summary: string; actions: MeetingAction[] } | null;
   failure: string | null;
@@ -1854,10 +1857,15 @@ export const api = {
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
 
-  createMeeting: (threadId: number, url: string, title?: string) =>
+  createMeeting: (threadId: number, input: { url: string; title?: string; join_at?: string; reply_name?: string }) =>
     request<Meeting>(`/threads/${threadId}/meetings`, {
       method: "POST",
-      body: JSON.stringify({ url, ...(title?.trim() ? { title: title.trim() } : {}) }),
+      body: JSON.stringify(input),
+    }),
+  previewMeetingInvite: (threadId: number, invite: string, time_zone: string) =>
+    request<{ url: string; title: string; join_at: string }>(`/threads/${threadId}/meetings/invite`, {
+      method: "POST",
+      body: JSON.stringify({ invite, time_zone }),
     }),
   listMeetings: (threadId: number) =>
     request<{ meetings: Meeting[] }>(`/threads/${threadId}/meetings`),

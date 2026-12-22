@@ -2220,7 +2220,7 @@ export function ChatApp() {
             onEdit={editFailedSend}
             onDismiss={dismissFailedSend}
           />
-          <MeetingCard threadId={threadId} enabled={thread?.agent_id != null} />
+          <MeetingCard key={threadId} threadId={threadId} enabled={thread?.agent_id != null} />
           <Composer
             draftKey={threadId === null ? "new" : String(threadId)}
             focusRequested={focusComposer}

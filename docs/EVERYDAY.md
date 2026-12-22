@@ -250,6 +250,32 @@ in a separate person-authored turn. Source playback and summary quality still
 need installed-app checks. A configured server feature does not establish that
 packaged desktop builds contain the required media executables.
 
+## Google Meet notes
+
+For a source checkout, install the meeting browser once. From the repository root:
+
+```sh
+cd backend/app/meetings
+npm ci --ignore-scripts
+npm run setup
+```
+
+Open **Google Meet notes** in an agent conversation. Paste a Meet link and
+choose **Join**, or import a single-event `.ics` invite and review the time
+before choosing **Schedule**. Keep the app running at the start time. The
+host may need to admit the guest. The assistant posts a notice in meeting
+chat before capture and leaves if chat cannot confirm the notice.
+
+Transcription uses local Whisper, which may download the model on first use.
+The transcript is saved under `meetings/` in the conversation workspace.
+The configured chat engine writes the recap and action items. Optional chat
+replies use that same engine. To address the assistant, start a spoken or
+typed question with its configured name.
+
+The source desktop app and self-hosted servers with local execution can run
+the meeting browser. A self-hosted Linux machine also needs Chromium's
+system dependencies and a working browser sandbox.
+
 ## Provider sources in Today
 
 With the lead agent's read access and connected accounts, Today shows bounded
