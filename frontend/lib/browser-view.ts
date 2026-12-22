@@ -287,3 +287,19 @@ export function shouldStream(panelShown: boolean, pageVisible: boolean, state: V
 }
 
 export const PAUSED_NOTE = "Paused while this view is hidden. It resumes when you come back.";
+
+// Check the serialized upload size before FileReader allocates any data URLs.
+export function browserUploadError(files: readonly Pick<File, "name" | "size">[]): string | null {
+  if (files.length > 20) return "Choose up to 20 files at a time.";
+  if (files.some(({ name }) => !name || Array.from(name).length > 255)) {
+    return "File names must contain between 1 and 255 characters.";
+  }
+  if (files.some(({ size }) => size > 25 * 1024 * 1024)) return "Each file must be 25 MiB or smaller.";
+
+  const metadata = { files: files.map(({ name }) => ({ name, data_base64: "" })) };
+  const metadataBytes = new TextEncoder().encode(JSON.stringify(metadata)).byteLength;
+  const base64Bytes = files.reduce((sum, file) => sum + 4 * Math.ceil(file.size / 3), 0);
+  return metadataBytes + base64Bytes > 60 * 1024 * 1024
+    ? "The encoded upload exceeds 60 MiB. Choose fewer or smaller files."
+    : null;
+}
