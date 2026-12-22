@@ -113,7 +113,7 @@ async def test_the_card_the_level_plan_mode_the_account_and_other_agents_are_all
     assert (await call(sessions, owner, agent.id, tools.DRAFT, args, plan=True))["code"] == "plan_mode"
     assert (await call(sessions, owner, agent.id, tools.DRAFT, args, turn_accounts=["ca_other"]))["code"] == "not_allowed"
     assert (await call(sessions, owner, agent.id, tools.DRAFT, args, turn_level="read"))["code"] == "not_allowed"
-    assert (await call(sessions, owner, "someone-else", tools.DRAFT, args))["code"] == "not_allowed"
+    assert (await call(sessions, owner, 999999, tools.DRAFT, args))["code"] == "not_allowed"
     assert (await call(sessions, owner, agent.id, tools.DRAFT, {"ticket_id": 99999, "body": BODY}))["code"] == "ticket_not_found"
     async with sessions() as db:
         other = await agent_store.create_agent(db, owner_id=owner, name="Other")

@@ -185,7 +185,7 @@ async def test_plan_mode_other_agents_and_deselected_accounts_are_refused(world,
     async with sessions() as db:
         assert (await db.get(SupportTicket, theirs_id)).status == "review"
     assert (await call(sessions, owner, agent.id, tools.UPDATE, {"ticket_ids": [a], "status": "waiting"}, turn_accounts=["ca_other"]))["code"] == "not_allowed"
-    assert (await call(sessions, owner, "someone-else", tools.UPDATE, {"ticket_ids": [a], "status": "waiting"}))["code"] == "not_allowed"
+    assert (await call(sessions, owner, 999999, tools.UPDATE, {"ticket_ids": [a], "status": "waiting"}))["code"] == "not_allowed"
     assert (await tickets(sessions))["t1"].status == "open"
 
 
