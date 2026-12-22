@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.types import BigIntPK, UTCDateTime
 
-TICKET_STATUSES = ("review", "open", "attention", "waiting", "resolved", "ignored")
+TICKET_STATUSES = ("review", "open", "attention", "waiting", "resolved", "ignored", "skipped")
 
 
 class SupportTicket(Base):
@@ -15,7 +15,7 @@ class SupportTicket(Base):
     A ticket is a view over a Gmail thread plus this small local record. Nothing here is ever written back to
     Gmail: the status lives only in Open Dots, so the owner's mailbox is unchanged. `status` is one of
     TICKET_STATUSES (checked in the service, not the database): `review` is new mail nobody has sorted yet (the worker or the owner decides), `open` is a request confirmed as support that needs an answer, `attention` is mail the owner must act on that is not a customer asking for help (a vendor balance, a failed payment, an account or legal notice), `waiting` is waiting
-    on the customer, `resolved` is closed, `ignored` is not a support request (dismissed by the owner or by the clean-up of automated mail; only a later customer reply reopens it). `last_customer_at` is the time of the newest customer message the app
+    on the customer, `resolved` is closed, `skipped` is something the owner chose not to act on (not a support request and not handled: they skip it from the chat, with an optional reason in `summary`; only a later customer message reopens it), `ignored` is not a support request (dismissed by the owner or by the clean-up of automated mail; only a later customer reply reopens it). `last_customer_at` is the time of the newest customer message the app
     has seen; a customer message newer than that, and newer than `status_changed_at`, reopens the ticket.
     `summary` is the short close-out note, written by the agent (or by the owner) when the ticket is resolved.
     `chat_thread_id` names the app conversation about this ticket and carries no foreign key, so deleting that

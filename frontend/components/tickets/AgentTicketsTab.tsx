@@ -236,6 +236,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
           {selected.priority_reason && <p className="text-xs text-muted">Why this priority: {selected.priority_reason}</p>}
           {selected.status === "attention" && selected.summary && <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Why it needs your attention:</span> {selected.summary}</p>}
           {selected.status === "ignored" && selected.summary && <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Sorted as not support:</span> {selected.summary}</p>}
+          {selected.status === "skipped" && <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Skipped:</span> {selected.summary ?? "You chose not to act on this one."}</p>}
           {selected.status === "resolved" && selected.summary && (
             <p className="rounded-field border border-line p-3 text-xs"><span className="font-medium">Summary{selected.summary_by === "agent" ? " (by the worker)" : ""}:</span> {selected.summary}</p>
           )}
@@ -324,6 +325,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
                 <span className="flex shrink-0 items-center gap-1.5"><PriorityBadge ticket={ticket} /><span className="text-[11px] text-muted">{relativeAge(ticket.last_message_at, now)}</span></span>
               </span>
               <span className="block truncate text-xs text-muted">{ticket.customer ?? "Unknown sender"}{choices.length > 0 ? ` · ${labelOf(ticket.account_id)}` : ""}</span>
+              {ticket.status === "skipped" && ticket.summary && <span className="block truncate text-xs text-muted">Skipped: {ticket.summary}</span>}
             </button>
           </li>
         ))}

@@ -202,6 +202,9 @@ class ActiveRun:
     # An unattended turn (the headless ticket sort): a call that would need a person's card is denied at once instead of
     # waiting for one, and its tool name is kept in `needed_approval` for the caller to report.
     no_approval_cards: bool = False
+    # A Tickets chat turn (the Tickets conversation, a ticket's chat): the engine's own shell, file reads and file writes are
+    # denied at once, without a card, so a missing ticket tool is reported instead of worked around with a notes file.
+    tickets_only: bool = False
     needed_approval: list[str] = field(default_factory=list)
     # The turn watchdog: when the engine last did anything (event loop time),
     # and whether the watchdog stopped it for doing nothing for too long.
@@ -401,6 +404,8 @@ class ThreadApprovalGate:
                 auto = routine_auto
             elif auto is None and getattr(run, "uninterrupted_access", False):
                 auto = ("denied", "routine_tool_not_granted")
+        if getattr(run, "tickets_only", False) and not tool.startswith("mcp__") and (auto is None or auto[0] != "denied"):
+            auto = ("denied", "tickets_turn_no_workspace_tools")
         if auto is None and getattr(run, "no_approval_cards", False):
             auto = ("denied", "needs_approval_unattended")
             if tool not in run.needed_approval:
@@ -420,7 +425,7 @@ class ThreadApprovalGate:
             runtime.hub.notify(run.thread_id)
             return ApprovalHandle(approval_id=approval.id, request_id=request_id, tool=tool)
         # A change to a connected app (mcp__composio__) is only ever allowed on its own card, never by a saved rule.
-        rule = None if tool.startswith(("mcp__team__", "mcp__composio__", "mcp__community__")) or tool in SCREEN_INPUT else await self._saved_rule(tool, input)
+        rule = None if tool.startswith(("mcp__team__", "mcp__composio__", "mcp__community__", "mcp__memory__support_ticket_draft_reply")) or tool in SCREEN_INPUT else await self._saved_rule(tool, input)
         held = None
         if rule is not None:
             # A command on the safety floor, or one that could not be read, is
@@ -791,6 +796,7 @@ class ThreadRuntime:
         works_on_override: str | None = None,
         builtin_apps_off: bool = False,
         no_approval_cards: bool = False,
+        tickets_only: bool = False,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -1039,6 +1045,7 @@ class ThreadRuntime:
             agent_id=agent.id if agent is not None else None,
             approval_timeout=approval_timeout,
             no_approval_cards=no_approval_cards,
+            tickets_only=tickets_only,
             engine_id=thread.provider,
             fallback=None if draft_only else _fallback_of(agent, thread.provider),
             continues=turn.seq > 1,

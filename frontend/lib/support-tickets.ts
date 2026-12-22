@@ -1,7 +1,7 @@
 // Support tickets (BL-196): the plain logic of the Tickets tab, apart from the component.
 // A ticket is a Gmail thread seen with a status that is kept in Open Dots only; nothing here changes the owner's mailbox.
 
-export type TicketStatus = "review" | "open" | "attention" | "waiting" | "resolved" | "ignored";
+export type TicketStatus = "review" | "open" | "attention" | "waiting" | "resolved" | "ignored" | "skipped";
 export type TicketPriority = "urgent" | "high" | "normal" | "low";
 export type TicketSortMode = "priority" | "newest" | "waiting";
 export type Ticket = {
@@ -47,11 +47,12 @@ export type TicketSettings = {
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
 // Every state is always offered, each with its count. "Not support" is just another section, not a bin.
-export const FILTERS: TicketStatus[] = ["review", "open", "attention", "waiting", "resolved", "ignored"];
-export const STATUS_LABEL: Record<TicketStatus, string> = { review: "To review", open: "Open", attention: "Needs your attention", waiting: "Waiting on customer", resolved: "Resolved", ignored: "Not support" };
+export const FILTERS: TicketStatus[] = ["review", "open", "attention", "waiting", "resolved", "ignored", "skipped"];
+export const STATUS_LABEL: Record<TicketStatus, string> = { review: "To review", open: "Open", attention: "Needs your attention", waiting: "Waiting on customer", resolved: "Resolved", ignored: "Not support", skipped: "Skipped" };
 // One short line under the tabs saying what the selected state holds.
 export const STATUS_HINT: Partial<Record<TicketStatus, string>> = {
   attention: "Mail you must act on that is not a customer asking for help: a balance or payment problem, an account or legal notice, an expiring domain.",
+  skipped: "Requests you chose not to act on. A new message from the customer brings one back to Open. Ask in the chat to skip a ticket.",
 };
 export const PRIORITIES: TicketPriority[] = ["urgent", "high", "normal", "low"];
 export const PRIORITY_LABEL: Record<TicketPriority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
@@ -87,7 +88,8 @@ export function parseTicketList(raw: unknown): TicketList | null {
   const ignored = c.ignored === undefined ? 0 : c.ignored;
   const review = c.review === undefined ? 0 : c.review;
   const attention = c.attention === undefined ? 0 : c.attention;
-  if (!count(ignored) || !count(review) || !count(attention)) return null;
+  const skipped = c.skipped === undefined ? 0 : c.skipped;
+  if (!count(ignored) || !count(review) || !count(attention) || !count(skipped)) return null;
   if (!Array.isArray(r.tickets) || r.tickets.length > MAX_TICKETS) return null;
   const tickets: Ticket[] = [];
   for (const item of r.tickets) {
@@ -95,7 +97,7 @@ export function parseTicketList(raw: unknown): TicketList | null {
     if (!ticket) return null;
     tickets.push(ticket);
   }
-  return { agent_id: r.agent_id, counts: { review, open: c.open, attention, waiting: c.waiting, resolved: c.resolved, ignored }, tickets };
+  return { agent_id: r.agent_id, counts: { review, open: c.open, attention, waiting: c.waiting, resolved: c.resolved, ignored, skipped }, tickets };
 }
 
 export function parseTicketSync(raw: unknown): TicketSyncResult | null {
@@ -230,7 +232,7 @@ export const forAccount = (tickets: Ticket[], account: string | null): Ticket[] 
 
 // Status counts for the tickets shown (all accounts, or one account).
 export function countsFor(tickets: Ticket[], account: string | null): TicketCounts {
-  const counts: TicketCounts = { review: 0, open: 0, attention: 0, waiting: 0, resolved: 0, ignored: 0 };
+  const counts: TicketCounts = { review: 0, open: 0, attention: 0, waiting: 0, resolved: 0, ignored: 0, skipped: 0 };
   for (const t of forAccount(tickets, account)) counts[t.status] += 1;
   return counts;
 }
@@ -329,8 +331,8 @@ export function syncScheduleText(settings: TicketSettings | null, refreshedAt: n
 
 // -- the chat box and the header chips -------------------------------------------------------------------------------------
 
-// The status chips in one row: the ones with tickets, plus Open and Not support always. Needs-attention first.
-export const CHIP_ORDER: TicketStatus[] = ["attention", "open", "waiting", "review", "resolved", "ignored"];
+// The status chips in one row: the ones with tickets (Skipped only when it has some or is selected), plus Open and Not support always. Needs-attention first.
+export const CHIP_ORDER: TicketStatus[] = ["attention", "open", "waiting", "review", "resolved", "ignored", "skipped"];
 export function chipStatuses(counts: TicketCounts, selected: TicketStatus): TicketStatus[] {
   return CHIP_ORDER.filter((s) => counts[s] > 0 || s === "open" || s === "ignored" || s === selected);
 }
@@ -375,6 +377,7 @@ export const EXAMPLES_QUEUE = [
   "Show me the urgent tickets",
   "Resolve all the receipts and notifications",
   "Ignore everything from this sender",
+  "Skip the branding and logo requests",
   "Which tickets have waited the longest?",
   "Sync my tickets",
   "Sync every 30 minutes",
@@ -383,6 +386,7 @@ export const EXAMPLES_QUEUE = [
 export const EXAMPLES_TICKET = [
   "Resolve this ticket",
   "Draft a reply",
+  "Skip this one",
   "Waiting on the customer",
   "Make this urgent",
 ];

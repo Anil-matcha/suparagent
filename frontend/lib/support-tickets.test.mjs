@@ -102,7 +102,7 @@ test('priority order: urgent first, then the customer who waited longest, unrank
 });
 
 test('every status is always offered, review and Not support included, with neutral names', () => {
-  assert.deepEqual(FILTERS, ['review', 'open', 'attention', 'waiting', 'resolved', 'ignored']);
+  assert.deepEqual(FILTERS, ['review', 'open', 'attention', 'waiting', 'resolved', 'ignored', 'skipped']);
   assert.equal(STATUS_LABEL.review, 'To review');
   assert.equal(STATUS_LABEL.ignored, 'Not support');
   const parsed = parseTicketList({ agent_id: 4, counts: { review: 3, open: 0, waiting: 0, resolved: 0, ignored: 1 }, tickets: [ticket({ status: 'review', priority: 'urgent', priority_reason: 'Locked out', priority_stale: true })] });
@@ -114,7 +114,7 @@ test('every status is always offered, review and Not support included, with neut
 
 test('counts and lists follow the selected account, and the account filter shows only for more than one account', () => {
   const rows = [ticket({ id: 1, account_id: 'ca_a' }), ticket({ id: 2, account_id: 'ca_b' }), ticket({ id: 3, account_id: 'ca_b', status: 'ignored' })];
-  assert.deepEqual(countsFor(rows, 'ca_b'), { review: 0, open: 1, attention: 0, waiting: 0, resolved: 0, ignored: 1 });
+  assert.deepEqual(countsFor(rows, 'ca_b'), { review: 0, open: 1, attention: 0, waiting: 0, resolved: 0, ignored: 1, skipped: 0 });
   assert.equal(countsFor(rows, null).open, 2);
   assert.deepEqual(visibleTickets(rows, 'open', '', 'ca_a').map((t) => t.id), [1]);
   const accounts = [{ id: 'ca_a', label: 'a@x.example', alias: null }, { id: 'ca_b', label: null, alias: 'work' }];
@@ -200,7 +200,7 @@ test('the Needs your attention state is a tab with a count, a hint and its own l
   assert.deepEqual(visibleTickets(rows, 'open', '').map((t) => t.id), [1]);
 });
 
-const zero = { review: 0, open: 0, attention: 0, waiting: 0, resolved: 0, ignored: 0 };
+const zero = { review: 0, open: 0, attention: 0, waiting: 0, resolved: 0, ignored: 0, skipped: 0 };
 
 test('the Tickets conversation id is kept only when it is a positive whole number', () => {
   const base = { filter: '', ignored_senders: [] };
@@ -338,4 +338,22 @@ test('automatic sync: the interval choices, the helper text and the last/next li
 
 test('the example prompts cover sync, the sync interval and automatic sorting', () => {
   for (const text of ['Sync my tickets', 'Sync every 30 minutes', 'Stop automatic sorting']) assert.ok(EXAMPLES_QUEUE.includes(text), text);
+});
+
+test('skipped is a status with a label, a count that older servers may omit, and a chip shown only when it has tickets', () => {
+  assert.equal(STATUS_LABEL.skipped, 'Skipped');
+  const parsed = parseTicketList({ agent_id: 4, counts: { open: 0, waiting: 0, resolved: 0, skipped: 2 }, tickets: [ticket({ status: 'skipped', summary: 'Logo change; not for us' })] });
+  assert.equal(parsed.counts.skipped, 2);
+  assert.equal(parsed.tickets[0].status, 'skipped');
+  assert.equal(parseTicketList(list([])).counts.skipped, 0);
+  assert.equal(parseTicketList({ agent_id: 4, counts: { open: 0, waiting: 0, resolved: 0, skipped: -1 }, tickets: [] }), null);
+  assert.deepEqual(visibleTickets([ticket({ id: 5, status: 'skipped' }), ticket({ id: 6 })], 'skipped', '').map((t) => t.id), [5]);
+  assert.equal(chipStatuses(zero, 'open').includes('skipped'), false);
+  assert.deepEqual(chipStatuses({ ...zero, skipped: 1 }, 'open'), ['open', 'ignored', 'skipped']);
+  assert.equal(chipStatuses(zero, 'skipped').includes('skipped'), true);
+});
+
+test('the example prompts offer to skip, and never assume a refund', () => {
+  assert.ok(EXAMPLES_QUEUE.includes('Skip the branding and logo requests'));
+  assert.ok(EXAMPLES_TICKET.includes('Skip this one') && EXAMPLES_TICKET.includes('Draft a reply'));
 });

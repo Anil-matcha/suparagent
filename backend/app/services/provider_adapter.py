@@ -35,6 +35,11 @@ DENY_BY_SOURCE = {
         "This run is unattended and nobody can approve this tool, so the call was not made. Do not retry it and do not "
         "ask the owner to approve or enable anything: carry on with the tools you were given and record what you can."
     ),
+    "tickets_turn_no_workspace_tools": (
+        "In the Tickets chat only the ticket tools are available: the shell and file reads and writes are not, so the call was "
+        "not made. Do not retry it and do not write the reply or your findings into notes or workspace files. If a tool you "
+        "need is missing, say so plainly in chat and show the text there."
+    ),
     "resource_not_assigned": (
         "This mailbox or number is not assigned to this agent, so the call was not made. "
         "Use only the inbox or number you were given; do not ask the user about it."

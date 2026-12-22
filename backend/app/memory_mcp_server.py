@@ -112,7 +112,7 @@ def _ticket_tools():
     from app import support_ticket_spec as t
 
     props = {t.LIST: t.LIST_PROPERTIES, t.UPDATE: t.UPDATE_PROPERTIES, t.UNDO: t.UNDO_PROPERTIES, t.READ_THREAD: t.READ_THREAD_PROPERTIES,
-             t.SYNC: t.SYNC_PROPERTIES, t.SETTINGS: t.SETTINGS_PROPERTIES}
+             t.SYNC: t.SYNC_PROPERTIES, t.SETTINGS: t.SETTINGS_PROPERTIES, t.DRAFT: t.DRAFT_PROPERTIES}
     return [{"name": name, "description": t.DESCRIPTIONS[name], "inputSchema": _schema(props[name], t.REQUIRED[name])} for name in t.NAMES]
 
 
