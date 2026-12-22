@@ -357,3 +357,74 @@ test('the example prompts offer to skip, and never assume a refund', () => {
   assert.ok(EXAMPLES_QUEUE.includes('Skip the branding and logo requests'));
   assert.ok(EXAMPLES_TICKET.includes('Skip this one') && EXAMPLES_TICKET.includes('Draft a reply'));
 });
+
+// -- after a draft is saved ----------------------------------------------------------------------------------------------
+
+import {
+  AFTER_DRAFT_CHIPS, afterDraftChips, afterDraftMessage, DRAFT_SAVED_LINE, draftedTicketOf, draftSavedLine, messageShown, FOLD_CHARS,
+} from './support-tickets.ts';
+
+const ev = (type, turn_id, data) => ({ type, turn_id, data });
+const drafted = (turn, call, ticket, ok = true) => [
+  ev('turn.started', turn, {}),
+  ev('tool.started', turn, { call_id: call, name: 'mcp__memory__support_ticket_draft_reply', input: { ticket_id: ticket, body: 'x' } }),
+  ev('tool.completed', turn, { call_id: call, ok, output: JSON.stringify({ drafted: true, ticket_id: ticket }) }),
+];
+
+test('a saved draft is found in the newest turn only, for its ticket, and a failed or refused call is not one', () => {
+  assert.deepEqual(draftedTicketOf(drafted(3, 'c1', 152)), { turnId: 3, ticketId: 152 });
+  assert.equal(draftedTicketOf([...drafted(3, 'c1', 152), ev('turn.started', 4, {})]), null);
+  assert.equal(draftedTicketOf(drafted(3, 'c1', 152, false)), null);
+  const refused = [ev('turn.started', 5, {}), ev('tool.started', 5, { call_id: 'c', name: 'support_ticket_draft_reply', input: { ticket_id: 1 } }), ev('tool.completed', 5, { call_id: 'c', ok: true, output: '{"error":"not_allowed"}' })];
+  assert.equal(draftedTicketOf(refused), null);
+  assert.equal(draftedTicketOf([]), null);
+  const other = [ev('turn.started', 6, {}), ev('tool.started', 6, { call_id: 'z', name: 'support_tickets_list', input: {} }), ev('tool.completed', 6, { call_id: 'z', ok: true, output: '{"drafted": true}' })];
+  assert.equal(draftedTicketOf(other), null);
+});
+
+test('the three chips show only for the drafted open ticket until dismissed', () => {
+  const draft = { turnId: 3, ticketId: 152 };
+  assert.deepEqual(afterDraftChips(draft, { id: 152, status: 'open' }, null), ['Resolve it now', 'Wait for their reply', 'Leave it open']);
+  assert.deepEqual(AFTER_DRAFT_CHIPS.length, 3);
+  assert.deepEqual(afterDraftChips(draft, { id: 152, status: 'waiting' }, null), []);
+  assert.deepEqual(afterDraftChips(draft, { id: 152, status: 'resolved' }, null), []);
+  assert.deepEqual(afterDraftChips(draft, { id: 9, status: 'open' }, null), []);
+  assert.deepEqual(afterDraftChips(draft, null, null), []);
+  assert.deepEqual(afterDraftChips(null, { id: 152, status: 'open' }, null), []);
+  assert.deepEqual(afterDraftChips(draft, { id: 152, status: 'open' }, '3:152'), []);
+  assert.equal(afterDraftChips(draft, { id: 152, status: 'open' }, '2:152').length, 3);
+});
+
+test('the chips send plain messages, and leaving it open sends nothing', () => {
+  assert.equal(afterDraftMessage('Resolve it now'), 'Resolve this ticket: the reply is drafted');
+  assert.equal(afterDraftMessage('Wait for their reply'), 'Mark this ticket as waiting on the customer');
+  assert.equal(afterDraftMessage('Leave it open'), null);
+});
+
+test('the draft line shows for an open ticket whose newest receipt for it is a draft', () => {
+  const receipts = parseReceipts({ receipts: [
+    { id: 'b', at: null, by: 'agent', text: 'saved a draft', tickets: 1, undoable: false, undone: false, kind: 'draft', ticket_ids: [152] },
+    { id: 'a', at: null, by: 'agent', text: 'moved', tickets: 1, undoable: true, undone: false, kind: 'fields', ticket_ids: [152] },
+  ] });
+  assert.equal(draftSavedLine({ id: 152, status: 'open' }, receipts), DRAFT_SAVED_LINE);
+  assert.equal(draftSavedLine({ id: 152, status: 'waiting' }, receipts), null);
+  assert.equal(draftSavedLine({ id: 7, status: 'open' }, receipts), null);
+  assert.equal(draftSavedLine({ id: 152, status: 'open' }, [receipts[1]]), null);
+  assert.equal(draftSavedLine({ id: 152, status: 'open' }, null), null);
+  assert.equal(parseReceipts({ receipts: [{ id: 'o', text: 't', tickets: 1 }] })[0].kind, null);
+});
+
+test('long messages fold with Show more and a cut message says so', () => {
+  const short = { text: 'hello', truncated: false };
+  assert.deepEqual(messageShown(short, false), { text: 'hello', folded: false, cut: false });
+  assert.equal(messageShown({ text: 'hello', truncated: true }, false).cut, true);
+  const long = { text: 'y'.repeat(FOLD_CHARS + 500), truncated: true };
+  const folded = messageShown(long, false);
+  assert.equal(folded.folded, true);
+  assert.equal(folded.cut, false);
+  assert.ok(folded.text.length < long.text.length);
+  const open = messageShown(long, true);
+  assert.equal(open.text, long.text);
+  assert.equal(open.cut, true);
+  assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ sender: null, at: null, from_owner: false, text: 'z'.repeat(20000), truncated: true }] }).messages[0].text.length, 20000);
+});

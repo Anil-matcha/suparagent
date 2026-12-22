@@ -132,7 +132,7 @@ export function parseTicketThread(raw: unknown): TicketThread | null {
     if (typeof item !== "object" || item === null) return null;
     const m = item as Record<string, unknown>;
     if (typeof m.text !== "string" || typeof m.from_owner !== "boolean") return null;
-    messages.push({ sender: text(m.sender, 400), at: text(m.at, 64), from_owner: m.from_owner, text: m.text.slice(0, 5000), truncated: m.truncated === true });
+    messages.push({ sender: text(m.sender, 400), at: text(m.at, 64), from_owner: m.from_owner, text: m.text.slice(0, 20000), truncated: m.truncated === true });
   }
   return { ticket_id: r.ticket_id, messages, older_not_shown: r.older_not_shown === true };
 }
@@ -416,7 +416,77 @@ export function autoDraftText(settings: Pick<TicketSettings, "auto_draft" | "aut
   return `Automatic drafts are on: ${settings.auto_draft_used} of ${settings.auto_draft_cap} saved today. Nothing is sent.`;
 }
 
-export type TicketReceipt = { id: string; at: string | null; by: string | null; text: string; tickets: number; undoable: boolean; undone: boolean };
+// After a draft is saved the owner chooses what happens to the ticket. A draft is not an answer until it is sent from Gmail, so nothing
+// here resolves a ticket by itself: each chip sends an ordinary message, and the agent's support_ticket_update does the work (with a
+// receipt and Undo line). "Leave it open" sends nothing.
+export const AFTER_DRAFT_RESOLVE = "Resolve it now";
+export const AFTER_DRAFT_WAIT = "Wait for their reply";
+export const AFTER_DRAFT_LEAVE = "Leave it open";
+export const AFTER_DRAFT_CHIPS = [AFTER_DRAFT_RESOLVE, AFTER_DRAFT_WAIT, AFTER_DRAFT_LEAVE];
+export const DRAFT_TOOL = "support_ticket_draft_reply";
+export const DRAFT_SAVED_LINE = "Draft saved in Gmail. Send it from Gmail drafts; this ticket moves to Waiting after you send.";
+
+type StoredEvent = { type: string; turn_id?: number | null; data: Record<string, unknown> };
+export type DraftSeen = { turnId: number; ticketId: number };
+
+// The ticket id of a draft the newest agent turn saved successfully (a support_ticket_draft_reply result with drafted true), read from the
+// thread's stored events like the Allow-drafts card; null when the newest turn saved none. Events are in order.
+export function draftedTicketOf(events: StoredEvent[]): DraftSeen | null {
+  let turn: number | null = null;
+  for (const e of events) if (e.type === "turn.started" && typeof e.turn_id === "number") turn = e.turn_id;
+  if (turn === null) return null;
+  const calls = new Map<string, number | null>();
+  let found: DraftSeen | null = null;
+  for (const e of events) {
+    if (e.turn_id !== turn) continue;
+    if (e.type === "tool.started" && typeof e.data.call_id === "string" && typeof e.data.name === "string" && e.data.name.includes(DRAFT_TOOL)) {
+      const input = e.data.input as Record<string, unknown> | null | undefined;
+      calls.set(e.data.call_id, typeof input?.ticket_id === "number" ? input.ticket_id : null);
+    } else if (e.type === "tool.completed" && typeof e.data.call_id === "string" && calls.has(e.data.call_id) && e.data.ok !== false) {
+      const output = typeof e.data.output === "string" ? e.data.output : "";
+      if (!/"drafted"\s*:\s*true/.test(output)) continue;
+      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output);
+      const id = fromOutput ? Number(fromOutput[1]) : calls.get(e.data.call_id) ?? null;
+      if (id !== null) found = { turnId: turn, ticketId: id };
+    }
+  }
+  return found;
+}
+
+export const afterDraftKey = (draft: DraftSeen): string => `${draft.turnId}:${draft.ticketId}`;
+
+// The chips to show: only for the ticket the draft is for, only while it is still open, and not after the owner dismissed them.
+export function afterDraftChips(draft: DraftSeen | null, ticket: { id: number; status: TicketStatus } | null, dismissed: string | null): string[] {
+  if (!draft || !ticket || ticket.id !== draft.ticketId || ticket.status !== "open") return [];
+  return dismissed === afterDraftKey(draft) ? [] : AFTER_DRAFT_CHIPS;
+}
+
+// The plain message a chip sends (null: it sends nothing).
+export function afterDraftMessage(chip: string): string | null {
+  if (chip === AFTER_DRAFT_RESOLVE) return "Resolve this ticket: the reply is drafted";
+  if (chip === AFTER_DRAFT_WAIT) return "Mark this ticket as waiting on the customer";
+  return null;
+}
+
+// The muted line in the ticket view: an open ticket whose newest receipt (the list is newest first) is a saved draft for it.
+export function draftSavedLine(ticket: { id: number; status: TicketStatus }, receipts: TicketReceipt[] | null): string | null {
+  if (ticket.status !== "open" || !receipts) return null;
+  const newest = receipts.find((r) => r.ticketIds.includes(ticket.id));
+  return newest && newest.kind === "draft" ? DRAFT_SAVED_LINE : null;
+}
+
+// A long message is shown folded to its first lines with "Show more"; one the server or Gmail cut says so.
+export const FOLD_CHARS = 1500;
+export const CUT_MARK = " … (cut)";
+export const CUT_NOTE = "The rest of this message was not available here. Open it in Gmail to read all of it.";
+export const isFolded = (text: string): boolean => text.length > FOLD_CHARS;
+export function messageShown(message: { text: string; truncated: boolean }, expanded: boolean): { text: string; folded: boolean; cut: boolean } {
+  const folded = isFolded(message.text);
+  const body = folded && !expanded ? `${message.text.slice(0, FOLD_CHARS).trimEnd()} …` : message.text;
+  return { text: body, folded, cut: message.truncated && (expanded || !folded) };
+}
+
+export type TicketReceipt = { id: string; at: string | null; by: string | null; text: string; tickets: number; undoable: boolean; undone: boolean; kind: string | null; ticketIds: number[] };
 
 export function parseReceipts(raw: unknown): TicketReceipt[] | null {
   if (typeof raw !== "object" || raw === null || !Array.isArray((raw as Record<string, unknown>).receipts)) return null;
@@ -425,7 +495,8 @@ export function parseReceipts(raw: unknown): TicketReceipt[] | null {
     if (typeof item !== "object" || item === null) return null;
     const r = item as Record<string, unknown>;
     if (typeof r.id !== "string" || !r.id || typeof r.text !== "string" || !count(r.tickets)) return null;
-    out.push({ id: r.id.slice(0, 40), at: text(r.at, 64), by: text(r.by, 20), text: r.text.slice(0, 300), tickets: r.tickets, undoable: r.undoable === true, undone: r.undone === true });
+    out.push({ id: r.id.slice(0, 40), at: text(r.at, 64), by: text(r.by, 20), text: r.text.slice(0, 300), tickets: r.tickets, undoable: r.undoable === true, undone: r.undone === true,
+      kind: text(r.kind, 20), ticketIds: Array.isArray(r.ticket_ids) ? r.ticket_ids.filter((n): n is number => typeof n === "number").slice(0, 50) : [] });
   }
   return out;
 }
