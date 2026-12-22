@@ -236,3 +236,20 @@ async def test_the_suggestion_routes_404_for_unknown_agents_and_tickets_and_skip
         ticket = await seed(sessions, agent["id"], owner, "t-" + status, status)
         out = (await client.post(f"/api/v1/agents/{agent['id']}/tickets/{ticket}/suggestion")).json()
         assert out["state"] == "none" and out["reason"] == "not_eligible", status
+
+
+async def test_every_ticket_start_route_says_so_when_the_engine_cannot_run_the_ticket_tools(client, sessions, owner, rt, monkeypatch):
+    from app.services.provider_adapter import Capabilities
+
+    agent = await made(client)
+    await give_gmail(sessions, agent["id"])
+    ticket = await seed(sessions, agent["id"], owner)
+    adapter = rt.adapters[next(iter(rt.adapters))]
+    monkeypatch.setattr(type(adapter), "capabilities", Capabilities(), raising=False)
+    monkeypatch.setattr(type(adapter), "label", "Plain chat", raising=False)
+    base = f"/api/v1/agents/{agent['id']}/tickets"
+    for path, body in (("/sort", None), ("/chat", {"message": "hi"}), (f"/{ticket}/chat", None), (f"/{ticket}/resolve", None), (f"/{ticket}/suggestion", None)):
+        response = await client.post(base + path, **({"json": body} if body else {}))
+        assert response.status_code == 422, path
+        detail = response.json()["detail"]
+        assert detail["error_code"] == "tickets_engine_unsupported" and "Plain chat cannot run the support ticket tools" in detail["message"], path

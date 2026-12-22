@@ -35,10 +35,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.auth.middleware import principal_of
 from app.routers.agents import get_runtime
 from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoDraftRequest, TicketAutoSortRequest, TicketAutoSyncRequest, TicketSettings, TicketSort, TicketSuggestion, TicketSuggestRepliesRequest, TicketStatusRequest, TicketSync, TicketThread
-from app.services import support_auto, support_suggestions, support_ticket_tools, support_tickets
+from app.services import support_auto, support_engine, support_suggestions, support_ticket_tools, support_tickets
 from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
+
+async def _engine_ok(rt, agent_id: int) -> None:
+    """422 with a short message when the agent's engine cannot run the ticket tools (support_engine.py)."""
+    message = await support_engine.refusal(rt, agent_id)
+    if message is not None:
+        raise HTTPException(status_code=422, detail={"error_code": "tickets_engine_unsupported", "message": message})
+
 
 router = APIRouter(
     prefix="/agents",
@@ -91,6 +98,7 @@ async def set_ticket_status(agent_id: int, ticket_id: int, body: TicketStatusReq
 
 @router.post("/{agent_id}/tickets/{ticket_id}/chat", response_model=TicketChat)
 async def open_ticket_chat(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    await _engine_ok(rt, agent_id)
     found = await support_tickets.open_chat(rt, agent_id, ticket_id)
     if found is None:
         raise _missing()
@@ -101,6 +109,7 @@ async def open_ticket_chat(agent_id: int, ticket_id: int, rt: ThreadRuntime = De
 async def resolve_ticket(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depends(get_runtime)):
     """The agent writes the summary and closes the ticket with its `support_ticket_close` tool; until it does, the
     ticket keeps its status. Poll the ticket list to see it resolved."""
+    await _engine_ok(rt, agent_id)
     found = await support_tickets.open_chat(rt, agent_id, ticket_id, resolve=True)
     if found is None:
         raise _missing()
@@ -159,6 +168,7 @@ async def put_suggest_replies(agent_id: int, body: TicketSuggestRepliesRequest, 
 @router.post("/{agent_id}/tickets/{ticket_id}/suggestion", response_model=TicketSuggestion)
 async def start_ticket_suggestion(agent_id: int, ticket_id: int, force: bool = Query(False), rt: ThreadRuntime = Depends(get_runtime)):
     """Prepare a suggested reply for this ticket if there is none (or the customer wrote since). Idempotent. Never sends or saves anything in Gmail."""
+    await _engine_ok(rt, agent_id)
     found = await support_suggestions.request(rt, agent_id, ticket_id, force=force)
     if found is None:
         raise _missing()
@@ -243,6 +253,7 @@ async def merge_duplicate_tickets(agent_id: int, rt: ThreadRuntime = Depends(get
 @router.post("/{agent_id}/tickets/sort", response_model=TicketSort)
 async def sort_tickets(agent_id: int, rt: ThreadRuntime = Depends(get_runtime)):
     """Start the worker on up to 100 tickets waiting for review. Progress is the review count in the ticket list."""
+    await _engine_ok(rt, agent_id)
     found = await support_tickets.sort_with_worker(rt, agent_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -271,6 +282,7 @@ async def set_ticket_priority(agent_id: int, ticket_id: int, body: TicketPriorit
 
 @router.post("/{agent_id}/tickets/chat", response_model=TicketChat)
 async def tickets_chat(agent_id: int, body: TicketChatMessage, rt: ThreadRuntime = Depends(get_runtime)):
+    await _engine_ok(rt, agent_id)
     try:
         found = await support_tickets.chat(rt, agent_id, body.message)
     except store.ThreadBusy:
