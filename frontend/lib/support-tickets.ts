@@ -381,10 +381,10 @@ export const EXAMPLES_QUEUE = [
   "Stop automatic sorting",
 ];
 export const EXAMPLES_TICKET = [
-  "Resolve this: refunded and replied",
-  "Make this urgent",
-  "Waiting on the customer",
+  "Resolve this ticket",
   "Draft a reply",
+  "Waiting on the customer",
+  "Make this urgent",
 ];
 export const examplePrompts = (ticketOpen: boolean): string[] => (ticketOpen ? EXAMPLES_TICKET : EXAMPLES_QUEUE);
 
