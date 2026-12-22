@@ -1592,6 +1592,8 @@ export const api = {
   setTicketAutoSync: (agentId: number, minutes: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sync`, { method: "PUT", body: JSON.stringify({ minutes }) }),
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
+  removeTicketReferenceSource: (agentId: number, repo: string, path?: string | null) =>
+    request<TicketSettings>(`/agents/${agentId}/tickets/reference-sources?repo=${encodeURIComponent(repo)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, { method: "DELETE" }),
   // The chat box of the Tickets tab: one message to the agent's single Tickets conversation (created on first use).
   ticketsChat: (agentId: number, message: string) => request<TicketChatResponse>(`/agents/${agentId}/tickets/chat`, { method: "POST", body: JSON.stringify({ message }) }),
   getTicketReceipts: (agentId: number) => request<unknown>(`/agents/${agentId}/tickets/receipts`),

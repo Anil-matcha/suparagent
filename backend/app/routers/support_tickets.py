@@ -11,6 +11,7 @@ POST /api/v1/agents/{id}/tickets/{ticket}/resolve        open that conversation 
 GET/PUT /api/v1/agents/{id}/tickets/settings             the support mail filter and the ignored senders
 POST /api/v1/agents/{id}/tickets/{ticket}/ignore-sender  move this sender's tickets to Not support (local only)
 DELETE /api/v1/agents/{id}/tickets/ignored-senders?sender=  stop ignoring a sender
+DELETE /api/v1/agents/{id}/tickets/reference-sources?repo=&path=  remove a reference source (admin only; adding is done by chat)
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
 PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new tickets automatically' (on by default) and its daily cap
 PUT  /api/v1/agents/{id}/tickets/auto-draft              'Save a draft reply when a new ticket closely matches a saved answer' (off by default) and its daily cap
@@ -160,6 +161,22 @@ async def put_ticket_settings(agent_id: int, body: TicketFilterRequest, rt: Thre
         raise HTTPException(status_code=404, detail="Agent not found")
     if "error" in found:
         raise HTTPException(status_code=422, detail={"error_code": found["code"], "message": found["error"]})
+    return found
+
+
+@router.delete("/{agent_id}/tickets/reference-sources", response_model=TicketSettings)
+async def remove_reference_source(agent_id: int, request: Request, repo: str = Query(..., max_length=200), path: str | None = Query(None, max_length=200),
+                                  rt: ThreadRuntime = Depends(get_runtime)):
+    """Remove one reference source the owner chose. Like the other switches that widen or narrow what the agent reads, a paired phone
+    without admin access cannot change it."""
+    principal = principal_of(request.scope)
+    if principal is not None and not principal.is_admin:
+        raise HTTPException(status_code=403, detail={"error_code": "reference_sources_require_admin", "message": "Reference sources can only be changed from the web app."})
+    found = await support_tickets.remove_reference_source(rt, agent_id, repo, path)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if "error" in found:
+        raise HTTPException(status_code=404, detail={"error_code": found["code"], "message": found["error"]})
     return found
 
 

@@ -40,6 +40,11 @@ DENY_BY_SOURCE = {
         "not made. Do not retry it and do not write the reply or your findings into notes or workspace files. If a tool you "
         "need is missing, say so plainly in chat and show the text there."
     ),
+    "ticket_reference_source": (
+        "This repository is not one of the reference sources the owner chose, so the call was not made. Do not retry it and do not read "
+        "another repository: ask the owner ONE short question, listing the repositories from github_list_my_repositories (at most 8) as "
+        "numbered options, and wait for their answer."
+    ),
     "resource_not_assigned": (
         "This mailbox or number is not assigned to this agent, so the call was not made. "
         "Use only the inbox or number you were given; do not ask the user about it."

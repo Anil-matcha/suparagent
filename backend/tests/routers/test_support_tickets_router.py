@@ -154,3 +154,30 @@ async def test_automatic_drafts_are_off_by_default_and_the_owner_switch_and_cap_
     assert (await client.put(f"{base}/auto-draft", json={"enabled": True, "daily_cap": 0})).status_code == 422
     assert (await client.put(f"{base}/auto-draft", json={"enabled": False})).json()["auto_draft"] is False
     assert (await client.put("/api/v1/agents/987654/tickets/auto-draft", json={"enabled": True})).status_code == 404
+
+
+async def test_reference_sources_are_listed_with_the_settings_and_removed_by_an_admin_only(client, rt, cli):
+    from app.services import support_settings
+    agent = await made(client)
+    base = f"/api/v1/agents/{agent['id']}/tickets"
+    assert (await client.get(f"{base}/settings")).json()["reference_sources"] == []
+    support_settings.add_reference(agent["id"], "acme/docs", "help")
+    support_settings.add_reference(agent["id"], "acme/faq")
+    assert [s["repo"] for s in (await client.get(f"{base}/settings")).json()["reference_sources"]] == ["acme/docs", "acme/faq"]
+    assert (await client.delete(f"{base}/reference-sources", params={"repo": "nope/none"})).status_code == 404
+    gone = await client.delete(f"{base}/reference-sources", params={"repo": "acme/docs", "path": "help"})
+    assert gone.status_code == 200 and [s["repo"] for s in gone.json()["reference_sources"]] == ["acme/faq"]
+    assert (await client.delete("/api/v1/agents/987654/tickets/reference-sources", params={"repo": "acme/faq"})).status_code == 404
+    from fastapi import FastAPI
+    from tests.routers.test_agents_manage_api import PHONE, AsPrincipal
+    app = FastAPI()
+    app.include_router(agents_router, prefix="/api/v1")
+    app.include_router(tickets_router, prefix="/api/v1")
+    app.dependency_overrides[agents_runtime] = lambda: rt
+    app.add_middleware(AsPrincipal, principal=PHONE)
+    async with client_for(app) as phone:
+        denied = await phone.delete(f"{base}/reference-sources", params={"repo": "acme/faq"})
+    assert denied.status_code == 403 and denied.json()["detail"]["error_code"] == "reference_sources_require_admin"
+    assert [s["repo"] for s in support_settings.load(agent["id"])["reference_sources"]] == ["acme/faq"]
+    from app.auth.policy import required_scope
+    assert required_scope("DELETE", "/agents/12/tickets/reference-sources") == "admin"

@@ -97,6 +97,13 @@ class TicketSortResult(BaseModel):
     at: str
 
 
+class TicketReferenceSource(BaseModel):
+    kind: Literal["github"] = "github"
+    repo: str
+    path: str | None = None
+    label: str | None = None
+
+
 class TicketSettings(BaseModel):
     filter: str
     ignored_senders: list[str]
@@ -110,6 +117,7 @@ class TicketSettings(BaseModel):
     auto_draft_used: int = 0
     last_synced_at: str | None = None
     last_sort: TicketSortResult | None = None
+    reference_sources: list[TicketReferenceSource] = []
     chat_thread_id: int | None = None
 
 

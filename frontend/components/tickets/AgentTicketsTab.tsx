@@ -6,7 +6,7 @@ import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import {
   accountChoices, accountLabel, CUT_MARK, CUT_NOTE, draftSavedLine, messageShown, parseReceipts, type TicketReceipt, AUTO_DRAFT_LABEL, autoDraftText, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, gmailLevel, lastSyncedAt, parseTicketList,
-  parseTicketSettings, parseTicketSort, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
+  parseTicketSettings, parseTicketSort, REFERENCE_HELP, referenceSourcesText, referenceSourceText, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
   STATUS_LINE_MS, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
@@ -197,6 +197,10 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   // Settings autosave when they change.
   const allowSender = (sender: string) => act(`a${sender}`, async () => {
     const s = parseTicketSettings(await api.allowTicketSender(agentId, sender));
+    if (live.current && s) setSettings(s);
+  });
+  const removeSource = (repo: string, path: string | null) => act(`r${repo}|${path ?? ""}`, async () => {
+    const s = parseTicketSettings(await api.removeTicketReferenceSource(agentId, repo, path));
     if (live.current && s) setSettings(s);
   });
   const saveFilter = () => {
@@ -416,6 +420,20 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
                   <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void allowSender(sender)}>Stop ignoring</button></li>
               ))}
             </ul>
+          )}
+          {settings && (
+            <div className="space-y-1">
+              <p className="text-muted">{REFERENCE_HELP}</p>
+              <p className="text-muted" aria-live="polite">{referenceSourcesText(settings.reference_sources)}</p>
+              {settings.reference_sources.length > 0 && (
+                <ul className="space-y-1" aria-label="Reference sources">
+                  {settings.reference_sources.map((s) => (
+                    <li key={`${s.repo}|${s.path ?? ""}`} className="flex items-center justify-between gap-2"><span className="truncate">{referenceSourceText(s)}</span>
+                      <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void removeSource(s.repo, s.path)}>Remove</button></li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       </details>

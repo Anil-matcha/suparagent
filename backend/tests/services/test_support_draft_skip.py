@@ -291,7 +291,7 @@ def test_a_merge_ranks_skipped_like_resolved():
 def test_every_ticket_prompt_names_the_three_choices_and_never_resolves_without_the_owners_answer():
     from app.templates import catalog
     from app.services import memory_bridge
-    sample = type("T", (), {"id": 1, "account_id": "a", "thread_id": "t", "subject": "s", "status": "open"})()
+    sample = type("T", (), {"id": 1, "agent_id": 9001, "account_id": "a", "thread_id": "t", "subject": "s", "status": "open"})()
     for text in (memory_bridge.TICKET_NOTE, support_tickets.QUEUE_STARTER, support_tickets.starter_prompt(sample), str(catalog.__dict__ and open(catalog.__file__).read())):
         for choice in ("Resolve it now", "Wait for their reply", "Leave it open"):
             assert choice in text

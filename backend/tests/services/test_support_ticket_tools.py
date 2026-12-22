@@ -312,7 +312,7 @@ async def test_the_one_tickets_conversation_is_created_once_with_the_starter(wor
 
 
 def test_the_ticket_starter_states_the_ticket_id_and_account():
-    t = SimpleNamespace(id=42, account_id="ca_1", thread_id="th", subject="Hi", status="open")
+    t = SimpleNamespace(id=42, agent_id=9001, account_id="ca_1", thread_id="th", subject="Hi", status="open")
     text = support_tickets.starter_prompt(t)
     assert "ticket id: 42" in text and "ca_1" in text and "support_ticket_update" in text and "support_ticket_draft_reply" in text
     assert "gmail_create_draft_reply" not in text and "notes" in text and "memory files" in text

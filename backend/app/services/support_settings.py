@@ -19,6 +19,8 @@ AUTO_SORT_CAP_MAX = 500
 AUTO_DRAFT_CAP_DEFAULT = 10         # automatic drafts per day (UTC), per agent; automatic drafting itself is OFF until the owner turns it on
 AUTO_DRAFT_CAP_MAX = 100
 AUTO_SYNC_MINUTES = (0, 15, 30, 60, 240)   # 0 = off (the default); the owner's choice of "sync automatically"
+REFERENCE_MAX = 10                  # reference sources the owner may choose per agent
+_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$")
 _ADDR = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+$")
 
 
@@ -42,6 +44,91 @@ def check_filter(value: object) -> str | None:
         if depth < 0:
             return None
     return text if depth == 0 else None
+
+
+def check_reference(repo: object, path: object = None, label: object = None) -> dict | None:
+    """One reference source {kind:'github', repo:'owner/name', path?, label?}, or None when it is not acceptable: the repo must be
+    owner/name (a plain https://github.com/owner/name address is accepted), the path stays inside the repo (no '..', no
+    address, no credentials), the label is short plain text."""
+    if not isinstance(repo, str) or (path is not None and not isinstance(path, str)) or (label is not None and not isinstance(label, str)):
+        return None
+    name = repo.strip()
+    lower = name.lower()
+    if lower.startswith("https://github.com/"):
+        name = "/".join(name[len("https://github.com/"):].split("/")[:2]).removesuffix(".git")
+    elif "://" in name:
+        return None
+    if "@" in name or not _REPO.match(name) or any(part.strip(".") == "" for part in name.split("/")):
+        return None
+    folder = ""
+    if path:
+        folder = path.strip().strip("/")
+        if (len(folder) > 200 or "://" in folder or any(c in folder for c in "@?#\\") or any(ord(c) < 32 for c in folder)
+                or any(part in ("", ".", "..") for part in folder.split("/"))):
+            return None
+    text = " ".join(label.split())[:60] if isinstance(label, str) else ""
+    if any(ord(c) < 32 for c in (label or "")):
+        return None
+    entry = {"kind": "github", "repo": name}
+    if folder:
+        entry["path"] = folder
+    if text:
+        entry["label"] = text
+    return entry
+
+
+def _reference_key(entry: dict) -> tuple[str, str]:
+    return entry["repo"].lower(), entry.get("path", "")
+
+
+def _references(raw: object) -> list[dict]:
+    out, seen = [], set()
+    for item in raw if isinstance(raw, list) else []:
+        entry = check_reference(item.get("repo"), item.get("path"), item.get("label")) if isinstance(item, dict) and item.get("kind") == "github" else None
+        if entry is not None and _reference_key(entry) not in seen:
+            seen.add(_reference_key(entry))
+            out.append(entry)
+    return out[:REFERENCE_MAX]
+
+
+def reference_allows(sources: list[dict], owner: str, repo: str) -> bool:
+    """Is this repository one of the chosen reference sources (the folder is a hint for what to read, not enforced here)?"""
+    return f"{owner}/{repo}".lower() in {s["repo"].lower() for s in sources}
+
+
+def add_reference(agent_id: int, repo: object, path: object = None, label: object = None) -> tuple[dict | None, str | None]:
+    """(settings, None) after adding; (None, reason) when it is not valid, is already listed or the list is full."""
+    entry = check_reference(repo, path, label)
+    if entry is None:
+        return None, "That is not a valid source: use owner/name for the repository and a folder path without '..' or an address."
+    current = load(agent_id)
+    if _reference_key(entry) in {_reference_key(e) for e in current["reference_sources"]}:
+        return None, "That source is already in the list."
+    if len(current["reference_sources"]) >= REFERENCE_MAX:
+        return None, f"The list is full ({REFERENCE_MAX} sources): remove one first."
+    current["reference_sources"] = [*current["reference_sources"], entry]
+    _write(agent_id, current)
+    return current, None
+
+
+def remove_reference(agent_id: int, repo: object, path: object = None) -> tuple[dict | None, str | None]:
+    """(settings, None) after removing; (None, reason) when no such source is listed. With no path, every entry of that repo goes."""
+    entry = check_reference(repo, path)
+    if entry is None:
+        return None, "That is not a valid source."
+    current = load(agent_id)
+    keep = [e for e in current["reference_sources"]
+            if not (e["repo"].lower() == entry["repo"].lower() and (not path or e.get("path", "") == entry.get("path", "")))]
+    if len(keep) == len(current["reference_sources"]):
+        return None, "That source is not in the list."
+    current["reference_sources"] = keep
+    _write(agent_id, current)
+    return current, None
+
+
+def reference_text(sources: list[dict]) -> str:
+    """The list in one line for a note or starter, for example 'acme/docs (folder help/), acme/faq'."""
+    return ", ".join(s["repo"] + (f" (folder {s['path']}/)" if s.get("path") else "") for s in sources)
 
 
 def _today() -> str:
@@ -97,6 +184,7 @@ def load(agent_id: int) -> dict:
     automatic sync, or None), "auto_draft" (False unless the owner turned it on), "auto_draft_cap" and "auto_draft_used" (drafts per day, UTC),
     "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
     (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at, reason; or None),
+    "reference_sources" (up to 10 {kind: github, repo: owner/name, path?, label?} the owner chose for reference questions),
     "chat_thread_id" (the agent's one Tickets conversation, or None)}."""
     try:
         raw = json.loads(_path(agent_id).read_text(encoding="utf-8"))
@@ -117,6 +205,7 @@ def load(agent_id: int) -> dict:
             "auto_draft": raw.get("auto_draft") is True,
             "auto_draft_cap": _count(raw.get("auto_draft_cap"), AUTO_DRAFT_CAP_DEFAULT, 1, AUTO_DRAFT_CAP_MAX),
             "auto_draft_used": _count(raw.get("auto_draft_used"), 0, 0, 10**6) if used_today else 0,
+            "reference_sources": _references(raw.get("reference_sources")),
             "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort")),
             "chat_thread_id": raw["chat_thread_id"] if type(raw.get("chat_thread_id")) is int and raw["chat_thread_id"] > 0 else None}
 

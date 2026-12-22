@@ -6,7 +6,7 @@ import {
   parseTicketSync, parseTicketThread, plural, refreshedText, searchTickets, showTicketsTab, sortTickets, STATUS_LABEL, syncText,
   STATUS_HINT, ticketAgents, titleOf, visibleTickets,
   chipStatuses, relativeAge, syncedShort, contextPrefix, withContext, displayPrompt, examplePrompts, parseReceipts, freshReceipt, receiptText, undoResultText, chatLines,
-  EXAMPLES_QUEUE, EXAMPLES_TICKET,
+  EXAMPLES_QUEUE, EXAMPLES_TICKET, parseReferenceSources, referenceSourceText, referenceSourcesText, REFERENCE_HELP, REFERENCE_MAX,
 } from './support-tickets.ts';
 
 const ticket = (over = {}) => ({
@@ -140,7 +140,7 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, chat_thread_id: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], chat_thread_id: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -427,4 +427,23 @@ test('long messages fold with Show more and a cut message says so', () => {
   assert.equal(open.text, long.text);
   assert.equal(open.cut, true);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ sender: null, at: null, from_owner: false, text: 'z'.repeat(20000), truncated: true }] }).messages[0].text.length, 20000);
+});
+
+test('reference sources: only well-formed github entries, no duplicates, at most 10', () => {
+  const ok = { kind: 'github', repo: 'acme/docs', path: 'help', label: 'Help' };
+  assert.deepEqual(parseReferenceSources([ok, { ...ok }, { kind: 'github', repo: 'acme/docs' }, { kind: 'github', repo: 'bad' }, { kind: 'github', repo: 'a/b', path: '../x' },
+    { kind: 'web', repo: 'a/b' }, 'junk', null]),
+  [{ kind: 'github', repo: 'acme/docs', path: 'help', label: 'Help' }, { kind: 'github', repo: 'acme/docs', path: null, label: null }, { kind: 'github', repo: 'a/b', path: null, label: null }]);
+  assert.deepEqual(parseReferenceSources('x'), []);
+  assert.equal(parseReferenceSources(Array.from({ length: 15 }, (_, n) => ({ kind: 'github', repo: `a/r${n}` }))).length, REFERENCE_MAX);
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], reference_sources: [ok] }).reference_sources[0].repo, 'acme/docs');
+});
+
+test('reference source rows and the settings section text', () => {
+  assert.equal(referenceSourceText({ kind: 'github', repo: 'acme/docs', path: 'help', label: 'Help' }), 'Help · acme/docs · help/');
+  assert.equal(referenceSourceText({ kind: 'github', repo: 'acme/docs', path: null, label: null }), 'acme/docs');
+  assert.match(referenceSourcesText([]), /agent will ask you which one/);
+  assert.equal(referenceSourcesText([{ kind: 'github', repo: 'a/b', path: null, label: null }]), '1 of 10 reference sources chosen.');
+  assert.match(REFERENCE_HELP, /asks you first/);
+  assert.match(REFERENCE_HELP, /use acme\/docs as the reference/);
 });
