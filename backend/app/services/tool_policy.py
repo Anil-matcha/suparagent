@@ -142,6 +142,10 @@ def _full_access(tool, run, arguments):
     return None
 
 
+AUTO_DRAFT_TOOLS = ('mcp__memory__support_ticket_draft_reply', 'mcp__memory__support_ticket_read_thread', 'mcp__memory__support_tickets_list',
+                    'mcp__memory__knowledge_list', 'mcp__memory__knowledge_read')
+
+
 def automatic(tool, mode, run, arguments):
     if getattr(run.ctx, "media_review_only", False):
         return "denied", "media_review_only"
@@ -152,6 +156,9 @@ def automatic(tool, mode, run, arguments):
     scope = getattr(run, "tool_scope", None)
     if scope is not None and not tool_scope_svc.tool_allowed(scope, qualify_tool_name(tool, arguments)):
         return "denied", "tool_scope_denied"
+    if getattr(run, 'auto_draft', None) is not None and tool not in AUTO_DRAFT_TOOLS:
+        # The automatic draft run (support_autodraft.py) may only read, list, look in the knowledge base and save drafts.
+        return 'denied', 'auto_draft_scope'
     if tool.startswith('mcp__pages__'):
         # Only renders a sandboxed page in the chat (pages_bridge.py); never in a draft-only run (refused above).
         return ('allowed', 'pages_show') if tool in ('mcp__pages__show_page', 'mcp__pages__update_page') else ('denied', 'unknown_pages_tool')
@@ -196,7 +203,16 @@ def automatic(tool, mode, run, arguments):
             # (an unattended sort run is denied at once; a saved rule never applies). A plan changes nothing.
             if mode == 'plan':
                 return 'denied', 'plan_mode'
+            if getattr(run, 'auto_draft', None) is not None:
+                # The owner switched automatic drafts on: that is the approval (support_autodraft.py); the server still checks the ticket, the cap and the entry.
+                return 'allowed', 'auto_draft_owner_switch'
             return ('allowed', 'outbound_policy_allow') if getattr(run, 'outbound_policy', 'ask') == 'allow' else None
+        if tool == 'mcp__memory__support_request_setting':
+            # Only shows a card; the owner's own click on it changes the setting (setting_request.py), so no approval card of its own. A plan changes nothing.
+            return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_setting_request')
+        if tool == 'mcp__memory__support_knowledge_save':
+            # Saves nothing until the owner said yes in a later message (support_knowledge.py checks that on the server); readable by this agent only.
+            return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_knowledge_save')
         if tool == 'mcp__memory__support_tickets_sync':
             # A read-only Gmail sync plus the local sort run; nothing is sent or changed in Gmail. A plan changes nothing.
             return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')

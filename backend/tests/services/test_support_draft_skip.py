@@ -168,7 +168,7 @@ def test_the_policy_needs_the_owners_card_for_a_draft_and_refuses_it_in_plan_mod
 def test_the_draft_tool_is_listed_pinned_and_described_for_a_missing_draft():
     listed = {t["name"]: t for t in memory_mcp_server.TOOLS}
     spec = listed[tools.DRAFT]
-    assert set(spec["inputSchema"]["properties"]) == {"ticket_id", "body"} and spec["inputSchema"]["required"] == ["ticket_id", "body"]
+    assert set(spec["inputSchema"]["properties"]) == {"ticket_id", "body", "knowledge_id"} and spec["inputSchema"]["required"] == ["ticket_id", "body"]
     assert spec["inputSchema"]["properties"]["body"]["maxLength"] == 4000 and spec["inputSchema"]["additionalProperties"] is False
     assert tools.DRAFT in memory_bridge.TOOLS and memory_bridge.is_memory_call(server="memory", tool=tools.DRAFT)
     assert memory_bridge.is_memory_call(title="support_ticket_draft_reply (memory MCP Server)", raw={"ticket_id": 1, "body": "x"})

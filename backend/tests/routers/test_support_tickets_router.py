@@ -142,3 +142,15 @@ async def test_settings_show_the_new_defaults_and_the_auto_sync_route_validates_
     off = (await client.put(f"{base}/auto-sort", json={"enabled": False})).json()
     assert off["auto_sort"] is False
     assert (await client.put(f"{base}/auto-sync", json={"minutes": 30})).json()["auto_sort"] is False   # the explicit choice is kept
+
+
+async def test_automatic_drafts_are_off_by_default_and_the_owner_switch_and_cap_are_validated(client):
+    agent = await made(client)
+    base = f"/api/v1/agents/{agent['id']}/tickets"
+    shown = (await client.get(f"{base}/settings")).json()
+    assert shown["auto_draft"] is False and shown["auto_draft_cap"] == 10 and shown["auto_draft_used"] == 0
+    on = (await client.put(f"{base}/auto-draft", json={"enabled": True, "daily_cap": 3})).json()
+    assert on["auto_draft"] is True and on["auto_draft_cap"] == 3
+    assert (await client.put(f"{base}/auto-draft", json={"enabled": True, "daily_cap": 0})).status_code == 422
+    assert (await client.put(f"{base}/auto-draft", json={"enabled": False})).json()["auto_draft"] is False
+    assert (await client.put("/api/v1/agents/987654/tickets/auto-draft", json={"enabled": True})).status_code == 404
