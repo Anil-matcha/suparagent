@@ -19,8 +19,8 @@ class Meeting(Base):
             "uq_meeting_one_active_per_agent",
             "owner_id", "agent_id",
             unique=True,
-            sqlite_where=text("state IN ('queued', 'joining', 'waiting', 'live')"),
-            postgresql_where=text("state IN ('queued', 'joining', 'waiting', 'live')"),
+            sqlite_where=text("state IN ('queued', 'joining', 'authenticating', 'waiting', 'live')"),
+            postgresql_where=text("state IN ('queued', 'joining', 'authenticating', 'waiting', 'live')"),
         ),
     )
 

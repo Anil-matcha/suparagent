@@ -38,6 +38,8 @@ async def request_meeting(thread_id: int, payload: MeetingJoinRequest, rt: Threa
     problem = meeting_runtime.ready_problem()
     if problem:
         raise HTTPException(status_code=503, detail=problem)
+    if (payload.reply_name or "").strip() and not meeting_runtime.replies_supported(rt, thread.provider):
+        raise HTTPException(status_code=409, detail="Replies in meeting chat are not available with this engine. Turn them off to take notes.")
     try:
         async with rt.session() as db:
             row = await meeting_store.create(

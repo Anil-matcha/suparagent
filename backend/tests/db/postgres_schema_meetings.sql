@@ -30,4 +30,4 @@ CREATE INDEX ix_meeting_owner_state_join_at ON meeting (owner_id, state, join_at
 
 CREATE INDEX ix_meeting_owner_thread_created ON meeting (owner_id, thread_id, created_at);
 
-CREATE UNIQUE INDEX uq_meeting_one_active_per_agent ON meeting (owner_id, agent_id) WHERE state IN ('queued', 'joining', 'waiting', 'live');
+CREATE UNIQUE INDEX uq_meeting_one_active_per_agent ON meeting (owner_id, agent_id) WHERE state IN ('queued', 'joining', 'authenticating', 'waiting', 'live');

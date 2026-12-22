@@ -9,6 +9,9 @@ import pytest
 from app.meetings import runtime, speech
 from app.routers.meetings import _response
 from app.services import meeting_store
+from app.services.claude_adapter import ClaudeAdapter
+from app.services.engine_registry import capabilities_of
+from app.services.provider_adapter import TurnContext
 
 
 @pytest.mark.asyncio
@@ -102,3 +105,33 @@ async def test_stop_returns_without_waiting_for_worker_and_retry_is_safe(db_sess
     assert stop.is_set()
     await meeting_store.transition(db_session, "owner", row.id, "ended")
     assert not _response(await runtime.cancel(None, row)).stopping
+
+
+@pytest.mark.asyncio
+async def test_a_meeting_turn_gets_no_claude_tools_even_with_local_tools_on(monkeypatch):
+    adapter = ClaudeAdapter()
+    seen = {}
+
+    async def attempt(ctx, sink, gate, *, resume, tools, host_tools):
+        seen.update(tools=tools, host_tools=host_tools)
+        return SimpleNamespace(already_in_use=False, resume=resume)
+
+    monkeypatch.setattr(adapter, "_attempt", attempt)
+    monkeypatch.setattr(adapter, "_outcome", lambda ctx, attempt, *, tools: None)
+    ctx = TurnContext(
+        thread_id=1, turn_id=1, prompt="p", workspace=None, model=None, provider_session_id="s",
+        provider_state=None, resume=False, history=AsyncMock(), media_review_only=True, no_tools=True,
+    )
+    ctx.team = object()  # would otherwise turn the host tools on
+    await adapter.run_turn(ctx, None, None)
+    assert seen == {"tools": False, "host_tools": False}
+
+
+def test_meeting_chat_replies_only_on_engines_that_can_run_without_tools():
+    claude = ClaudeAdapter()
+    assert capabilities_of(claude).tools
+    with_tools = SimpleNamespace(capabilities=capabilities_of(claude))
+    rt = SimpleNamespace(adapters={"claude": claude, "codex": with_tools})
+    assert runtime.replies_supported(rt, "claude")
+    assert not runtime.replies_supported(rt, "codex")
+    assert not runtime.replies_supported(rt, "missing")

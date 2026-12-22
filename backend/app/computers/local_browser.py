@@ -41,6 +41,8 @@ MEETING_AUDIO_BROWSER_FLAGS = ("--autoplay-policy=no-user-gesture-required",)
 CDP_FILES = (CDP_FILE, UI_CDP_FILE)
 # Only these reach Chromium: it never needs the app's secrets (API keys, tokens) from the server's environment.
 CHROME_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"})
+# A Chromium with a window on Linux also needs to know which X display to open it on.
+CHROME_LINUX_ENV_KEYS = frozenset({"DISPLAY", "XAUTHORITY"})
 CHROME_WIN_ENV_KEYS = frozenset({"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "PROGRAMDATA"})
 CHROME_NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")
 START_SECONDS = 20
@@ -205,6 +207,7 @@ class LocalBrowser:
         })
         if self.proxy_server:
             env["OD_BROWSER_PROXY"] = self.proxy_server
+        # Kept so a broker that dies at start can say why. It goes away with the runtime folder.
         with open(self.runtime / "broker.log", "wb") as log:
             self.process = self.popen(
                 [sys.executable, str(broker), "--serve"], env=env, cwd=str(self.runtime),
@@ -229,11 +232,12 @@ class LocalBrowser:
         raise LocalBrowserError("The browser broker did not start.")
 
     def _last_error(self) -> str:
+        """The last line the broker wrote to its error stream (a Python error names itself there)."""
         try:
             lines = (self.runtime / "broker.log").read_bytes()[-2000:].decode("utf-8", "replace").strip().splitlines()
         except OSError:
             return ""
-        return lines[-1] if lines else ""
+        return lines[-1][:200] if lines else ""
 
     def _publish_port(self) -> None:
         """Tell the app which loopback port Chromium listens on, so the person can watch and take over.
@@ -435,7 +439,7 @@ _UI_GATE = _UiGate()
 
 
 def chrome_env() -> dict[str, str]:
-    keys = CHROME_ENV_KEYS | (CHROME_WIN_ENV_KEYS if sys.platform == "win32" else frozenset())
+    keys = CHROME_ENV_KEYS | {"win32": CHROME_WIN_ENV_KEYS, "linux": CHROME_LINUX_ENV_KEYS}.get(sys.platform, frozenset())
     return engine_processes.mark({k: v for k, v in os.environ.items() if k.upper() in keys or k in keys})
 
 
@@ -582,7 +586,7 @@ def _ensure_locked(
         # systems launch a normal Chrome window so users can authenticate in
         # the persistent Browser workspace; the embedded viewer still talks
         # to it over CDP. Keep headless mode for display-less Linux servers.
-        if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        if sys.platform == "linux" and not os.environ.get("DISPLAY"):
             args.append("--headless=new")
         if not sandbox_usable():
             args.append("--no-sandbox")

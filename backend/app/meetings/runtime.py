@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.meetings import speech
 from app.services import local_whisper, meeting_store, thread_store
+from app.services.engine_registry import capabilities_of
 from app.services.thread_runtime import ThreadRuntime
 from app.services.workspaces import require_workspace
 
@@ -44,6 +45,13 @@ def ready_problem() -> str | None:
     return None
 
 
+def replies_supported(rt: ThreadRuntime, engine: str) -> bool:
+    """Chat replies go back to everyone in the call, so only an engine that can run with no tools
+    at all may write them. Codex keeps a read-only shell even then."""
+    adapter = rt.adapters.get(engine)
+    return adapter is not None and (engine == "claude" or not capabilities_of(adapter).tools)
+
+
 def _spawn(tasks: dict, meeting_id: str, operation, *args) -> None:
     if meeting_id not in tasks:
         task = asyncio.create_task(operation(*args))
@@ -66,7 +74,8 @@ async def recover(rt: ThreadRuntime) -> None:
             else:
                 start(rt, row.id)
         elif row.state in meeting_store.ACTIVE_STATES and row.id not in _tasks:
-            await _transition(rt, row.id, "failed", {"failure": "The meeting assistant stopped before finishing."},
+            await _transition(rt, row.id, "failed", {"failure": "The meeting assistant stopped before finishing.",
+                                                     "recap_status": "pending" if row.events else None},
                               stale_before=now - meeting_store.LEASE)
         elif row.recap_status in ("pending", "running"):
             _spawn(_recaps, row.id, _recap, rt, row.id)
@@ -331,7 +340,7 @@ async def _turn(rt, thread_id, prompt, deadline, turn_id=None, save_id=None):
         try:
             turn = await rt.send_turn(thread_id, prompt, internal=True, configuration_allowed=False,
                                       works_on_override="off", builtin_apps_off=True, no_approval_cards=True,
-                                      media_review_only=True)
+                                      no_tools=True)
         except thread_store.ThreadBusy:
             await asyncio.sleep(3)
         else:
@@ -352,6 +361,10 @@ async def _turn(rt, thread_id, prompt, deadline, turn_id=None, save_id=None):
 async def _replies(rt, meeting, proc, mentions, recent, stop):
     while not stop.is_set():
         at, question = await mentions.get()
+        async with rt.session() as db:
+            thread = await thread_store.get_thread(db, meeting.thread_id)
+        if thread is None or not replies_supported(rt, thread.provider):
+            continue
         age = (datetime.now(UTC) - datetime.fromisoformat(at)).total_seconds()
         if age >= 600:
             continue
