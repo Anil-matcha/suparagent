@@ -115,6 +115,9 @@ class TicketSettings(BaseModel):
     auto_draft: bool = False
     auto_draft_cap: int = 10
     auto_draft_used: int = 0
+    suggest_replies: Literal["on_open", "on_sort", "off"] = "on_open"
+    suggest_cap: int = 20
+    suggest_used: int = 0
     last_synced_at: str | None = None
     last_sort: TicketSortResult | None = None
     reference_sources: list[TicketReferenceSource] = []
@@ -186,3 +189,26 @@ class TicketReceipts(BaseModel):
 class TicketUndone(BaseModel):
     restored: int
     skipped: list[dict]
+
+
+class TicketSuggestRepliesRequest(BaseModel):
+    mode: Literal["on_open", "on_sort", "off"]
+    daily_cap: int | None = Field(default=None, ge=1, le=100)
+
+
+class TicketSuggestionSource(BaseModel):
+    kind: Literal["knowledge", "reference", "thread"]
+    ref: str
+
+
+class TicketSuggestion(BaseModel):
+    state: Literal["none", "ready", "working", "failed", "dismissed"]
+    text: str = ""
+    sources: list[TicketSuggestionSource] = []
+    gaps: list[str] = []
+    generated_at: str | None = None
+    based_on_customer_at: str | None = None
+    edits_count: int = 0
+    stale: bool = False        # the customer wrote after the suggestion was based on the thread
+    reason: str | None = None  # why nothing was started: off, not_eligible, limit, failed
+    busy: bool = False         # another ticket of this agent is being worked on: ask again shortly

@@ -40,3 +40,32 @@ def refusal(tool: str, arguments: object, agent_id: int | None) -> str | None:
     if isinstance(owner, str) and isinstance(repo, str) and support_settings.reference_allows(sources, owner, repo):
         return None
     return MESSAGE
+
+
+SUGGEST_MEMORY_TOOLS = ("mcp__memory__support_ticket_suggest_reply", "mcp__memory__support_ticket_read_thread", "mcp__memory__support_tickets_list",
+                        "mcp__memory__knowledge_list", "mcp__memory__knowledge_read")
+SUGGEST_GITHUB_READ = ("github_get_file",)   # reading one file or listing one folder of a chosen repository
+SUGGEST_SCOPE = ("This run only prepares a suggested reply: it may read the thread, the saved answers and files of the owner's chosen reference "
+                 "repositories, and store the suggestion. The call was not made; do not retry it, and do not ask the owner anything.")
+SUGGEST_NO_SOURCE = ("The owner has not chosen a reference source, so GitHub is not read in this run. Do not retry; add the gap 'no reference source chosen' "
+                     "to the suggestion and carry on with the saved answers and the thread.")
+
+
+def suggest_refusal(tool: str, arguments: object, agent_id: int | None) -> str | None:
+    """The suggested-reply run (support_suggestions.py): None when the call may go on, else why not. The ticket and knowledge tools are fine; GitHub only
+    through a plain file read of a repository in the owner's list (none listed: no GitHub at all, not even the repository list); nothing else."""
+    if tool in SUGGEST_MEMORY_TOOLS:
+        return None
+    if not tool.startswith(PREFIX) or agent_id is None:
+        return SUGGEST_SCOPE
+    name = tool.removeprefix(PREFIX)
+    if name not in SUGGEST_GITHUB_READ:
+        return SUGGEST_SCOPE
+    sources = support_settings.load(agent_id)["reference_sources"]
+    if not sources:
+        return SUGGEST_NO_SOURCE
+    args = arguments if isinstance(arguments, dict) else {}
+    owner, repo = args.get("owner"), args.get("repo")
+    if isinstance(owner, str) and isinstance(repo, str) and support_settings.reference_allows(sources, owner, repo):
+        return None
+    return SUGGEST_SCOPE + " That repository is not one of the owner's reference sources."

@@ -195,7 +195,7 @@ def test_the_new_tools_are_listed_have_strict_schemas_and_the_policy_allows_them
     listed = {t["name"]: t for t in memory_mcp_server.TOOLS}
     for name in (tools.READ_THREAD, tools.SYNC, tools.SETTINGS):
         assert name in listed and name in memory_bridge.TOOLS and listed[name]["inputSchema"]["additionalProperties"] is False
-    assert set(listed[tools.SETTINGS]["inputSchema"]["properties"]) == {"auto_sync", "auto_sort", "auto_sort_cap", "auto_draft", "auto_draft_cap", "reference_action", "reference_repo", "reference_path", "reference_label"}
+    assert set(listed[tools.SETTINGS]["inputSchema"]["properties"]) == {"auto_sync", "auto_sort", "auto_sort_cap", "auto_draft", "auto_draft_cap", "suggest_replies", "suggest_cap", "reference_action", "reference_repo", "reference_path", "reference_label"}
     assert listed[tools.SETTINGS]["inputSchema"]["properties"]["auto_sync"]["enum"] == [0, 15, 30, 60, 240]
     assert listed[tools.SYNC]["inputSchema"]["properties"] == {}
     from app.services.support_settings import AUTO_SYNC_MINUTES, AUTO_SORT_CAP_MAX

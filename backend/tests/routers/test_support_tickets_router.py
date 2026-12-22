@@ -181,3 +181,58 @@ async def test_reference_sources_are_listed_with_the_settings_and_removed_by_an_
     assert [s["repo"] for s in support_settings.load(agent["id"])["reference_sources"]] == ["acme/faq"]
     from app.auth.policy import required_scope
     assert required_scope("DELETE", "/agents/12/tickets/reference-sources") == "admin"
+
+
+# -- suggested replies ---------------------------------------------------------------------------------------------------
+
+SUGGESTION_SHAPE = {"state", "text", "sources", "gaps", "generated_at", "based_on_customer_at", "edits_count", "stale", "reason", "busy"}
+
+
+async def test_the_suggestion_routes_start_once_read_dismiss_and_respect_the_setting(client, sessions, owner, rt, monkeypatch):
+    from app.services import support_suggestions
+    sent = []
+
+    async def fake_send(thread_id, prompt, **kw):
+        sent.append(kw)
+
+    async def never_idle(rt_, thread_id):
+        return None
+    monkeypatch.setattr(rt, "send_turn", fake_send)
+    monkeypatch.setattr(support_suggestions.support_tickets, "_wait_idle", never_idle)
+    agent = await made(client)
+    await give_gmail(sessions, agent["id"])
+    ticket = await seed(sessions, agent["id"], owner, "t1")
+    base = f"/api/v1/agents/{agent['id']}/tickets/{ticket}/suggestion"
+    empty = await client.get(base)
+    assert empty.status_code == 200 and set(empty.json()) == SUGGESTION_SHAPE and empty.json()["state"] == "none"
+    started = await client.post(base)
+    assert started.status_code == 200 and started.json()["state"] in ("working", "failed") and len(sent) == 1
+    assert sent[0]["suggest_run"] == {"tickets": [ticket]} and sent[0]["no_approval_cards"] is True and sent[0]["tickets_only"] is True
+    await support_suggestions.finished(agent["id"])
+    support_suggestions.put(agent["id"], ticket, {"text": "Hello", "sources": [{"kind": "thread", "ref": "thread"}], "gaps": ["x"], "generated_at": "2026-01-01T00:00:00+00:00",
+                                                  "based_on_customer_at": "2099-01-01T00:00:00+00:00", "state": "ready", "edits_count": 2})
+    ready = (await client.post(base)).json()
+    assert ready["state"] == "ready" and ready["text"] == "Hello" and ready["edits_count"] == 2 and len(sent) == 1   # idempotent: nothing new started
+    assert (await client.get(base)).json()["sources"] == [{"kind": "thread", "ref": "thread"}]
+    assert (await client.post(base + "/dismiss")).json()["state"] == "dismissed"
+    off = await client.put(f"/api/v1/agents/{agent['id']}/tickets/suggest-replies", json={"mode": "off", "daily_cap": 7})
+    assert off.json()["suggest_replies"] == "off" and off.json()["suggest_cap"] == 7 and off.json()["suggest_used"] == 1
+    assert (await client.post(base)).json()["reason"] == "off"
+    assert (await client.put(f"/api/v1/agents/{agent['id']}/tickets/suggest-replies", json={"mode": "sometimes"})).status_code == 422
+    assert (await client.get(f"/api/v1/agents/{agent['id']}/tickets/settings")).json()["suggest_replies"] == "off"
+
+
+async def test_the_suggestion_routes_404_for_unknown_agents_and_tickets_and_skip_tickets_that_need_nothing(client, sessions, owner, rt, monkeypatch):
+    async def fake_send(thread_id, prompt, **kw):
+        raise AssertionError("no run may start")
+    monkeypatch.setattr(rt, "send_turn", fake_send)
+    assert (await client.get("/api/v1/agents/987654/tickets/1/suggestion")).status_code == 404
+    agent = await made(client)
+    await give_gmail(sessions, agent["id"])
+    for call in (client.get, client.post):
+        assert (await call(f"/api/v1/agents/{agent['id']}/tickets/12345/suggestion")).status_code == 404
+    assert (await client.post(f"/api/v1/agents/{agent['id']}/tickets/12345/suggestion/dismiss")).status_code == 404
+    for status in ("waiting", "resolved", "ignored", "skipped", "review"):
+        ticket = await seed(sessions, agent["id"], owner, "t-" + status, status)
+        out = (await client.post(f"/api/v1/agents/{agent['id']}/tickets/{ticket}/suggestion")).json()
+        assert out["state"] == "none" and out["reason"] == "not_eligible", status

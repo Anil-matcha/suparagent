@@ -18,6 +18,9 @@ AUTO_SORT_CAP_DEFAULT = 50          # threads the worker may sort by itself per 
 AUTO_SORT_CAP_MAX = 500
 AUTO_DRAFT_CAP_DEFAULT = 10         # automatic drafts per day (UTC), per agent; automatic drafting itself is OFF until the owner turns it on
 AUTO_DRAFT_CAP_MAX = 100
+SUGGEST_MODES = ("on_open", "on_sort", "off")   # when a suggested reply is prepared (services/support_suggestions.py)
+SUGGEST_CAP_DEFAULT = 20            # suggested replies prepared per day (UTC), per agent
+SUGGEST_CAP_MAX = 100
 AUTO_SYNC_MINUTES = (0, 15, 30, 60, 240)   # 0 = off (the default); the owner's choice of "sync automatically"
 REFERENCE_MAX = 10                  # reference sources the owner may choose per agent
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$")
@@ -182,6 +185,7 @@ def load(agent_id: int) -> dict:
     "auto_sort_cap" (threads per day), "auto_sort_used" (threads sorted automatically today, UTC), "auto_sync" (minutes
     between automatic syncs: 0 off (default), 15, 30, 60 or 240), "next_sync_at" (ISO time the scheduler planned the next
     automatic sync, or None), "auto_draft" (False unless the owner turned it on), "auto_draft_cap" and "auto_draft_used" (drafts per day, UTC),
+    "suggest_replies" (on_open (default) | on_sort | off: when a suggested reply is prepared), "suggest_cap" and "suggest_used" (per day, UTC),
     "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
     (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at, reason; or None),
     "reference_sources" (up to 10 {kind: github, repo: owner/name, path?, label?} the owner chose for reference questions),
@@ -205,6 +209,9 @@ def load(agent_id: int) -> dict:
             "auto_draft": raw.get("auto_draft") is True,
             "auto_draft_cap": _count(raw.get("auto_draft_cap"), AUTO_DRAFT_CAP_DEFAULT, 1, AUTO_DRAFT_CAP_MAX),
             "auto_draft_used": _count(raw.get("auto_draft_used"), 0, 0, 10**6) if used_today else 0,
+            "suggest_replies": raw["suggest_replies"] if raw.get("suggest_replies") in SUGGEST_MODES else "on_open",
+            "suggest_cap": _count(raw.get("suggest_cap"), SUGGEST_CAP_DEFAULT, 1, SUGGEST_CAP_MAX),
+            "suggest_used": _count(raw.get("suggest_used"), 0, 0, 10**6) if used_today else 0,
             "reference_sources": _references(raw.get("reference_sources")),
             "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort")),
             "chat_thread_id": raw["chat_thread_id"] if type(raw.get("chat_thread_id")) is int and raw["chat_thread_id"] > 0 else None}
@@ -271,6 +278,26 @@ def set_auto_draft(agent_id: int, enabled: bool, cap: int | None = None) -> dict
     current["auto_draft"] = bool(enabled)
     if cap is not None:
         current["auto_draft_cap"] = _count(cap, current["auto_draft_cap"], 1, AUTO_DRAFT_CAP_MAX)
+    _write(agent_id, current)
+    return current
+
+
+def set_suggest_replies(agent_id: int, mode: str, cap: int | None = None) -> dict:
+    """When a suggested reply is prepared (on_open | on_sort | off) and the daily cap (1 to 100). Keeps today's count."""
+    if mode not in SUGGEST_MODES:
+        raise ValueError("not an allowed mode")
+    current = load(agent_id)
+    current["suggest_replies"] = mode
+    if cap is not None:
+        current["suggest_cap"] = _count(cap, current["suggest_cap"], 1, SUGGEST_CAP_MAX)
+    _write(agent_id, current)
+    return current
+
+
+def add_suggested(agent_id: int, count: int = 1) -> dict:
+    """Count suggested replies the engine was asked to prepare today (counted when a run starts, so a failed run still counts)."""
+    current = load(agent_id)
+    current["suggest_used"] = current["suggest_used"] + max(0, count)
     _write(agent_id, current)
     return current
 

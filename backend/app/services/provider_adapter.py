@@ -45,6 +45,10 @@ DENY_BY_SOURCE = {
         "another repository: ask the owner ONE short question, listing the repositories from github_list_my_repositories (at most 8) as "
         "numbered options, and wait for their answer."
     ),
+    "suggest_scope": (
+        "This run only prepares a suggested reply, so the call was not made. Do not retry it and do not ask the owner anything: use the thread, the saved "
+        "answers and the owner's chosen reference sources, and put anything you could not find in the suggestion's gaps."
+    ),
     "resource_not_assigned": (
         "This mailbox or number is not assigned to this agent, so the call was not made. "
         "Use only the inbox or number you were given; do not ask the user about it."

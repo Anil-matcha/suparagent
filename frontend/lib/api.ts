@@ -1587,6 +1587,13 @@ export const api = {
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sort`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
   setTicketAutoDraft: (agentId: number, enabled: boolean, dailyCap?: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-draft`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
+  setTicketSuggestReplies: (agentId: number, mode: "on_open" | "on_sort" | "off", dailyCap?: number) =>
+    request<TicketSettings>(`/agents/${agentId}/tickets/suggest-replies`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { mode } : { mode, daily_cap: dailyCap }) }),
+  // The suggested reply of a ticket (the agent writes it; nothing is sent). POST starts it when there is none (idempotent; `force` is "Try again"), GET reads it.
+  startTicketSuggestion: (agentId: number, ticketId: number, force = false) =>
+    request<unknown>(`/agents/${agentId}/tickets/${ticketId}/suggestion${force ? "?force=true" : ""}`, { method: "POST" }),
+  getTicketSuggestion: (agentId: number, ticketId: number) => request<unknown>(`/agents/${agentId}/tickets/${ticketId}/suggestion`),
+  dismissTicketSuggestion: (agentId: number, ticketId: number) => request<unknown>(`/agents/${agentId}/tickets/${ticketId}/suggestion/dismiss`, { method: "POST" }),
   // The owner's click on the "Allow drafts" card: raises this agent's Gmail level to read and change, nothing else.
   allowGmailDrafts: (agentId: number) => request<Agent>(`/agents/${agentId}/gmail-drafts`, { method: "POST" }),
   setTicketAutoSync: (agentId: number, minutes: number) =>

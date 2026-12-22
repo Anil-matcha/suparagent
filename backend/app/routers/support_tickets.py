@@ -15,6 +15,8 @@ DELETE /api/v1/agents/{id}/tickets/reference-sources?repo=&path=  remove a refer
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
 PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new tickets automatically' (on by default) and its daily cap
 PUT  /api/v1/agents/{id}/tickets/auto-draft              'Save a draft reply when a new ticket closely matches a saved answer' (off by default) and its daily cap
+PUT  /api/v1/agents/{id}/tickets/suggest-replies         when a suggested reply is prepared: on_open (default), on_sort or off, and its daily cap
+POST /api/v1/agents/{id}/tickets/{ticket}/suggestion      start preparing a suggested reply (idempotent; one run at a time per agent); GET reads it; POST .../dismiss hides it
 PUT  /api/v1/agents/{id}/tickets/auto-sync               'Sync automatically' every 0 (off, default), 15, 30, 60 or 240 minutes, while the app is open
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
@@ -32,8 +34,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth.middleware import principal_of
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoDraftRequest, TicketAutoSortRequest, TicketAutoSyncRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
-from app.services import support_auto, support_ticket_tools, support_tickets
+from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoDraftRequest, TicketAutoSortRequest, TicketAutoSyncRequest, TicketSettings, TicketSort, TicketSuggestion, TicketSuggestRepliesRequest, TicketStatusRequest, TicketSync, TicketThread
+from app.services import support_auto, support_suggestions, support_ticket_tools, support_tickets
 from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
 from app.services.thread_runtime import ThreadRuntime
@@ -143,6 +145,39 @@ async def put_auto_draft(agent_id: int, body: TicketAutoDraftRequest, request: R
     found = await support_tickets.set_auto_draft(rt, agent_id, body.enabled, body.daily_cap)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.put("/{agent_id}/tickets/suggest-replies", response_model=TicketSettings)
+async def put_suggest_replies(agent_id: int, body: TicketSuggestRepliesRequest, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_tickets.set_suggest_replies(rt, agent_id, body.mode, body.daily_cap)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.post("/{agent_id}/tickets/{ticket_id}/suggestion", response_model=TicketSuggestion)
+async def start_ticket_suggestion(agent_id: int, ticket_id: int, force: bool = Query(False), rt: ThreadRuntime = Depends(get_runtime)):
+    """Prepare a suggested reply for this ticket if there is none (or the customer wrote since). Idempotent. Never sends or saves anything in Gmail."""
+    found = await support_suggestions.request(rt, agent_id, ticket_id, force=force)
+    if found is None:
+        raise _missing()
+    return found
+
+
+@router.get("/{agent_id}/tickets/{ticket_id}/suggestion", response_model=TicketSuggestion)
+async def get_ticket_suggestion(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_suggestions.current(rt, agent_id, ticket_id)
+    if found is None:
+        raise _missing()
+    return found
+
+
+@router.post("/{agent_id}/tickets/{ticket_id}/suggestion/dismiss", response_model=TicketSuggestion)
+async def dismiss_ticket_suggestion(agent_id: int, ticket_id: int, rt: ThreadRuntime = Depends(get_runtime)):
+    found = await support_suggestions.dismiss(rt, agent_id, ticket_id)
+    if found is None:
+        raise _missing()
     return found
 
 

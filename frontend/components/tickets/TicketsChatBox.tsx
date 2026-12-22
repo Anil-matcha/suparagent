@@ -8,7 +8,7 @@ import { chatRouteHref } from "@/lib/panel";
 import { GmailDraftsCard } from "@/components/chat/GmailDraftsCard";
 import { draftsRequestOf, type DraftsRequest } from "@/lib/gmail-drafts";
 import {
-  AFTER_DRAFT_LEAVE, afterDraftChips, afterDraftKey, afterDraftMessage, ALLOW_DRAFTS_CHIP, chatLines, draftedTicketOf, type DraftSeen, type TicketStatus, chipMessage, draftsAllowed, examplePrompts, type GmailLevel, freshReceipt, parseReceipts, parseTicketChat, receiptText, undoResultText, withContext,
+  AFTER_DRAFT_LEAVE, afterDraftChips, approvalPreview, approvalTitle, boxStatusLine, pendingApprovalOf, type PendingApproval, afterDraftKey, afterDraftMessage, ALLOW_DRAFTS_CHIP, chatLines, draftedTicketOf, type DraftSeen, type TicketStatus, chipMessage, draftsAllowed, examplePrompts, type GmailLevel, freshReceipt, parseReceipts, parseTicketChat, receiptText, undoResultText, withContext,
   type TicketReceipt,
 } from "@/lib/support-tickets";
 
@@ -18,8 +18,12 @@ type Context = { id: number; subject: string | null; status: TicketStatus; accou
 // The chat box of the Tickets tab. Every ticket action is a message to the agent's one Tickets conversation: the agent changes
 // tickets with its own tools, and this shows its last few messages and, after a change, a receipt line with Undo. The full chat
 // view (streaming, tool cards) is not embedded in this narrow drawer; "Open full chat" goes to it.
-export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, context, onThread, onChanged }: {
+export type BoxCommand = { seq: number; kind: "send" | "allow-drafts"; message?: string } | null;
+
+export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, context, onThread, onChanged, command = null, onBusy, onDraftsAllowed }: {
   agentId: number; agentName: string; gmailLevel: GmailLevel | null; threadId: number | null; context: Context; onThread: (id: number) => void; onChanged: () => void;
+  // A message or the Allow-drafts card asked for by the ticket view (the suggested reply's buttons); `seq` makes each one new.
+  command?: BoxCommand; onBusy?: (busy: boolean) => void; onDraftsAllowed?: () => void;
 }) {
   const [text, setText] = useState("");
   const [turns, setTurns] = useState<ThreadTurn[]>([]);
@@ -33,6 +37,13 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
   const level: GmailLevel | null = allowedNow ? "write" : gmailLevel;
   const [request, setRequest] = useState<DraftsRequest | null>(null);
   const [chipPanel, setChipPanel] = useState(false);
+  const [panelFromChip, setPanelFromChip] = useState(true);
+  // The approval the agent waits for in this conversation (read from its stored events), the ids already answered here, and its text's expansion.
+  const [pending, setPending] = useState<PendingApproval | null>(null);
+  const [answered, setAnswered] = useState<string[]>([]);
+  const [answering, setAnswering] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   // The newest turn's saved draft (from the stored events), the after-draft chips' dismissal, and the open ticket's folded recent turns.
   const [draft, setDraft] = useState<DraftSeen | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -65,12 +76,13 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     if (threadId === null) return;
     const stop = new AbortController();
     events.current = [];
+    setPending(null);   // eslint-disable-line react-hooks/set-state-in-effect
     void api.streamThread(threadId, null, (event) => {
       const found = draftsRequestOf(event);
       if (found && live.current) setRequest(found);
-      if (["turn.started", "tool.started", "tool.completed"].includes(event.type)) {
+      if (["turn.started", "tool.started", "tool.completed", "approval.requested", "approval.resolved", "turn.completed", "turn.failed", "turn.cancelled", "turn.interrupted"].includes(event.type)) {
         events.current = [...events.current.slice(-399), event];
-        if (live.current) setDraft(draftedTicketOf(events.current));
+        if (live.current) { setDraft(draftedTicketOf(events.current)); setPending(pendingApprovalOf(events.current)); }
       }
     }, stop.signal).catch(() => {});
     return () => stop.abort();
@@ -122,6 +134,32 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
     if (message) await send(message);
   };
 
+  // Allow or Deny the pending approval: the same route as the main chat's card. Not waiting any more (answered elsewhere, expired) is fine.
+  const decide = async (decision: "allow" | "deny") => {
+    if (!pending || threadId === null || answering) return;
+    const mine = pending;
+    setAnswering(true); setApprovalError(null);
+    try {
+      await api.answerThreadApproval(threadId, mine.approvalId, decision);
+      if (live.current) { setAnswered((ids) => [...ids, mine.approvalId]); setPreviewOpen(false); }
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "approval_not_waiting") { if (live.current) setAnswered((ids) => [...ids, mine.approvalId]); }
+      else if (live.current) setApprovalError(err instanceof Error ? err.message : "Could not send your answer.");
+    } finally { if (live.current) setAnswering(false); }
+  };
+
+  const lastCommand = useRef(0);
+  const [seenSeq, setSeenSeq] = useState(0);
+  useEffect(() => { onBusy?.(working); }, [working, onBusy]);
+  // The ticket view's request for the Allow-drafts card is taken during render (it only changes this box's own state)...
+  if (command && command.seq !== seenSeq && command.kind === "allow-drafts") { setSeenSeq(command.seq); setPanelFromChip(false); setChipPanel(true); }
+  // ...and its request to send a message is sent once.
+  useEffect(() => {
+    if (!command || command.kind !== "send" || !command.message || command.seq === lastCommand.current) return;
+    lastCommand.current = command.seq;
+    void send(command.message);
+  });
+
   const undo = async () => {
     if (!receipt) return;
     try {
@@ -141,6 +179,10 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
 
   const mayDraft = draftsAllowed(level);
   const examples = examplePrompts(context !== null, mayDraft);
+  const shownApproval = pending && !answered.includes(pending.approvalId) ? pending : null;
+  const waitingApproval = shownApproval !== null;
+  const preview = shownApproval ? approvalPreview(shownApproval, previewOpen) : null;
+  const statusLine = boxStatusLine(working, shownApproval);
   const showRequest = request !== null && !mayDraft && !working;
   return (
     <section aria-label="Ask the agent about tickets" className="sticky bottom-0 z-10 -mx-4 space-y-1.5 border-t border-line bg-surface px-4 pb-2 pt-2 text-xs">
@@ -148,7 +190,7 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
         <div className={`${folded ? "max-h-16" : "max-h-32"} space-y-1 overflow-y-auto rounded-field bg-inset p-2`} aria-live="polite">
           {lines.map((line, i) => (
             <p key={i} className={`whitespace-pre-wrap break-words ${folded ? "line-clamp-2" : ""} ${line.who === "you" ? "text-muted" : line.failed ? "text-danger" : "text-ink"}`}>
-              <span className="font-medium">{line.who === "you" ? "You: " : "Agent: "}</span>{line.running && !line.text ? "working…" : line.text}
+              <span className="font-medium">{line.who === "you" ? "You: " : "Agent: "}</span>{line.running && !line.text ? (waitingApproval ? "waiting for your approval…" : "working…") : line.text}
             </p>
           ))}
           {context !== null && allLines.length > 1 && <button type="button" className="mr-2 cursor-pointer text-accent hover:underline" onClick={() => setShowAll((v) => !v)}>{showAll ? "Show less" : "Show recent messages"}</button>}
@@ -162,6 +204,22 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
         </p>
       )}
       {error && <p role="alert" className="text-danger">{error}</p>}
+      {shownApproval && (
+        <div role="group" aria-label="Approval needed" className="space-y-1.5 rounded-field border border-warning/60 bg-warning/10 p-2">
+          <p className="font-medium">{approvalTitle(shownApproval)}</p>
+          {preview && (
+            <>
+              <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-field bg-inset p-1.5">{preview.text}</p>
+              {preview.folded && <button type="button" className="cursor-pointer text-accent hover:underline" onClick={() => setPreviewOpen((v) => !v)}>{previewOpen ? "Show less" : "Show all"}</button>}
+            </>
+          )}
+          <div className="flex gap-1.5">
+            <button type="button" disabled={answering} className="cursor-pointer rounded-field bg-ink px-2.5 py-1 font-medium text-surface disabled:opacity-60" onClick={() => void decide("allow")}>Allow</button>
+            <button type="button" disabled={answering} className="cursor-pointer rounded-field border border-line px-2.5 py-1 font-medium hover:bg-hover disabled:opacity-60" onClick={() => void decide("deny")}>Deny</button>
+          </div>
+          {approvalError && <p role="alert" className="text-danger">{approvalError}</p>}
+        </div>
+      )}
       {chips.length > 0 && (
         <div className="flex flex-wrap gap-1" aria-label="What to do with this ticket">
           {chips.map((chip) => (
@@ -171,16 +229,16 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
       )}
       {showRequest && (
         <GmailDraftsCard key={request.requestId} requestId={request.requestId} agentId={request.agentId || agentId} agentName={request.agentName || agentName}
-          reason={request.reason} onDone={(allowed) => { if (allowed) setAllowedNow(true); }} onContinue={send} />
+          reason={request.reason} onDone={(allowed) => { if (allowed) { setAllowedNow(true); onDraftsAllowed?.(); } }} onContinue={send} />
       )}
       {chipPanel && !mayDraft && !showRequest && (
         <GmailDraftsCard requestId={`chip-${agentId}`} agentId={agentId} agentName={agentName} canContinue={false}
-          onDone={(allowed) => { setChipPanel(false); if (allowed) { setAllowedNow(true); setText("Draft a reply"); } }} />
+          onDone={(allowed) => { setChipPanel(false); if (allowed) { setAllowedNow(true); onDraftsAllowed?.(); if (panelFromChip) setText("Draft a reply"); } }} />
       )}
       {lines.length === 0 && text === "" && (
         <div className="flex flex-wrap gap-1" aria-label="Example requests">
           {examples.map((example) => (
-            <button key={example} type="button" className="cursor-pointer rounded-full border border-line px-2 py-0.5 text-muted hover:bg-hover hover:text-ink" onClick={() => { if (example === ALLOW_DRAFTS_CHIP) setChipPanel(true); else setText(chipMessage(example)); }}>{example}</button>
+            <button key={example} type="button" className="cursor-pointer rounded-full border border-line px-2 py-0.5 text-muted hover:bg-hover hover:text-ink" onClick={() => { if (example === ALLOW_DRAFTS_CHIP) { setPanelFromChip(true); setChipPanel(true); } else setText(chipMessage(example)); }}>{example}</button>
           ))}
         </div>
       )}
@@ -196,7 +254,7 @@ export function TicketsChatBox({ agentId, agentName, gmailLevel, threadId, conte
           <ArrowUp size={16} aria-hidden="true" />
         </button>
       </form>
-      {working && <p className="text-muted" aria-live="polite">The agent is working…</p>}
+      {statusLine && <p className="text-muted" aria-live="polite">{statusLine}</p>}
     </section>
   );
 }

@@ -22,13 +22,14 @@ from app import composio_tools
 from app.db.models import Agent, SupportTicket
 from app.db.models.support_ticket import TICKET_STATUSES
 from app.db.transactions import begin_write
-from app.services import agent_memory, composio_bridge, composio_service, knowledge_base, support_auto, support_knowledge, support_links, support_settings, support_ticket_receipts as receipts, support_tickets
+from app.services import agent_memory, composio_bridge, composio_service, knowledge_base, support_auto, support_knowledge, support_links, support_settings, support_suggestions, support_ticket_receipts as receipts, support_tickets
 from app.services.shadow_report import address_of
 # The tools' names, arguments and texts live in a light module the memory MCP server process can import (re-exported here).
 from app.support_ticket_spec import (  # noqa: F401
     CONFIRM_ABOVE, DESCRIPTIONS, DRAFT, DRAFT_MAX_CHARS, DRAFT_PROPERTIES, EXAMPLES, INSTRUCTION, KNOWLEDGE_SAVE, KNOWLEDGE_SAVE_PROPERTIES, LIST, LIST_DEFAULT, LIST_MAX, LIST_PROPERTIES, MAX_IDS, NAMES,
     PRIORITY_FILTER, READ_THREAD, READ_THREAD_PROPERTIES, REQUEST_SETTING, REQUEST_SETTING_PROPERTIES, REQUIRED, SETTINGS, SETTINGS_PROPERTIES, SYNC, SYNC_PROPERTIES, UNDO,
     UNDO_PROPERTIES, UPDATE, UPDATE_PROPERTIES)
+from app.support_ticket_spec import SUGGEST, SUGGEST_PROPERTIES  # noqa: E402,F401
 
 _SAME = ("status", "summary", "priority", "priority_reason")   # what "changed again since" compares
 
@@ -40,7 +41,8 @@ class BadArguments(Exception):
 SPECS = {LIST: (LIST_PROPERTIES, REQUIRED[LIST]), UPDATE: (UPDATE_PROPERTIES, REQUIRED[UPDATE]), UNDO: (UNDO_PROPERTIES, REQUIRED[UNDO]),
          READ_THREAD: (READ_THREAD_PROPERTIES, REQUIRED[READ_THREAD]), SYNC: (SYNC_PROPERTIES, REQUIRED[SYNC]),
          SETTINGS: (SETTINGS_PROPERTIES, REQUIRED[SETTINGS]), DRAFT: (DRAFT_PROPERTIES, REQUIRED[DRAFT]),
-         REQUEST_SETTING: (REQUEST_SETTING_PROPERTIES, REQUIRED[REQUEST_SETTING]), KNOWLEDGE_SAVE: (KNOWLEDGE_SAVE_PROPERTIES, REQUIRED[KNOWLEDGE_SAVE])}
+         REQUEST_SETTING: (REQUEST_SETTING_PROPERTIES, REQUIRED[REQUEST_SETTING]), KNOWLEDGE_SAVE: (KNOWLEDGE_SAVE_PROPERTIES, REQUIRED[KNOWLEDGE_SAVE]),
+         SUGGEST: (SUGGEST_PROPERTIES, REQUIRED[SUGGEST])}
 NOT_ALLOWED_DRAFT = ("This agent may only read Gmail, so it cannot save a draft; call support_request_setting with gmail_drafts to ask the "
                      "owner, then wait.")
 ASK_INSTRUCTION = ("Call support_request_setting with setting gmail_drafts: it shows the owner a card to allow drafts. End your turn and wait "
@@ -62,6 +64,20 @@ def _check(name: str, value: object, spec: dict):
         if type(value) is not int or not spec.get("minimum", value) <= value <= spec.get("maximum", value) or ("enum" in spec and value not in spec["enum"]):
             raise BadArguments(f"{name} is not valid.")
         return value
+    if kind == "array" and spec.get("items", {}).get("type") == "object":   # sources: [{kind, ref}]
+        wanted = spec["items"]["properties"]
+        if not isinstance(value, list) or len(value) > spec["maxItems"]:
+            raise BadArguments(f"{name} is not valid.")
+        for item in value:
+            ok = (isinstance(item, dict) and set(item) == set(wanted) and isinstance(item["kind"], str) and item["kind"] in wanted["kind"]["enum"]
+                  and isinstance(item["ref"], str) and 0 < len(item["ref"].strip()) <= wanted["ref"]["maxLength"])
+            if not ok:
+                raise BadArguments(f"{name} must be objects with kind ({', '.join(wanted['kind']['enum'])}) and a short ref.")
+        return [{"kind": i["kind"], "ref": i["ref"].strip()} for i in value]
+    if kind == "array" and spec.get("items", {}).get("type") == "string":   # gaps
+        if not isinstance(value, list) or len(value) > spec["maxItems"] or any(not isinstance(x, str) or len(x) > spec["items"]["maxLength"] for x in value):
+            raise BadArguments(f"{name} must be short lines of text.")
+        return [" ".join(x.split()) for x in value if x.strip()]
     if kind == "array":
         if not isinstance(value, list) or not value or len(value) > spec["maxItems"] or any(type(x) is not int or x <= 0 for x in value):
             raise BadArguments(f"{name} must be 1 to {spec['maxItems']} ticket ids.")
@@ -530,6 +546,34 @@ async def draft_reply(db, owner_id: str, agent: Agent, allowed: list[str], args:
             "next": NEXT_AFTER_DRAFT}
 
 
+SUGGEST_OK_NOTE = ("Tell the owner the suggestion is on the ticket (nothing was sent and nothing was saved in Gmail); they can ask for changes here, or "
+                   "save it as a Gmail draft, which needs their approval.")
+
+
+async def suggest(db, owner_id: str, agent: Agent, allowed: list[str], args: dict, *, suggest_run: dict | None = None) -> dict:
+    """`support_ticket_suggest_reply`: store a suggested reply for one ticket (support_suggestions.py). Only stores text in this app: it never
+    writes to Gmail, needs no card and changes no status. The ticket must be this agent's and inside the share (the same _target check as every
+    ticket tool); inside the suggested-reply run only a ticket of that run; the text may hold no secret and is cut at DRAFT_MAX_CHARS."""
+    body = args["body"].replace("\r\n", "\n").strip()
+    if not body:
+        return {"error": "The reply is empty.", "code": "bad_arguments"}
+    if len(body) > DRAFT_MAX_CHARS:
+        return {"error": f"The reply is too long (at most {DRAFT_MAX_CHARS} characters).", "code": "bad_arguments"}
+    sources, gaps = args.get("sources", []), args.get("gaps", [])
+    if agent_memory.redact_secrets(body)[1] or any(agent_memory.redact_secrets(x)[1] for x in [*gaps, *(s["ref"] for s in sources)]):
+        return {"error": "The suggestion looks like it contains a key, password or other secret. Remove it and try again.", "code": "secret_in_body"}
+    found = await _target(db, owner_id, agent, allowed, {"ticket_id": args["ticket_id"]})
+    if isinstance(found, dict):
+        return found
+    ticket = found[0]
+    if suggest_run is not None and ticket.id not in suggest_run.get("tickets", ()):
+        return {"error": "This run prepares suggestions only for the tickets it was given.", "code": "not_allowed"}
+    sources = list({(s["kind"], s["ref"]): s for s in sources}.values())
+    kept = support_suggestions.store(agent.id, ticket, body, sources, gaps)
+    return {"stored": True, "ticket_id": ticket.id, "edits_count": kept["edits_count"], "gaps": len(kept["gaps"]),
+            "text": f"Stored a suggested reply for ticket #{ticket.id} (nothing was sent and nothing was saved in Gmail).", "note": SUGGEST_OK_NOTE}
+
+
 NEXT_AFTER_DRAFT = ("End your message with one short question: Resolve it now, Wait for their reply, or Leave it open (the likelier one first). "
                     "Change nothing until the owner answers; never send mail.")
 
@@ -538,6 +582,7 @@ def _prefs(agent_id: int) -> dict:
     p = support_settings.load(agent_id)
     return {"auto_sync": p["auto_sync"], "auto_sort": p["auto_sort"], "auto_sort_cap": p["auto_sort_cap"], "auto_sort_used": p["auto_sort_used"],
             "auto_draft": p["auto_draft"], "auto_draft_cap": p["auto_draft_cap"], "auto_draft_used": p["auto_draft_used"],
+            "suggest_replies": p["suggest_replies"], "suggest_cap": p["suggest_cap"], "suggest_used": p["suggest_used"],
             "last_synced_at": p["last_synced_at"], "next_sync_at": p["next_sync_at"] if p["auto_sync"] else None,
             "reference_sources": p["reference_sources"]}
 
@@ -590,6 +635,16 @@ async def settings(agent: Agent, args: dict) -> dict:
                 changed.append("automatic drafts " + ("on (drafts only, never sent; it uses your engine)" if enabled else "off"))
             if cap is not None and cap != before["auto_draft_cap"]:
                 changed.append(f"daily automatic draft limit {cap}")
+    if "suggest_replies" in args or "suggest_cap" in args:
+        mode, cap = args.get("suggest_replies", before["suggest_replies"]), args.get("suggest_cap")
+        if mode != before["suggest_replies"] or (cap is not None and cap != before["suggest_cap"]):
+            support_settings.set_suggest_replies(agent.id, mode, cap)
+            if mode != before["suggest_replies"]:
+                changed.append({"on_open": "suggested replies prepared when a ticket is opened (it uses your engine)",
+                                "on_sort": "suggested replies prepared when a ticket is opened or newly sorted (it uses your engine)",
+                                "off": "suggested replies off"}[mode])
+            if cap is not None and cap != before["suggest_cap"]:
+                changed.append(f"daily suggested reply limit {cap}")
     if "reference_action" in args or "reference_repo" in args:
         action, repo = args.get("reference_action"), args.get("reference_repo")
         if action is None or repo is None:
@@ -610,7 +665,7 @@ async def settings(agent: Agent, args: dict) -> dict:
 
 async def run_from_memory(db, owner_id: str, agent: Agent | None, name: str, arguments: dict, *, plan_mode: bool = False,
                           turn_accounts: list[str] | None = None, turn_id: int | None = None, rt=None, turn_level: str | None = None,
-                          claim=None, auto: bool = False) -> dict:
+                          claim=None, auto: bool = False, suggest_run: dict | None = None) -> dict:
     """The ticket tools through the memory MCP server, as this turn's agent (see the module docstring)."""
     if name not in NAMES or name == REQUEST_SETTING:   # the card tool is answered by memory_bridge (it needs the turn's recorder)
         return {"error": "Unknown tool.", "code": "unknown_tool"}
@@ -635,6 +690,8 @@ async def run_from_memory(db, owner_id: str, agent: Agent | None, name: str, arg
         return await settings(agent, args)
     if name == DRAFT:
         return await draft_reply(db, owner_id, agent, allowed, args, turn_id=turn_id, turn_level=turn_level, claim=claim, auto=auto)
+    if name == SUGGEST:
+        return await suggest(db, owner_id, agent, allowed, args, suggest_run=suggest_run)
     if name == KNOWLEDGE_SAVE:
         return await support_knowledge.save(db, owner_id, agent, args, turn_id=turn_id)
     return await update(db, owner_id, agent, allowed, args, turn_id=turn_id)
