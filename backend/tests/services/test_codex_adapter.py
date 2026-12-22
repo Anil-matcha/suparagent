@@ -170,6 +170,22 @@ async def test_codex_own_app_connectors_are_off_when_this_apps_connected_tools_a
     assert "suparagent_composio" in started["config"]["mcp_servers"]
 
 
+async def test_codex_web_search_is_off_in_a_ticket_turn(crt, sessions, codex, monkeypatch):
+    # Its web search read any public GitHub page, around the owner's reference sources and the GitHub guard.
+    thread = await crt.create_thread(provider="codex")
+    adapter = crt.adapters["codex"]
+    run_turn = adapter.run_turn
+
+    async def as_ticket_turn(ctx, sink, gate):
+        ctx.tickets_only = True
+        return await run_turn(ctx, sink, gate)
+
+    monkeypatch.setattr(adapter, "run_turn", as_ticket_turn)
+    await crt.send_turn(thread.id, "Check the ticket.")
+    await finished(sessions, thread.id)
+    assert codex.received("thread/start")[0]["params"]["config"]["web_search"] == "disabled"
+
+
 async def test_a_chat_turn_then_a_resumed_one(crt, sessions, owner, codex):
     thread = await codex_thread(crt, sessions, owner)
     assert thread.session_state == "new"

@@ -621,6 +621,10 @@ class _CodexTurn:
             # (`features.apps`, codex-cli 0.172); only the attached servers remain. Set after the computer config, which
             # replaces `config`.
             common.setdefault("config", {}).setdefault("features", {})["apps"] = False
+        if getattr(self.ctx, "tickets_only", False):
+            # Codex's own web search could read any GitHub repository (it did, public pages, outside the owner's reference
+            # sources and the guard); a ticket turn reads GitHub only through the guarded connected-apps tools.
+            common.setdefault("config", {})["web_search"] = "disabled"
         if self.ctx.team_launch is not None:
             team_launch = self.ctx.team_launch
             common.setdefault("config", {}).setdefault("mcp_servers", {})["team"] = {
