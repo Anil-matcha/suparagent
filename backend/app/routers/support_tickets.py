@@ -15,7 +15,7 @@ DELETE /api/v1/agents/{id}/tickets/reference-sources?repo=&path=  remove a refer
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
 PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new tickets automatically' (on by default) and its daily cap
 PUT  /api/v1/agents/{id}/tickets/auto-draft              'Save a draft reply when a new ticket closely matches a saved answer' (off by default) and its daily cap
-PUT  /api/v1/agents/{id}/tickets/suggest-replies         when a suggested reply is prepared: on_open (default), on_sort or off, and its daily cap
+PUT  /api/v1/agents/{id}/tickets/suggest-replies         when a suggested reply is prepared: on_sort (default), on_open or off, and its daily cap
 POST /api/v1/agents/{id}/tickets/{ticket}/suggestion      start preparing a suggested reply (idempotent; one run at a time per agent); GET reads it; POST .../dismiss hides it
 PUT  /api/v1/agents/{id}/tickets/auto-sync               'Sync automatically' every 0 (off, default), 15, 30, 60 or 240 minutes, while the app is open
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)

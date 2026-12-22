@@ -286,26 +286,29 @@ async def test_in_the_real_gate_github_is_never_read_without_a_source_and_only_l
 
 # -- the settings and the cap --------------------------------------------------------------------------------------------
 
-def test_the_settings_default_to_on_open_with_a_cap_of_twenty_and_reject_bad_values(tmp_path, monkeypatch):
+def test_the_settings_default_to_on_sort_with_a_cap_of_twenty_and_reject_bad_values(tmp_path, monkeypatch):
     monkeypatch.setattr(ss, "agent_home", lambda agent_id: tmp_path / str(agent_id))
     loaded = ss.load(1)
-    assert (loaded["suggest_replies"], loaded["suggest_cap"], loaded["suggest_used"]) == ("on_open", 20, 0)
-    assert ss.set_suggest_replies(1, "on_sort", 3)["suggest_cap"] == 3 and ss.load(1)["suggest_replies"] == "on_sort"
-    assert ss.load(2)["suggest_replies"] == "on_open"
+    assert (loaded["suggest_replies"], loaded["suggest_cap"], loaded["suggest_used"]) == ("on_sort", 20, 0)
+    assert ss.set_suggest_replies(1, "on_open", 3)["suggest_cap"] == 3 and ss.load(1)["suggest_replies"] == "on_open"
+    assert ss.load(2)["suggest_replies"] == "on_sort"
+    # a file saved before the owner chose anything may hold the old default: it is not a choice
+    ss._write(3, {**ss.load(3), "suggest_replies": "on_open", "suggest_chosen": False})
+    assert ss.load(3)["suggest_replies"] == "on_sort"
     ss.add_suggested(1, 2)
     assert ss.load(1)["suggest_used"] == 2 and ss.set_suggest_replies(1, "off")["suggest_used"] == 2
     with pytest.raises(ValueError):
         ss.set_suggest_replies(1, "always")
     ss._write(1, {**ss.load(1), "suggest_replies": "weird", "suggest_cap": 500})
-    assert (ss.load(1)["suggest_replies"], ss.load(1)["suggest_cap"]) == ("on_open", 20)
+    assert (ss.load(1)["suggest_replies"], ss.load(1)["suggest_cap"]) == ("on_sort", 20)
 
 
 async def test_the_settings_tool_reads_and_changes_the_mode_and_the_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(ss, "agent_home", lambda agent_id: tmp_path / str(agent_id))
     agent = SimpleNamespace(id=41)
-    assert (await tools.settings(agent, {}))["suggest_replies"] == "on_open"
-    out = await tools.settings(agent, {"suggest_replies": "on_sort", "suggest_cap": 4})
-    assert out["suggest_replies"] == "on_sort" and out["suggest_cap"] == 4 and "uses your engine" in out["text"] and "daily suggested reply limit 4" in out["text"]
+    assert (await tools.settings(agent, {}))["suggest_replies"] == "on_sort"
+    out = await tools.settings(agent, {"suggest_replies": "on_open", "suggest_cap": 4})
+    assert out["suggest_replies"] == "on_open" and out["suggest_cap"] == 4 and "uses your engine" in out["text"] and "daily suggested reply limit 4" in out["text"]
     assert "off" in (await tools.settings(agent, {"suggest_replies": "off"}))["text"]
     assert (await tools.settings(agent, {"suggest_replies": "off"}))["text"].startswith("Nothing changed")
     with pytest.raises(tools.BadArguments):
@@ -404,7 +407,8 @@ async def test_a_ticket_of_another_agent_and_a_lost_run_are_handled(world, mail,
 async def test_after_a_sort_run_on_sort_prepares_a_few_for_the_new_needs_reply_tickets_only(world, mail, sessions, owner):
     runtime, agent, tid = await open_ticket(world, mail, sessions)
     sent = Sent()
-    assert (await sg.maybe_after_sort(runtime, agent.id, [tid], sent))["state"] == "off"   # the default is on_open: nothing at sort time
+    ss.set_suggest_replies(agent.id, "on_open")
+    assert (await sg.maybe_after_sort(runtime, agent.id, [tid], sent))["state"] == "off"   # the owner chose on_open: nothing at sort time
     ss.set_suggest_replies(agent.id, "on_sort", 1)
     ss.add_suggested(agent.id, 1)
     assert (await sg.maybe_after_sort(runtime, agent.id, [tid], sent))["state"] == "limit"

@@ -177,6 +177,7 @@ def sender(runtime, agent_id, sessions, owner, *, records_first=False, records_s
 
 
 async def run(runtime, agent, send_turn):
+    support_settings.set_suggest_replies(agent.id, "off")   # these tests count the sort's own turns, not suggestion runs
     out = await support_tickets.sort_with_worker(runtime, agent.id, send_turn=send_turn)
     await support_tickets.sort_finished(agent.id)
     return out, support_settings.load(agent.id)["last_sort"]

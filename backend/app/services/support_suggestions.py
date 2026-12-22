@@ -1,4 +1,4 @@
-"""Suggested replies for tickets that need one (owner setting `suggest_replies`: on_open (default), on_sort or off).
+"""Suggested replies for tickets that need one (owner setting `suggest_replies`: on_sort (default), on_open or off).
 
 When the owner opens a ticket that needs a reply, the app prepares a suggested reply from (1) the owner's saved standard answers
 (the knowledge base), (2) the reference sources the owner chose (GitHub repositories, read only) and (3) the thread, and shows it on the

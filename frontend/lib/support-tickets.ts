@@ -154,7 +154,7 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     auto_draft: r.auto_draft === true,
     auto_draft_cap: typeof r.auto_draft_cap === "number" && Number.isInteger(r.auto_draft_cap) && r.auto_draft_cap >= 1 && r.auto_draft_cap <= 100 ? r.auto_draft_cap : 10,
     auto_draft_used: count(r.auto_draft_used) ? r.auto_draft_used : 0,
-    suggest_replies: SUGGEST_MODES.some((m) => m.value === r.suggest_replies) ? (r.suggest_replies as SuggestMode) : "on_open",
+    suggest_replies: SUGGEST_MODES.some((m) => m.value === r.suggest_replies) ? (r.suggest_replies as SuggestMode) : "on_sort",
     suggest_cap: typeof r.suggest_cap === "number" && Number.isInteger(r.suggest_cap) && r.suggest_cap >= 1 && r.suggest_cap <= 100 ? r.suggest_cap : 20,
     suggest_used: count(r.suggest_used) ? r.suggest_used : 0,
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
