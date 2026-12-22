@@ -1585,6 +1585,10 @@ export const api = {
   setTicketFilter: (agentId: number, filter: string) => request<TicketSettings>(`/agents/${agentId}/tickets/settings`, { method: "PUT", body: JSON.stringify({ filter }) }),
   setTicketAutoSort: (agentId: number, enabled: boolean, dailyCap?: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sort`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
+  setTicketAutoDraft: (agentId: number, enabled: boolean, dailyCap?: number) =>
+    request<TicketSettings>(`/agents/${agentId}/tickets/auto-draft`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
+  // The owner's click on the "Allow drafts" card: raises this agent's Gmail level to read and change, nothing else.
+  allowGmailDrafts: (agentId: number) => request<Agent>(`/agents/${agentId}/gmail-drafts`, { method: "POST" }),
   setTicketAutoSync: (agentId: number, minutes: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sync`, { method: "PUT", body: JSON.stringify({ minutes }) }),
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
