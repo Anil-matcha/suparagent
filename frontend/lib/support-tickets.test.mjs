@@ -140,7 +140,7 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], chat_thread_id: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], suggest_replies: 'on_open', suggest_cap: 20, suggest_used: 0, chat_thread_id: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -452,4 +452,117 @@ test('reference source rows and the settings section text', () => {
   assert.equal(referenceSourcesText([{ kind: 'github', repo: 'a/b', path: null, label: null }]), '1 of 10 reference sources chosen.');
   assert.match(REFERENCE_HELP, /asks you first/);
   assert.match(REFERENCE_HELP, /use acme\/docs as the reference/);
+});
+
+// -- suggested replies and approvals in the Tickets box ---------------------------------------------------------------------
+import {
+  parseSuggestion, suggestionPollAction, suggestionView, sourcesLine, gapsLine, suggestionFolded, saveDraftMessage, SAVE_DRAFT_MESSAGE, suggestionEligible,
+  pendingApprovalOf, approvalTitle, approvalPreview, boxStatusLine, WAITING_FOR_APPROVAL, APPROVAL_PREVIEW_CHARS, SUGGEST_POLL_MAX_MS, SUGGEST_SAVE_MAX,
+} from './support-tickets.ts';
+
+const sug = (over = {}) => parseSuggestion({ state: 'ready', text: 'Hi', sources: [], gaps: [], edits_count: 0, stale: false, reason: null, busy: false, generated_at: null, ...over });
+
+test('a suggestion is parsed strictly and junk is dropped', () => {
+  assert.equal(parseSuggestion(null), null);
+  assert.equal(parseSuggestion({ state: 'bogus' }), null);
+  const s = parseSuggestion({ state: 'ready', text: 'x', sources: [{ kind: 'web', ref: 'a' }, { kind: 'thread', ref: 'thread' }, 'junk'], gaps: ['a', '', 3], edits_count: -1 });
+  assert.deepEqual(s.sources, [{ kind: 'thread', ref: 'thread' }]);
+  assert.deepEqual(s.gaps, ['a']);
+  assert.equal(s.edits_count, 0);
+});
+
+test('only open and attention tickets get a suggestion card', () => {
+  for (const s of ['open', 'attention']) assert.equal(suggestionEligible(s), true);
+  for (const s of ['review', 'waiting', 'resolved', 'ignored', 'skipped']) {
+    assert.equal(suggestionEligible(s), false);
+    assert.equal(suggestionView(sug(), s, false), 'hidden');
+  }
+});
+
+test('the card state: preparing, ready, failed, dismissed, limit, hidden', () => {
+  assert.equal(suggestionView(null, 'open', true), 'working');
+  assert.equal(suggestionView(null, 'open', false), 'hidden');
+  assert.equal(suggestionView(sug({ state: 'working', text: '' }), 'open', false), 'working');
+  assert.equal(suggestionView(sug({ state: 'none', busy: true, text: '' }), 'open', false), 'working');
+  assert.equal(suggestionView(sug(), 'attention', false), 'ready');
+  assert.equal(suggestionView(sug({ text: '  ' }), 'open', false), 'hidden');
+  assert.equal(suggestionView(sug({ state: 'failed', text: '' }), 'open', false), 'failed');
+  assert.equal(suggestionView(sug({ state: 'dismissed' }), 'open', false), 'dismissed');
+  assert.equal(suggestionView(sug({ state: 'none', reason: 'limit', text: '' }), 'open', false), 'limit');
+  for (const reason of ['off', 'not_eligible']) assert.equal(suggestionView(sug({ state: 'none', reason, text: '' }), 'open', false), 'hidden');
+});
+
+test('polling: read while preparing, ask again when busy, stop when done or after 90 seconds', () => {
+  assert.equal(suggestionPollAction(sug({ state: 'working' }), 0), 'get');
+  assert.equal(suggestionPollAction(null, 0), 'get');
+  assert.equal(suggestionPollAction(sug({ state: 'none', busy: true }), 4000), 'post');
+  for (const state of ['ready', 'failed', 'dismissed', 'none']) assert.equal(suggestionPollAction(sug({ state }), 1000), 'stop');
+  assert.equal(suggestionPollAction(sug({ state: 'working' }), SUGGEST_POLL_MAX_MS - 1), 'get');
+  assert.equal(suggestionPollAction(sug({ state: 'working' }), SUGGEST_POLL_MAX_MS), 'stop');
+});
+
+test('the sources and gaps lines', () => {
+  const sources = [{ kind: 'knowledge', ref: 'Refunds' }, { kind: 'knowledge', ref: 'Shipping' }, { kind: 'reference', ref: 'acme/docs docs/x.md' }, { kind: 'reference', ref: 'acme/docs docs/x.md' }, { kind: 'thread', ref: 'thread' }];
+  assert.equal(sourcesLine(sources), 'Based on: saved answer, docs/x.md in acme/docs, the thread');
+  assert.equal(sourcesLine([]), null);
+  assert.equal(sourcesLine([{ kind: 'reference', ref: 'a/1 p1' }, { kind: 'reference', ref: 'a/2 p2' }, { kind: 'reference', ref: 'a/3 p3' }, { kind: 'reference', ref: 'a/4 p4' }]), 'Based on: p1 in a/1, p2 in a/2, p3 in a/3, 1 more');
+  assert.equal(gapsLine(['refund window not found.', ' no reference source chosen ']), 'Could not find: refund window not found; no reference source chosen');
+  assert.equal(gapsLine([]), null);
+});
+
+test('long text folds; the save message carries the exact text and a too-long one is refused', () => {
+  assert.equal(suggestionFolded('short'), false);
+  assert.equal(suggestionFolded('x'.repeat(400)), true);
+  assert.equal(suggestionFolded('a\nb\nc\nd\ne\nf'), true);
+  assert.equal(saveDraftMessage('  Hello Ada  '), `${SAVE_DRAFT_MESSAGE}.\n\nReply text:\nHello Ada`);
+  assert.equal(saveDraftMessage(''), null);
+  assert.equal(saveDraftMessage('x'.repeat(SUGGEST_SAVE_MAX + 1)), null);
+  assert.ok(withContext(saveDraftMessage('x'.repeat(SUGGEST_SAVE_MAX)), { id: 158, subject: 'y'.repeat(200) }, 'me@example.com').length <= 4000);
+});
+
+const evt = (type, data, turn = 5) => ({ type, turn_id: turn, data });
+const requested = (id, tool = 'mcp__memory__support_ticket_draft_reply', input = { ticket_id: 158, body: 'Hi Ada' }, turn = 5) => evt('approval.requested', { approval_id: id, tool, kind: 'other', summary: '', input }, turn);
+
+test('a pending approval is a request with no later answer, and ends with its turn', () => {
+  assert.equal(pendingApprovalOf([]), null);
+  assert.equal(pendingApprovalOf([evt('turn.started', {})]), null);
+  const a = pendingApprovalOf([evt('turn.started', {}), requested('a1')]);
+  assert.equal(a.approvalId, 'a1');
+  assert.equal(pendingApprovalOf([requested('a1'), evt('approval.resolved', { approval_id: 'a1', status: 'allowed' })]), null);
+  assert.equal(pendingApprovalOf([requested('a1'), requested('a2'), evt('approval.resolved', { approval_id: 'a2', status: 'denied' })]).approvalId, 'a1');
+  assert.equal(pendingApprovalOf([requested('a1'), evt('turn.cancelled', {})]), null);
+  assert.equal(pendingApprovalOf([requested('a1', undefined, undefined, 5), evt('turn.completed', {}, 4)]).approvalId, 'a1');
+  assert.equal(pendingApprovalOf([evt('approval.requested', { tool: 'x' })]), null);
+});
+
+test('the approval in plain words, with the draft text previewed', () => {
+  assert.equal(approvalTitle({ tool: 'mcp__memory__support_ticket_draft_reply', summary: '', input: { ticket_id: 158 } }), 'Save a Gmail draft on ticket #158');
+  assert.equal(approvalTitle({ tool: 'mcp__memory__support_ticket_draft_reply', summary: '', input: {} }), 'Save a Gmail draft');
+  assert.equal(approvalTitle({ tool: 'mcp__composio__github_get_file', summary: '', input: { owner: 'acme', repo: 'docs', path: 'help/refunds.md' } }), 'Read help/refunds.md in acme/docs');
+  assert.equal(approvalTitle({ tool: 'mcp__composio__github_list_commits', summary: '', input: { owner: 'acme', repo: 'docs' } }), 'Read from acme/docs');
+  assert.equal(approvalTitle({ tool: 'Bash', summary: 'Run ls', input: {} }), 'Run ls');
+  assert.equal(approvalTitle({ tool: 'mcp__memory__support_ticket_update', summary: '', input: {} }), 'Allow support ticket update');
+  const long = 'w'.repeat(APPROVAL_PREVIEW_CHARS + 50);
+  const t = { tool: 'mcp__memory__support_ticket_draft_reply', input: { body: long } };
+  assert.equal(approvalPreview(t, false).folded, true);
+  assert.ok(approvalPreview(t, false).text.length <= APPROVAL_PREVIEW_CHARS + 1 && approvalPreview(t, false).text.endsWith('…'));
+  assert.equal(approvalPreview(t, true).text, long);
+  assert.deepEqual(approvalPreview({ tool: 'mcp__memory__support_ticket_draft_reply', input: { body: 'short' } }, false), { text: 'short', folded: false });
+  assert.equal(approvalPreview({ tool: 'mcp__composio__github_get_file', input: { body: 'x' } }, false), null);
+});
+
+test('the status line says waiting for your approval instead of working', () => {
+  const pending = pendingApprovalOf([requested('a1')]);
+  assert.equal(boxStatusLine(true, pending), WAITING_FOR_APPROVAL);
+  assert.equal(boxStatusLine(false, pending), WAITING_FOR_APPROVAL);
+  assert.equal(boxStatusLine(true, null), 'The agent is working…');
+  assert.equal(boxStatusLine(false, null), null);
+});
+
+test('the settings carry the suggested reply mode and cap', () => {
+  const base = { filter: '', ignored_senders: [] };
+  assert.deepEqual([parseTicketSettings(base).suggest_replies, parseTicketSettings(base).suggest_cap, parseTicketSettings(base).suggest_used], ['on_open', 20, 0]);
+  const s = parseTicketSettings({ ...base, suggest_replies: 'off', suggest_cap: 5, suggest_used: 2 });
+  assert.deepEqual([s.suggest_replies, s.suggest_cap, s.suggest_used], ['off', 5, 2]);
+  assert.equal(parseTicketSettings({ ...base, suggest_replies: 'x', suggest_cap: 500 }).suggest_replies, 'on_open');
 });

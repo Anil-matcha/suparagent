@@ -7,10 +7,12 @@ import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import {
   accountChoices, accountLabel, CUT_MARK, CUT_NOTE, draftSavedLine, messageShown, parseReceipts, type TicketReceipt, AUTO_DRAFT_LABEL, autoDraftText, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, gmailLevel, lastSyncedAt, parseTicketList,
   parseTicketSettings, parseTicketSort, REFERENCE_HELP, referenceSourcesText, referenceSourceText, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
-  STATUS_LINE_MS, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
+  STATUS_LINE_MS, parseSuggestion, suggestionEligible, suggestionPollAction, suggestionView, SUGGEST_HELP, SUGGEST_MODES, SUGGEST_POLL_MS, suggestSettingText, draftsAllowed, type Suggestion, type SuggestMode, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
 } from "@/lib/support-tickets";
-import { TicketsChatBox } from "./TicketsChatBox";
+import { copyToClipboard } from "@/lib/clipboard";
+import { SuggestedReplyCard } from "./SuggestedReplyCard";
+import { TicketsChatBox, type BoxCommand } from "./TicketsChatBox";
 
 function MessageBody({ message }: { message: { text: string; truncated: boolean } }) {
   const [expanded, setExpanded] = useState(false);
@@ -112,6 +114,49 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const rows = useMemo(() => visibleTickets(tickets, filter, query, activeAccount, order), [tickets, filter, query, activeAccount, order]);
   const selected = tickets.find((t) => t.id === selectedId) ?? null;
   const detailTop = useRef<HTMLDivElement>(null);
+  // The suggested reply of the open ticket: asked for once when the ticket opens, read every 2 s while it is prepared (at most 90 s).
+  const [suggestion, setSuggestion] = useState<{ id: number; value: Suggestion | null } | null>(null);
+  const [command, setCommand] = useState<BoxCommand>(null);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [draftsOn, setDraftsOn] = useState(false);
+  const commandSeq = useRef(0);
+  const suggestRun = useRef(0);
+  const selectedStatus = selected?.status ?? null;
+  const eligible = selectedStatus !== null && suggestionEligible(selectedStatus);
+  const followSuggestion = useCallback(async (id: number, force: boolean) => {
+    const mine = ++suggestRun.current;
+    const started = Date.now();
+    let value: Suggestion | null = null;
+    let call: "post" | "get" = "post";
+    let first = true;
+    while (live.current && mine === suggestRun.current) {
+      try {
+        const raw = call === "post" ? await api.startTicketSuggestion(agentId, id, first && force) : await api.getTicketSuggestion(agentId, id);
+        value = parseSuggestion(raw) ?? value;
+      } catch { /* the card keeps what it had; the next tick tries again */ }
+      first = false;
+      if (!live.current || mine !== suggestRun.current) return;
+      setSuggestion({ id, value });
+      const next = suggestionPollAction(value, Date.now() - started);
+      if (next === "stop") return;
+      call = next;
+      await new Promise((r) => window.setTimeout(r, SUGGEST_POLL_MS));
+    }
+  }, [agentId]);
+  useEffect(() => {
+    if (selectedId === null || !eligible) { suggestRun.current++; return; }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSuggestion(null);
+    void followSuggestion(selectedId, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { suggestRun.current++; };
+  }, [selectedId, eligible, followSuggestion]);
+  // After the chat changed something (an edit of the suggestion, a draft), read the suggestion again.
+  const rereadSuggestion = () => {
+    if (selectedId === null || !eligible) return;
+    api.getTicketSuggestion(agentId, selectedId).then((raw) => { const v = parseSuggestion(raw); if (live.current && v) setSuggestion({ id: selectedId, value: v }); }, () => {});
+  };
+  const send = (kind: "send" | "allow-drafts", message?: string) => setCommand({ seq: ++commandSeq.current, kind, message });
   const [receipts, setReceipts] = useState<TicketReceipt[] | null>(null);
   // Opening a ticket starts at the top of its conversation, whatever the list's scroll position was.
   useEffect(() => { if (selectedId !== null) detailTop.current?.scrollIntoView({ block: "start" }); }, [selectedId]);
@@ -218,6 +263,10 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     const s = parseTicketSettings(await api.setTicketAutoDraft(agentId, enabled));
     if (live.current && s) setSettings(s);
   });
+  const saveSuggest = (mode: SuggestMode) => act("suggest", async () => {
+    const s = parseTicketSettings(await api.setTicketSuggestReplies(agentId, mode));
+    if (live.current && s) setSettings(s);
+  });
   const saveAutoSync = (minutes: number) => act("autosync", async () => {
     const s = parseTicketSettings(await api.setTicketAutoSync(agentId, minutes));
     if (live.current && s) setSettings(s);
@@ -239,7 +288,8 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
 
   const chat = (
     <TicketsChatBox
-      agentId={agentId} agentName={agent.name} gmailLevel={gmailLevel(agent.connector_scopes)} threadId={chatThread} onThread={setChatThread} onChanged={() => { void reload(); }}
+      agentId={agentId} agentName={agent.name} gmailLevel={gmailLevel(agent.connector_scopes)} threadId={chatThread} onThread={setChatThread} onChanged={() => { void reload(); rereadSuggestion(); }}
+      command={command} onBusy={setChatBusy} onDraftsAllowed={() => setDraftsOn(true)}
       context={selected ? { id: selected.id, subject: selected.subject, status: selected.status, accountLabel: choices.length > 0 ? labelOf(selected.account_id) : null } : null}
     />
   );
@@ -287,6 +337,17 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
             ))}
             <p className="text-xs text-muted">Ask the agent below to resolve, move or draft. Nothing is sent.</p>
           </section>
+          {(() => {
+            const mine = suggestion && suggestion.id === selected.id ? suggestion.value : null;
+            const kind = suggestionView(mine, selected.status, suggestion === null || suggestion.id !== selected.id);
+            if (kind === "hidden") return null;
+            return (
+              <SuggestedReplyCard view={kind} suggestion={mine} mayDraft={draftsOn || draftsAllowed(gmailLevel(agent.connector_scopes))} busy={chatBusy}
+                onSaveDraft={(message) => send("send", message)} onAllowDrafts={() => send("allow-drafts")} onCopy={copyToClipboard}
+                onRetry={() => void followSuggestion(selected.id, true)}
+                onDismiss={() => { api.dismissTicketSuggestion(agentId, selected.id).then((raw) => { const v = parseSuggestion(raw); if (live.current && v) setSuggestion({ id: selected.id, value: v }); }, () => {}); }} />
+            );
+          })()}
         </div>
         {chat}
       </div>
@@ -404,6 +465,17 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
               </label>
               <p className="text-muted">{AUTO_DRAFT_LABEL}</p>
               <p className="text-muted" aria-live="polite">{autoDraftText(settings, gmailLevel(agent.connector_scopes))}</p>
+            </div>
+          )}
+          {settings && (
+            <div className="space-y-1">
+              <label className="flex flex-wrap items-center gap-2 font-medium" htmlFor="suggest-replies">Suggested replies
+                <select id="suggest-replies" className={`${FIELD} w-auto`} value={settings.suggest_replies} disabled={busy !== null} onChange={(e) => void saveSuggest(e.target.value as SuggestMode)}>
+                  {SUGGEST_MODES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+              <p className="text-muted">{SUGGEST_HELP}</p>
+              <p className="text-muted" aria-live="polite">{suggestSettingText(settings)}</p>
             </div>
           )}
           <p className="text-muted">Syncing and sorting automatically happen only while Open Dots is open. Closed, nothing runs and the next sync catches up once.</p>

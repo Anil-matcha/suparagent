@@ -43,6 +43,7 @@ export type TicketSettings = {
   filter: string; ignored_senders: string[];
   auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
   auto_draft: boolean; auto_draft_cap: number; auto_draft_used: number; // save a draft when a new ticket closely matches a saved answer (off by default)
+  suggest_replies: SuggestMode; suggest_cap: number; suggest_used: number; // when a suggested reply is prepared, and the daily limit
   auto_sync: number; // minutes between automatic syncs while the app is open: 0 (off), 15, 30, 60 or 240
   next_sync_at: number | null; // epoch ms the server planned the next automatic sync (only while auto_sync is on)
   last_sort: TicketSortResult | null;
@@ -153,6 +154,9 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     auto_draft: r.auto_draft === true,
     auto_draft_cap: typeof r.auto_draft_cap === "number" && Number.isInteger(r.auto_draft_cap) && r.auto_draft_cap >= 1 && r.auto_draft_cap <= 100 ? r.auto_draft_cap : 10,
     auto_draft_used: count(r.auto_draft_used) ? r.auto_draft_used : 0,
+    suggest_replies: SUGGEST_MODES.some((m) => m.value === r.suggest_replies) ? (r.suggest_replies as SuggestMode) : "on_open",
+    suggest_cap: typeof r.suggest_cap === "number" && Number.isInteger(r.suggest_cap) && r.suggest_cap >= 1 && r.suggest_cap <= 100 ? r.suggest_cap : 20,
+    suggest_used: count(r.suggest_used) ? r.suggest_used : 0,
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
     auto_sync: AUTO_SYNC_OPTIONS.some((o) => o.minutes === r.auto_sync) ? (r.auto_sync as number) : 0, next_sync_at: Number.isFinite(nextSync) ? nextSync : null,
     last_sort: parseSortResult(r.last_sort),
@@ -568,3 +572,178 @@ export function chatLines(turns: { prompt_text: string; status: string; result: 
 
 // A transient status line (a sync or sort result) lasts this long unless the owner dismisses it first.
 export const STATUS_LINE_MS = 10_000;
+
+
+// -- suggested replies ------------------------------------------------------------------------------------------------------
+// The agent prepares a reply for a ticket that needs one (from the saved answers, the chosen reference sources and the thread) and the ticket
+// view shows it. Nothing is sent: the owner edits it by chat, copies it, or saves it as a Gmail draft (which still needs their approval).
+
+export type SuggestMode = "on_open" | "on_sort" | "off";
+export const SUGGEST_MODES: { value: SuggestMode; label: string }[] = [
+  { value: "on_open", label: "When I open a ticket" },
+  { value: "on_sort", label: "When I open a ticket, and for newly sorted tickets" },
+  { value: "off", label: "Never" },
+];
+export const SUGGEST_HELP = "The agent writes a suggested reply from your saved answers, the reference sources you chose and the thread, and shows it on the ticket. It never sends anything. It uses this agent's engine, so it uses your plan or API credit; the daily limit caps it.";
+export function suggestSettingText(settings: Pick<TicketSettings, "suggest_replies" | "suggest_cap" | "suggest_used">): string {
+  if (settings.suggest_replies === "off") return "Suggested replies are off.";
+  return `${plural(settings.suggest_used, "suggestion")} prepared today, up to ${settings.suggest_cap} a day.`;
+}
+
+export type SuggestionState = "none" | "ready" | "working" | "failed" | "dismissed";
+export type SuggestionSource = { kind: "knowledge" | "reference" | "thread"; ref: string };
+export type Suggestion = {
+  state: SuggestionState; text: string; sources: SuggestionSource[]; gaps: string[]; edits_count: number;
+  stale: boolean; reason: string | null; busy: boolean; generated_at: string | null;
+};
+export const SUGGEST_POLL_MS = 2000;
+export const SUGGEST_POLL_MAX_MS = 90_000;
+export const SUGGEST_FOLD_CHARS = 320;   // about four lines of the card: longer text is folded with "Show more"
+export const SUGGEST_SAVE_MAX = 3600;    // the longest text that fits in one chat message together with the ticket line
+
+export function parseSuggestion(raw: unknown): Suggestion | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.state !== "none" && r.state !== "ready" && r.state !== "working" && r.state !== "failed" && r.state !== "dismissed") return null;
+  const sources: SuggestionSource[] = [];
+  if (Array.isArray(r.sources)) {
+    for (const item of r.sources.slice(0, 12)) {
+      if (typeof item !== "object" || item === null) continue;
+      const o = item as Record<string, unknown>;
+      if ((o.kind === "knowledge" || o.kind === "reference" || o.kind === "thread") && typeof o.ref === "string") sources.push({ kind: o.kind, ref: o.ref.slice(0, 200) });
+    }
+  }
+  const gaps = Array.isArray(r.gaps) ? r.gaps.filter((g): g is string => typeof g === "string" && g.trim() !== "").slice(0, 8).map((g) => g.slice(0, 200)) : [];
+  return {
+    state: r.state, text: typeof r.text === "string" ? r.text.slice(0, 4000) : "", sources, gaps,
+    edits_count: count(r.edits_count) ? r.edits_count : 0, stale: r.stale === true, reason: text(r.reason, 40), busy: r.busy === true,
+    generated_at: text(r.generated_at, 60),
+  };
+}
+
+// Only a ticket that needs a reply (open) or the owner (attention) gets a suggestion.
+export const suggestionEligible = (status: TicketStatus): boolean => status === "open" || status === "attention";
+
+// What to do next while a suggestion is being prepared: ask again (the server was busy with another ticket), read it again, or stop (done, nothing to
+// wait for, or 90 seconds passed).
+export function suggestionPollAction(s: Suggestion | null, elapsedMs: number): "post" | "get" | "stop" {
+  if (elapsedMs >= SUGGEST_POLL_MAX_MS) return "stop";
+  if (s === null) return "get";
+  if (s.state === "working") return "get";
+  if (s.state === "none" && s.busy) return "post";
+  return "stop";
+}
+
+export type SuggestionView = "hidden" | "working" | "ready" | "failed" | "dismissed" | "limit";
+// What the card shows. `loading`: the first answer has not come yet. A ticket that does not need a reply, or with the setting off, shows nothing.
+export function suggestionView(s: Suggestion | null, status: TicketStatus, loading: boolean): SuggestionView {
+  if (!suggestionEligible(status)) return "hidden";
+  if (s === null) return loading ? "working" : "hidden";
+  if (s.state === "working" || (s.state === "none" && s.busy)) return "working";
+  if (s.state === "ready") return s.text.trim() ? "ready" : "hidden";
+  if (s.state === "failed") return "failed";
+  if (s.state === "dismissed") return "dismissed";
+  return s.reason === "limit" ? "limit" : "hidden";
+}
+export const SUGGESTION_TEXT: Record<Exclude<SuggestionView, "hidden" | "ready">, string> = {
+  working: "Preparing a suggestion…",
+  failed: "A suggestion could not be prepared this time.",
+  dismissed: "You hid the suggestion. A new one comes if the customer writes again; you can still ask for a reply in the chat.",
+  limit: "Today's limit for suggested replies is used. You can still ask for a reply in the chat.",
+};
+export const SUGGESTION_HINT = "Ask for changes in the chat below.";
+export const SUGGESTION_STALE = "The customer wrote again, so this may be out of date.";
+
+// "saved answer, docs/x.md in owner/repo, the thread": each kind once, references with their file.
+export function sourcesLine(sources: SuggestionSource[]): string | null {
+  const parts: string[] = [];
+  if (sources.some((x) => x.kind === "knowledge")) parts.push("saved answer");
+  const refs = [...new Set(sources.filter((x) => x.kind === "reference").map((x) => x.ref.trim()).filter(Boolean))];
+  for (const ref of refs.slice(0, 3)) {
+    const space = ref.indexOf(" ");
+    parts.push(space > 0 ? `${ref.slice(space + 1).trim()} in ${ref.slice(0, space)}` : ref);
+  }
+  if (refs.length > 3) parts.push(`${refs.length - 3} more`);
+  if (sources.some((x) => x.kind === "thread")) parts.push("the thread");
+  return parts.length > 0 ? `Based on: ${parts.join(", ")}` : null;
+}
+export function gapsLine(gaps: string[]): string | null {
+  const items = gaps.map((g) => g.replace(/\s+/g, " ").trim().replace(/[.;]+$/, "")).filter(Boolean);
+  return items.length > 0 ? `Could not find: ${items.join("; ")}` : null;
+}
+export const suggestionFolded = (textValue: string): boolean => textValue.length > SUGGEST_FOLD_CHARS || textValue.split("\n").length > 5;
+
+export const SAVE_DRAFT_MESSAGE = "Save the suggested reply as a Gmail draft";
+export const ALLOW_DRAFTS_BUTTON = "Allow drafts…";
+export const SAVE_DRAFT_BUTTON = "Save as Gmail draft";
+// The plain message the button sends (the ticket line is put in front by withContext): the exact current text goes with it so the agent drafts exactly that.
+// null when the text is too long to send in one message: the owner asks for a shorter one.
+export function saveDraftMessage(textValue: string): string | null {
+  const body = textValue.trim();
+  return body && body.length <= SUGGEST_SAVE_MAX ? `${SAVE_DRAFT_MESSAGE}.\n\nReply text:\n${body}` : null;
+}
+export const SAVE_TOO_LONG = "This suggestion is too long to save in one click. Ask the agent for a shorter one in the chat.";
+
+// -- approvals asked in the Tickets chat ------------------------------------------------------------------------------------
+// The narrow Tickets box shows an approval the agent is waiting for (a draft, a GitHub read) as a small card with Allow and Deny, instead of
+// only "working…". The decision goes through the same route as the main chat (api.answerThreadApproval).
+
+export type PendingApproval = { approvalId: string; turnId: number | null; tool: string; summary: string; input: Record<string, unknown> };
+export const APPROVAL_PREVIEW_CHARS = 300;
+export const WAITING_FOR_APPROVAL = "Waiting for your approval";
+const TURN_END_EVENTS = ["turn.completed", "turn.failed", "turn.cancelled", "turn.interrupted"];
+
+// The newest approval the agent still waits for: an approval.requested with no later approval.resolved for it, and whose turn did not end.
+// Events are in order.
+export function pendingApprovalOf(events: StoredEvent[]): PendingApproval | null {
+  const open = new Map<string, PendingApproval>();
+  for (const e of events) {
+    if (e.type === "approval.requested" && typeof e.data.approval_id === "string" && e.data.approval_id) {
+      const input = typeof e.data.input === "object" && e.data.input !== null && !Array.isArray(e.data.input) ? (e.data.input as Record<string, unknown>) : {};
+      open.set(e.data.approval_id, {
+        approvalId: e.data.approval_id, turnId: typeof e.turn_id === "number" ? e.turn_id : null,
+        tool: typeof e.data.tool === "string" ? e.data.tool : "", summary: typeof e.data.summary === "string" ? e.data.summary : "", input,
+      });
+    } else if (e.type === "approval.resolved" && typeof e.data.approval_id === "string") {
+      open.delete(e.data.approval_id);
+    } else if (TURN_END_EVENTS.includes(e.type) && typeof e.turn_id === "number") {
+      for (const [id, a] of open) if (a.turnId === e.turn_id) open.delete(id);
+    }
+  }
+  const all = [...open.values()];
+  return all.length > 0 ? all[all.length - 1] : null;
+}
+
+const shortTool = (tool: string): string => tool.replace(/^mcp__[a-z0-9_]+?__/, "").replace(/^composio__/, "");
+const inputText = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && input[key] ? (input[key] as string) : null);
+
+// The tool in plain words: 'Save a Gmail draft on ticket #158', 'Read help/refunds.md in acme/docs', else the server's own summary.
+export function approvalTitle(a: Pick<PendingApproval, "tool" | "summary" | "input">): string {
+  const tool = shortTool(a.tool);
+  if (tool.includes("support_ticket_draft_reply")) {
+    const id = typeof a.input.ticket_id === "number" ? a.input.ticket_id : null;
+    return id !== null ? `Save a Gmail draft on ticket #${id}` : "Save a Gmail draft";
+  }
+  if (tool.startsWith("github_")) {
+    const owner = inputText(a.input, "owner"), repo = inputText(a.input, "repo"), path = inputText(a.input, "path");
+    const where = owner && repo ? `${owner}/${repo}` : "GitHub";
+    return tool === "github_get_file" ? `Read ${path ?? "files"} in ${where}` : `Read from ${where}`;
+  }
+  if (a.summary.trim()) return a.summary.trim().slice(0, 160);
+  return `Allow ${tool.replace(/_/g, " ") || "a tool"}`;
+}
+
+// What the card previews: the draft's text (the first ~300 characters, expandable). Other tools have no text to preview.
+export function approvalPreview(a: Pick<PendingApproval, "tool" | "input">, expanded: boolean): { text: string; folded: boolean } | null {
+  if (!shortTool(a.tool).includes("support_ticket_draft_reply")) return null;
+  const body = inputText(a.input, "body");
+  if (!body) return null;
+  const folded = body.length > APPROVAL_PREVIEW_CHARS;
+  return { text: folded && !expanded ? `${body.slice(0, APPROVAL_PREVIEW_CHARS).trimEnd()}…` : body, folded };
+}
+
+// The status line of the box: waiting for the owner beats working; nothing when idle.
+export function boxStatusLine(working: boolean, pending: PendingApproval | null): string | null {
+  if (pending) return WAITING_FOR_APPROVAL;
+  return working ? "The agent is working…" : null;
+}
