@@ -434,8 +434,8 @@ class _CodexTurn:
     def __post_init__(self) -> None:
         self.computer = self.ctx.computer
         # A computer is the agent's sandbox: its turns always have tools, and they are the computer's.
-        self.tools = bool(app_settings.get("LOCAL_TOOLS_ENABLED")) or self.computer is not None
-        self.mode = self.ctx.approval_mode or "ask"
+        self.tools = not getattr(self.ctx, "no_tools", False) and (bool(app_settings.get("LOCAL_TOOLS_ENABLED")) or self.computer is not None)
+        self.mode = "plan" if getattr(self.ctx, "no_tools", False) else self.ctx.approval_mode or "ask"
         has_gated_mcp = (self.ctx.team_launch is not None or self.ctx.composio_launch is not None
                          or self.ctx.browser is not None or self.ctx.host_motion is not None
                          or self.ctx.community_launch is not None)
@@ -615,13 +615,13 @@ class _CodexTurn:
             }
             note = self.ctx.host_motion.prompt_note()
             instructions = f"{instructions}\n\n{note}" if instructions else note
-        if self.ctx.builtin_apps_off or (self.ctx.composio_launch is not None and bool(self.ctx.composio_apps)):
+        if self.ctx.builtin_apps_off or getattr(self.ctx, "no_tools", False) or (self.ctx.composio_launch is not None and bool(self.ctx.composio_apps)):
             # Codex's own app connectors (its built-in Gmail) bypass this app's account choice, share of mail and no-send
             # rule. A turn that has this app's connected-app tools, and every ticket sort or chat, runs without them
             # (`features.apps`, codex-cli 0.172); only the attached servers remain. Set after the computer config, which
             # replaces `config`.
             common.setdefault("config", {}).setdefault("features", {})["apps"] = False
-        if getattr(self.ctx, "tickets_only", False):
+        if getattr(self.ctx, "tickets_only", False) or getattr(self.ctx, "no_tools", False):
             # Codex's own web search could read any GitHub repository (it did, public pages, outside the owner's reference
             # sources and the guard); a ticket turn reads GitHub only through the guarded connected-apps tools.
             common.setdefault("config", {})["web_search"] = "disabled"

@@ -1009,6 +1009,25 @@ export type ThreadDetail = Thread & {
   active_turn_id: number | null;
 };
 
+export type MeetingAction = { text: string; owner: string | null };
+export type Meeting = {
+  stopping: boolean;
+  id: string;
+  thread_id: number;
+  provider: "meet";
+  title: string;
+  url: string;
+  state: "scheduled" | "queued" | "joining" | "authenticating" | "waiting" | "live" | "ended" | "failed" | "cancelled";
+  join_at: string | null;
+  reply_name: string | null;
+  recap_status: "pending" | "running" | "ready" | "failed" | null;
+  transcript_path: string | null;
+  recap: { summary: string; actions: MeetingAction[] } | null;
+  failure: string | null;
+  created_at: string;
+  ended_at: string | null;
+};
+
 // One frame of a thread's stream. Stored events have a seq and a timestamp;
 // typing frames (text.delta) and runtime.status have neither.
 export type ThreadEvent = {
@@ -1840,6 +1859,23 @@ export const api = {
     request<Thread[]>(`/threads${includeArchived ? "?include_archived=true" : ""}`),
 
   getThread: (threadId: number) => request<ThreadDetail>(`/threads/${threadId}`),
+
+  createMeeting: (threadId: number, input: { url: string; title?: string; join_at?: string; reply_name?: string }) =>
+    request<Meeting>(`/threads/${threadId}/meetings`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  previewMeetingInvite: (threadId: number, invite: string, time_zone: string) =>
+    request<{ url: string; title: string; join_at: string }>(`/threads/${threadId}/meetings/invite`, {
+      method: "POST",
+      body: JSON.stringify({ invite, time_zone }),
+    }),
+  listMeetings: (threadId: number) =>
+    request<{ meetings: Meeting[] }>(`/threads/${threadId}/meetings`, { signal: AbortSignal.timeout(8000) }),
+  cancelMeeting: (threadId: number, meetingId: string) =>
+    request<Meeting>(`/threads/${threadId}/meetings/${encodeURIComponent(meetingId)}/cancel`, {
+      method: "POST", signal: AbortSignal.timeout(8000),
+    }),
 
   // What the agent did in one turn (the newest unless one is named), read-only.
   getThreadTrace: (threadId: number, turnId?: number | null) =>

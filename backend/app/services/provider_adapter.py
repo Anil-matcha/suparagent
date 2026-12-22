@@ -208,6 +208,8 @@ class TurnContext:
     # Confined turns cannot act through alternate tools.
     draft_only: bool = False
     media_review_only: bool = False
+    # The engine only writes text: no shell, file, web or MCP tool is offered to it.
+    no_tools: bool = False
     # Extra instructions from the thread's named agent, for the provider's
     # system prompt (appended, never replacing it), or None. Read fresh each turn.
     instructions: str | None = None

@@ -1,4 +1,4 @@
-"""A headless Chromium started on this machine for one agent, with no Docker computer.
+"""A per-agent Chromium browser started on this machine, with no Docker computer.
 
 The broker (desktop-image/od-browser) is the same program the desktop container runs. Here it is
 started as a process of its own, in its own session, with its own socket, debug port and profile,
@@ -37,6 +37,7 @@ CDP_FILE = "cdp.json"  # in the state dir: where the app finds this browser's de
 # The agent-tool broker writes CDP_FILE; a Chromium the app starts for the live view writes its own record, so the
 # two never overwrite each other (an overwritten record leaves an untracked orphan nobody can stop).
 UI_CDP_FILE = "cdp-ui.json"
+MEETING_AUDIO_BROWSER_FLAGS = ("--autoplay-policy=no-user-gesture-required",)
 CDP_FILES = (CDP_FILE, UI_CDP_FILE)
 # Only these reach Chromium: it never needs the app's secrets (API keys, tokens) from the server's environment.
 CHROME_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"})
@@ -243,6 +244,7 @@ class LocalBrowser:
             if not shared:
                 self._publish_port()
             return
+        # Kept so a broker that dies at start can say why. It goes away with the runtime folder.
         with open(self.runtime / "broker.log", "wb") as log:
             self.process = self.popen(
                 [sys.executable, str(broker), "--serve"], env=env, cwd=str(self.runtime),
@@ -267,12 +269,12 @@ class LocalBrowser:
         raise LocalBrowserError("The browser broker did not start.")
 
     def _last_error(self) -> str:
-        """Return the broker's final error line, if startup failed."""
+        """The last line the broker wrote to its error stream (a Python error names itself there)."""
         try:
             lines = (self.runtime / "broker.log").read_bytes()[-2000:].decode("utf-8", "replace").strip().splitlines()
         except OSError:
             return ""
-        return lines[-1] if lines else ""
+        return lines[-1][:200] if lines else ""
 
     def _publish_port(self) -> None:
         """Tell the app which loopback port Chromium listens on, so the person can watch and take over.
@@ -681,8 +683,9 @@ def _ensure_locked(
             "--disable-background-networking",
             "--disable-sync",
             "--disable-default-apps",
+            # Remote Meet audio is captured through Web Audio outside a gesture.
+            *MEETING_AUDIO_BROWSER_FLAGS,
             "--window-size=1280,800",
-            "--headless=new",
             f"--proxy-server=http://{proxy}",
             # Chrome sends loopback and link-local addresses around a proxy unless told not to.
             "--proxy-bypass-list=<-loopback>",

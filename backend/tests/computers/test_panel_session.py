@@ -73,7 +73,9 @@ async def check_page_controls(viewer, port, folder):
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", no_defaults=True)
-        pages = [p for p in browser.contexts[0].pages if await p.evaluate("!document.hidden")]
+        # Headless Chrome reports every tab as visible: the streamed one is the tab at the panel's 480px width.
+        pages = [p for p in browser.contexts[0].pages if await p.evaluate("innerWidth") == 480]
+        assert len(pages) == 1
         page = pages[0]
         await page.set_content("""
           <input id="field"><input type="file" id="file">

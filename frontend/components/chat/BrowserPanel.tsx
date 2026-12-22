@@ -926,7 +926,7 @@ export function BrowserPanel({
           <div className="flex items-start gap-2">
             <KeyRound size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="font-medium text-ink">Passkeys are not available in this headless browser</p>
+              <p className="font-medium text-ink">Use another Google sign-in method</p>
               <p className="mt-0.5">
                 Choose &ldquo;Try another way&rdquo; (password, 2FA code, or email link) when signing in to{" "}
                 {passkeyWall === "google" ? "Google" : "Microsoft"}.

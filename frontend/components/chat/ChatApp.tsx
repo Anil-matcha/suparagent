@@ -34,6 +34,7 @@ import { ComputerView } from "./ComputerPanel";
 import { ApprovalsPanel } from "@/components/approvals/ApprovalsPanel";
 import type { Remembered } from "./items";
 import { Composer } from "./Composer";
+import { MeetingCard } from "./MeetingCard";
 import { Conversation } from "./Conversation";
 import { ForkPanel } from "./ForkPanel";
 import { WaitingRoutineQuestions } from "./WaitingRoutineQuestions";
@@ -285,6 +286,7 @@ export function ChatApp() {
   const [queuedSending, setQueuedSending] = useState(false);
   const [failedQueued, setFailedQueued] = useState<{ threadId: number; id: string } | null>(null);
   const [focusComposer, setFocusComposer] = useState(false);
+  const [meetingOpenThreadId, setMeetingOpenThreadId] = useState<number | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [answering, setAnswering] = useState<string | null>(null);
   const [approvalErrors, setApprovalErrors] = useState<Record<string, string>>({});
@@ -2219,6 +2221,9 @@ export function ChatApp() {
             onEdit={editFailedSend}
             onDismiss={dismissFailedSend}
           />
+          <MeetingCard key={threadId} threadId={threadId} enabled={thread?.agent_id != null}
+            open={threadId !== null && meetingOpenThreadId === threadId}
+            onClose={() => setMeetingOpenThreadId(null)} />
           <Composer
             draftKey={threadId === null ? "new" : String(threadId)}
             focusRequested={focusComposer}
@@ -2264,6 +2269,9 @@ export function ChatApp() {
             onRemoveCitation={(id) =>
               setCitations((prev) => prev.filter((item) => item.id !== id))
             }
+            onOpenMeetings={threadId !== null && thread?.agent_id != null
+              ? () => setMeetingOpenThreadId((current) => current === threadId ? null : threadId)
+              : undefined}
           />
           </>}
         </main>

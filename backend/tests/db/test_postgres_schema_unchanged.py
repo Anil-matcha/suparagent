@@ -57,6 +57,7 @@ SAVED_APP_TABLES = {"saved_app"}
 CHECK_BACK_TABLES = {"check_back"}
 INBOX_TABLES = {"inbox_seen_ask"}
 KNOWLEDGE_TABLES = {"knowledge_entry"}
+MEETING_TABLES = {"meeting"}
 
 
 def postgres_ddl(table_names: set[str]) -> str:
@@ -124,6 +125,7 @@ def test_every_table_is_covered_by_one_of_the_snapshots():
         | CHECK_BACK_TABLES
         | INBOX_TABLES
         | KNOWLEDGE_TABLES
+        | MEETING_TABLES
     )
     assert covered_tables == set(Base.metadata.tables)
     assert not original_tables() & F04_TABLES
@@ -245,3 +247,7 @@ def test_inbox_table_compiles_to_its_reviewed_postgres_schema():
 
 def test_knowledge_entry_table_compiles_to_its_reviewed_postgres_schema():
     assert postgres_ddl(KNOWLEDGE_TABLES) == snapshot_text(HERE / "postgres_schema_knowledge.sql")
+
+
+def test_meeting_table_compiles_to_its_reviewed_postgres_schema():
+    assert postgres_ddl(MEETING_TABLES) == snapshot_text(HERE / "postgres_schema_meetings.sql")

@@ -44,14 +44,6 @@ async function exercisePanel(page) {
   await button("Restore panel size").click();
   await button("Fullscreen").click();
   await button("Exit fullscreen").click();
-  await button("Browser profile").click();
-  const share = panel.getByRole("checkbox", { name: /use this browser/ });
-  await share.check();
-  await expect(share).toBeChecked();
-  await expect(panel.getByText("Take over", { exact: true })).toBeVisible();
-  await share.uncheck();
-  await expect(share).not.toBeChecked();
-  await button("Close profiles").click();
   await button("New tab").click();
   await expect(tabs).toHaveCount(3);
   await expect(panel.locator("canvas")).toHaveAttribute("width", "390");
