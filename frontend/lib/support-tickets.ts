@@ -36,7 +36,10 @@ export type ThreadMessage = { sender: string | null; at: string | null; from_own
 export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
 // What the latest sort run did, from the server: how many of the `requested` tickets left review (`sorted`). `at` is epoch ms.
 export type TicketSortResult = { state: "running" | "done" | "unknown"; requested: number; sorted: number; followup: boolean; at: number; reason: string | null };
+// A place the owner chose to look reference answers up in (kept by the server; added by chat, removed with the list's Remove).
+export type ReferenceSource = { kind: "github"; repo: string; path: string | null; label: string | null };
 export type TicketSettings = {
+  reference_sources: ReferenceSource[];
   filter: string; ignored_senders: string[];
   auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
   auto_draft: boolean; auto_draft_cap: number; auto_draft_used: number; // save a draft when a new ticket closely matches a saved answer (off by default)
@@ -153,8 +156,42 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
     auto_sync: AUTO_SYNC_OPTIONS.some((o) => o.minutes === r.auto_sync) ? (r.auto_sync as number) : 0, next_sync_at: Number.isFinite(nextSync) ? nextSync : null,
     last_sort: parseSortResult(r.last_sort),
+    reference_sources: parseReferenceSources(r.reference_sources),
     chat_thread_id: typeof r.chat_thread_id === "number" && Number.isInteger(r.chat_thread_id) && r.chat_thread_id > 0 ? r.chat_thread_id : null,
   };
+}
+
+const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+export const REFERENCE_MAX = 10;
+
+/** The reference sources from the server: only well-formed GitHub entries, at most 10, no duplicates; anything else is dropped. */
+export function parseReferenceSources(raw: unknown): ReferenceSource[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ReferenceSource[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const r = item as Record<string, unknown>;
+    if (r.kind !== "github" || typeof r.repo !== "string" || !REPO.test(r.repo)) continue;
+    const path = typeof r.path === "string" && r.path && !r.path.split("/").includes("..") ? r.path.slice(0, 200) : null;
+    const key = `${r.repo.toLowerCase()}|${path ?? ""}`;
+    if (seen.has(key) || out.length >= REFERENCE_MAX) continue;
+    seen.add(key);
+    out.push({ kind: "github", repo: r.repo, path, label: text(r.label, 60) });
+  }
+  return out;
+}
+
+/** One list row: the label (or the repo) and, when set, the folder, for example "Help centre · acme/docs · docs/". */
+export function referenceSourceText(s: ReferenceSource): string {
+  const place = s.path ? `${s.repo} · ${s.path}/` : s.repo;
+  return s.label ? `${s.label} · ${place}` : place;
+}
+
+export const REFERENCE_HELP = "Where the agent may look answers up. It asks you first when it needs one and reads only these. To add one, say it in the chat, for example: use acme/docs as the reference.";
+
+export function referenceSourcesText(sources: ReferenceSource[]): string {
+  return sources.length === 0 ? "No reference source chosen yet: the agent will ask you which one to use." : `${sources.length} of ${REFERENCE_MAX} reference sources chosen.`;
 }
 
 function parseSortResult(raw: unknown): TicketSortResult | null {
