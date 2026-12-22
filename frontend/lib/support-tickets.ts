@@ -24,15 +24,23 @@ export type Ticket = {
 };
 export type TicketCounts = Record<TicketStatus, number>;
 export type TicketList = { agent_id: number; counts: TicketCounts; tickets: Ticket[] };
-export type TicketSyncResult = { created: number; reopened: number; waiting: number; checked: number; accounts: number; partial: boolean; error: string | null };
+// `sort`: what the server did after the sync: started (the worker is sorting `count` threads), off, limit (over the daily limit), busy
+// (another sort is running), failed (the engine could not start) or none; `waiting` = tickets left in To review.
+export type SyncSortState = "none" | "off" | "started" | "limit" | "busy" | "failed";
+export type TicketSyncResult = {
+  created: number; reopened: number; waiting: number; checked: number; accounts: number; partial: boolean; error: string | null;
+  sort: { state: SyncSortState; count: number; waiting: number } | null;
+};
 export type TicketChat = { thread_id: number; created: boolean; started: boolean };
 export type ThreadMessage = { sender: string | null; at: string | null; from_owner: boolean; text: string; truncated: boolean };
 export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
 // What the latest sort run did, from the server: how many of the `requested` tickets left review (`sorted`). `at` is epoch ms.
-export type TicketSortResult = { state: "running" | "done" | "unknown"; requested: number; sorted: number; followup: boolean; at: number };
+export type TicketSortResult = { state: "running" | "done" | "unknown"; requested: number; sorted: number; followup: boolean; at: number; reason: string | null };
 export type TicketSettings = {
   filter: string; ignored_senders: string[];
   auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
+  auto_sync: number; // minutes between automatic syncs while the app is open: 0 (off), 15, 30, 60 or 240
+  next_sync_at: number | null; // epoch ms the server planned the next automatic sync (only while auto_sync is on)
   last_sort: TicketSortResult | null;
   chat_thread_id: number | null; // the agent's one Tickets conversation, once it has started
 };
@@ -48,7 +56,6 @@ export const STATUS_HINT: Partial<Record<TicketStatus, string>> = {
 export const PRIORITIES: TicketPriority[] = ["urgent", "high", "normal", "low"];
 export const PRIORITY_LABEL: Record<TicketPriority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 export const SORT_LABEL: Record<TicketSortMode, string> = { priority: "Priority", newest: "Newest", waiting: "Waiting longest" };
-export const SORT_CAP = 100; // tickets one "Sort with the worker" click sends; the server enforces the same cap
 
 const MAX_TICKETS = 500;
 const isStatus = (value: unknown): value is TicketStatus => typeof value === "string" && (FILTERS as string[]).includes(value);
@@ -95,7 +102,15 @@ export function parseTicketSync(raw: unknown): TicketSyncResult | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (!count(r.created) || !count(r.reopened) || !count(r.waiting) || !count(r.checked) || !count(r.accounts) || typeof r.partial !== "boolean") return null;
-  return { created: r.created, reopened: r.reopened, waiting: r.waiting, checked: r.checked, accounts: r.accounts, partial: r.partial, error: typeof r.error === "string" ? r.error : null };
+  return { created: r.created, reopened: r.reopened, waiting: r.waiting, checked: r.checked, accounts: r.accounts, partial: r.partial, error: typeof r.error === "string" ? r.error : null, sort: parseSyncSort(r.sort) };
+}
+
+const SYNC_SORT_STATES: SyncSortState[] = ["none", "off", "started", "limit", "busy", "failed"];
+function parseSyncSort(raw: unknown): TicketSyncResult["sort"] {
+  if (typeof raw !== "object" || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  if (!SYNC_SORT_STATES.includes(r.state as SyncSortState) || !count(r.count) || !count(r.waiting)) return null;
+  return { state: r.state as SyncSortState, count: r.count, waiting: r.waiting };
 }
 
 export function parseTicketChat(raw: unknown): TicketChat | null {
@@ -126,9 +141,11 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
   const cap = typeof r.auto_sort_cap === "number" && Number.isInteger(r.auto_sort_cap) && r.auto_sort_cap >= 1 && r.auto_sort_cap <= 500 ? r.auto_sort_cap : 50;
   const used = count(r.auto_sort_used) ? r.auto_sort_used : 0;
   const synced = typeof r.last_synced_at === "string" ? Date.parse(r.last_synced_at) : NaN;
+  const nextSync = typeof r.next_sync_at === "string" ? Date.parse(r.next_sync_at) : NaN;
   return {
     filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200),
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
+    auto_sync: AUTO_SYNC_OPTIONS.some((o) => o.minutes === r.auto_sync) ? (r.auto_sync as number) : 0, next_sync_at: Number.isFinite(nextSync) ? nextSync : null,
     last_sort: parseSortResult(r.last_sort),
     chat_thread_id: typeof r.chat_thread_id === "number" && Number.isInteger(r.chat_thread_id) && r.chat_thread_id > 0 ? r.chat_thread_id : null,
   };
@@ -141,7 +158,7 @@ function parseSortResult(raw: unknown): TicketSortResult | null {
   if (!count(r.requested) || !count(r.sorted) || r.sorted > r.requested || typeof r.at !== "string") return null;
   const at = Date.parse(r.at);
   if (!Number.isFinite(at)) return null;
-  return { state: r.state, requested: r.requested, sorted: r.sorted, followup: r.followup === true, at };
+  return { state: r.state, requested: r.requested, sorted: r.sorted, followup: r.followup === true, at, reason: text(r.reason, 120) };
 }
 
 export function parseTicketSort(raw: unknown): TicketSort | null {
@@ -160,17 +177,26 @@ export function inState(tickets: Ticket[], status: TicketStatus): Ticket[] {
   return tickets.filter((t) => t.status === status).sort((a, b) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? "") || b.id - a.id);
 }
 
-// What a refresh found, in the owner's words.
+// What a refresh found, in the owner's words. When the server started the sort run for the new tickets it ends with "Sorting…";
+// the final line comes from the sort result (sortResultText). Tickets over the daily limit stay in To review and the line says so.
 export function syncText(result: TicketSyncResult): string {
   if (result.error === "no_gmail") return "Turn on Gmail for this worker to see tickets.";
-  const parts = [`${plural(result.created, "new ticket")}`];
+  const parts = [plural(result.created, "new ticket")];
   if (result.reopened > 0) parts.push(`${plural(result.reopened, "ticket")} reopened by a customer reply`);
   if (result.waiting > 0) parts.push(`${plural(result.waiting, "ticket")} now waiting on the customer`);
-  const base = parts.join(", ") + ".";
+  let base = "Synced: " + parts.join(", ") + ".";
   if (result.error) return `${base} Some mail could not be read; try again in a moment.`;
-  return result.partial ? `${base} Only the newest mail was read.` : base;
+  if (result.partial) base += " Only the newest mail was read.";
+  const sort = result.sort;
+  if (!sort || result.created === 0) return base;
+  if (sort.state === "started") return `${base} Sorting…` + (sort.waiting > 0 ? ` ${waitText(sort.waiting)}` : "");
+  if (sort.state === "limit") return `${base} ${waitText(sort.waiting)}`;
+  if (sort.state === "busy") return `${base} A sort is already running; these wait in To review until it ends.`;
+  if (sort.state === "failed") return `${base} The worker could not start, so they wait in To review. Ask it to sort them in a moment.`;
+  if (sort.state === "off") return `${base} Automatic sorting is off, so they wait in To review.`;
+  return base;
 }
-
+const waitText = (n: number): string => `${n} wait for tomorrow's limit or ask me to sort them.`;
 
 export function errorText(status: number | undefined, message: string): string {
   if (status === 404) return "That ticket is no longer here (it may be outside this worker's share).";
@@ -231,22 +257,18 @@ export function showTicketsTab(agent: { is_support_worker?: boolean; connector_s
   return agent.is_support_worker === true && ticketAgents([agent]).length > 0;
 }
 
-// What the owner is asked before a sort run, and how many tickets it sends.
 // The honest result line of the latest sort run: never silence when the worker recorded nothing.
-export function sortResultText(result: TicketSortResult | null): string | null {
+export function sortResultText(result: TicketSortResult | null, waiting = 0): string | null {
   if (!result || result.requested === 0) return null;
   if (result.state === "running") return result.followup ? "The worker is finishing the sort…" : "The worker is sorting…";
   if (result.state === "unknown") return "This app could not tell how the last sort went. Check To review.";
-  if (result.sorted === 0) return "The worker did not record any verdicts. Try again, or check that the agent's engine can use the support tools.";
+  const stopped = result.reason ? ` Stopped: ${result.reason}.` : "";
+  if (result.sorted === 0) return (result.reason ? `The worker could not sort: ${result.reason}.` : "The worker did not record any verdicts. Try again, or check that the agent's engine can use the support tools.");
   const left = result.requested - result.sorted;
-  return `Sorted ${result.sorted} of ${result.requested} thread${result.requested === 1 ? "" : "s"}.` + (left > 0 ? ` ${left} still wait in To review.` : "");
+  let line = `Sorted ${result.sorted} of ${result.requested} thread${result.requested === 1 ? "" : "s"}.` + (left > 0 ? ` ${left} still wait in To review.` : "") + stopped;
+  if (waiting > 0) line += ` ${waitText(waiting)}`;
+  return line;
 }
-export const sortCount = (review: number): number => Math.min(review, SORT_CAP);
-export function sortConfirmText(review: number): string {
-  const n = sortCount(review);
-  return `Sort ${plural(n, "thread")} with the worker?${review > n ? ` (${review - n} more wait for the next run.)` : ""} The worker reads mail and uses its time; nothing is sent or changed in Gmail.`;
-}
-
 // The agents the Tickets tab may be offered for: Gmail is on for them. `agents` need only carry an id and their connector scopes.
 export function ticketAgents<T extends { connector_scopes?: Record<string, string> | null; archived_at?: string | null }>(agents: T[]): T[] {
   return agents.filter((a) => !a.archived_at && ["read", "write", "labels"].includes(a.connector_scopes?.gmail ?? ""));
@@ -272,13 +294,37 @@ export function lastSyncedText(at: number | null, now: number): string {
   return at === null ? "Not synced yet" : refreshedText(at, now).replace("Last refreshed", "Last synced");
 }
 
-// What the 'Sort new mail automatically' switch means right now, including today's cap.
+// What the 'Sort new tickets automatically' switch means right now, including today's limit.
 export function autoSortText(settings: TicketSettings, review: number): string {
   if (!settings.auto_sort) {
-    return review > 0 ? `Automatic sorting is off. ${plural(review, "ticket")} waiting in To review.` : "Automatic sorting is off. New mail waits in To review.";
+    return review > 0 ? `Automatic sorting is off. ${plural(review, "ticket")} waiting in To review.` : "Automatic sorting is off. New tickets wait in To review.";
   }
   const left = Math.max(0, settings.auto_sort_cap - settings.auto_sort_used);
-  return `Automatic sorting is on: ${settings.auto_sort_used} of ${plural(settings.auto_sort_cap, "thread")} sorted today` + (left === 0 ? "; new mail waits in To review until tomorrow." : ".");
+  return `Automatic sorting is on: ${settings.auto_sort_used} of ${plural(settings.auto_sort_cap, "thread")} sorted today` + (left === 0 ? "; new tickets wait in To review until tomorrow." : ".");
+}
+
+// 'Sync automatically': the owner's choices, in minutes (0 = off). The server accepts exactly these.
+export const AUTO_SYNC_OPTIONS: { minutes: number; label: string }[] = [
+  { minutes: 0, label: "Off" }, { minutes: 15, label: "Every 15 minutes" }, { minutes: 30, label: "Every 30 minutes" },
+  { minutes: 60, label: "Every hour" }, { minutes: 240, label: "Every 4 hours" },
+];
+export const autoSyncLabel = (minutes: number): string => AUTO_SYNC_OPTIONS.find((o) => o.minutes === minutes)?.label ?? "Off";
+export const AUTO_SYNC_HELP = "Checks Gmail on a timer for new mail and sorts it. It runs only while the app is open; it never sends or changes mail.";
+export const AUTO_SORT_COST_NOTE = "Sorting uses this agent's engine, so it uses your plan or API credit. The daily limit caps it; what is over the limit waits in To review.";
+
+function minutesText(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return minutes < 60 ? plural(minutes, "minute") : plural(Math.round(minutes / 60), "hour");
+}
+
+// "Last synced 6 minutes ago · next sync in 9 minutes" (only while automatic sync is on; null when it is off).
+export function syncScheduleText(settings: TicketSettings | null, refreshedAt: number | null, now: number): string | null {
+  if (!settings || settings.auto_sync === 0) return null;
+  const last = lastSyncedAt(settings, refreshedAt);
+  const lastPart = last === null ? "Not synced yet" : now - last < 60_000 ? "Last synced just now" : `Last synced ${minutesText(now - last)} ago`;
+  const next = settings.next_sync_at;
+  const nextPart = next === null ? "next sync soon" : next - now < 60_000 ? "next sync in under a minute" : `next sync in ${minutesText(next - now)}`;
+  return `${lastPart} · ${nextPart}`;
 }
 
 // -- the chat box and the header chips -------------------------------------------------------------------------------------
@@ -330,6 +376,9 @@ export const EXAMPLES_QUEUE = [
   "Resolve all the receipts and notifications",
   "Ignore everything from this sender",
   "Which tickets have waited the longest?",
+  "Sync my tickets",
+  "Sync every 30 minutes",
+  "Stop automatic sorting",
 ];
 export const EXAMPLES_TICKET = [
   "Resolve this: refunded and replied",

@@ -1090,7 +1090,7 @@ async def set_filter(rt, agent_id: int, text: str) -> dict | None:
 
 
 async def set_auto_sort(rt, agent_id: int, enabled: bool, cap: int | None = None) -> dict | None:
-    """The owner's switch 'Sort new mail automatically' (off by default) and its daily cap. Local settings only."""
+    """The owner's switch 'Sort new tickets automatically' (on by default) and its daily cap. Local settings only."""
     async with rt.session() as db:
         if await _agent(db, rt, agent_id) is None:
             return None
