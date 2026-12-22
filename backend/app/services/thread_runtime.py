@@ -1214,6 +1214,14 @@ class ThreadRuntime:
                     run.routine_grants = None
                     if not apps:
                         return unavailable("uninterrupted_agent_scope_missing")
+                elif turn is not None and turn.origin == "restricted" and _ticket_run(run) and not is_routine:
+                    # The owner's own ticket turn (chat, sort, suggestion; setup and configuration are off, which marks the turn
+                    # "restricted"). Mail goes through the memory server's ticket tools, so only GitHub is mounted, read-only,
+                    # for the owner's reference sources (reference_guard decides which repositories).
+                    apps = {app: "read" for app in apps if app == "github"}
+                    run.ctx.composio_account_scopes = {app: ids for app, ids in run.ctx.composio_account_scopes.items() if app in apps}
+                    if not apps:
+                        return unavailable("ticket_turn_without_github")
                 elif turn is not None and turn.origin not in (None, "person"):
                     from app.db.models.routine import SCHEDULED_TRIGGERS, Routine, RoutineRun
                     if turn.origin != "routine":
