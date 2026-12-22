@@ -100,7 +100,7 @@ export function wheelMessage(point: { x: number; y: number }, dx: number, dy: nu
 }
 
 // Modifier bits as the server expects: Alt 1, Ctrl 2, Meta 4, Shift 8.
-export function modifiers(event: KeyEventLike): number {
+export function modifiers(event: Omit<KeyEventLike, "key">): number {
   return (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
 }
 
@@ -249,8 +249,8 @@ export function viewState(state: ViewState, event: ViewEvent): ViewState {
   if (event === "release") return "starting"; // handing control back goes straight back to watching
   if (event === "frame") return state === "starting" || state === "waiting" ? "watching" : state === "taking" ? "driving" : state;
   if (event === "notrunning") return state === "driving" || state === "taking" || state === "lost" ? state : "waiting";
-  if (event === "drop") return state === "driving" || state === "lost" ? "lost" : "starting";
-  if (event === "take") return state === "watching" ? "taking" : state === "lost" ? "taking" : state;
+  if (event === "drop") return state === "driving" || state === "taking" || state === "lost" ? "lost" : "starting";
+  if (event === "take") return state === "starting" || state === "waiting" ? state : "taking";
   if (event === "failed") return state === "taking" ? "watching" : state;
   return state;
 }

@@ -80,6 +80,15 @@ test('handing control back returns to watching, and a failed take falls back to 
   assert.equal(viewState('lost', 'take'), 'taking'); // reconnect with the same lease
 });
 
+test('takeover recovers even if the socket drops before its first frame', () => {
+  for (const initial of ['watching', 'driving', 'lost']) {
+    const taking = viewState(initial, 'take');
+    assert.equal(taking, 'taking');
+    assert.equal(viewState(taking, 'drop'), 'lost');
+    assert.equal(viewState(taking, 'frame'), 'driving');
+  }
+});
+
 test('a dropped watch reconnects quietly; only a held session shows lost', () => {
   assert.equal(viewState('watching', 'drop'), 'starting');
   assert.equal(viewState('driving', 'drop'), 'lost');
