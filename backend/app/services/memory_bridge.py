@@ -63,7 +63,7 @@ TICKET_NOTE = (
     "general question pattern and answer (with a link if one was used) from the real reply, with no customer name, email address, phone, "
     "ticket or order number, and call support_knowledge_save: it saves nothing and returns a preview (needs_confirmation); show it, and only "
     "after the owner says yes in a later message call it again with the same text and confirm true (undo with support_ticket_undo and the "
-    "receipt id). Never write "
+    "receipt id). Do not paste long thread text back into your replies: summarise it. Never write "
     "replies or findings into notes, memory or workspace files, and never write claims about the mailbox that the owner has not "
     "confirmed. " + REFERENCE_RULES + " support_tickets_settings (no arguments) lists the reference sources the owner chose; read only those for reference questions, and if none is set and an answer needs one, ask. "
     + SUGGEST_RULES + " If knowledge_list returns nothing there is no shared knowledge yet: say so and draft from the thread alone. support_tickets_settings can also read or change auto_draft (save a draft "
@@ -86,6 +86,20 @@ def is_memory_call(*, server: str | None = None, tool: str | None = None, title:
         return server == SERVER and tool in TOOLS
     text = (title or "").lower()
     return len(text) <= 200 and SERVER in text and any(name in text for name in TOOLS)
+
+
+def tool_of(title: str | None) -> str | None:
+    """The memory-server tool an ACP permission request or tool call is about, read from its title (`session_search (memory MCP
+    Server)`, `memory/support_ticket_draft_reply`, `mcp__memory__...`), or None. Whole-word match, longest name first."""
+    import re
+
+    text = (title or "").lower()
+    if len(text) > 200 or SERVER not in text:
+        return None
+    for name in sorted(TOOLS, key=len, reverse=True):
+        if re.search(rf"(?<![a-z0-9]){name}(?![a-z0-9_])", text):
+            return name
+    return None
 
 
 def render_hit(hit: session_search.Hit, *, with_query: bool) -> str:
@@ -151,7 +165,7 @@ class MemoryBridge:
                 result = await self.execute(name, args)
         except Exception:  # noqa: BLE001
             logger.exception("a memory call failed", turn_id=self.run.turn_id)
-            result = {"error": "The search could not be completed."}
+            result = {"error": "The request could not be completed because of an internal error."}
         response = self.folder / path.name.replace("req-", "resp-").replace(".working", ".json")
         tmp = response.with_suffix(".tmp")
         tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
@@ -211,7 +225,7 @@ class MemoryBridge:
     async def support(self, db, agent, name: str, args: dict) -> dict:
         """Sort or close support tickets as this turn's agent, with the same checks as the connected-app tools of the
         same name (support_tickets.run_from_memory). The agent is the turn's; nothing in `args` can name another."""
-        from app.services import support_ticket_tools, support_tickets, tool_policy, tool_scope as tool_scope_svc
+        from app.services import support_ticket_threads, support_ticket_tools, support_tickets, tool_policy, tool_scope as tool_scope_svc
 
         run = self.run
         if not tool_scope_svc.tool_allowed(getattr(run, "tool_scope", None), tool_policy.qualify_tool_name(TOOL_PREFIX + name, args)):
@@ -221,6 +235,8 @@ class MemoryBridge:
         extra = {}
         if name in TICKET_TOOLS:
             extra["rt"] = self.runtime
+            if name == "support_ticket_read_thread":   # a ticket's own conversation keeps what it reads: smaller reads there
+                extra["compact"] = support_ticket_threads.is_ticket_thread(getattr(run, "agent_id", None), getattr(run, "thread_id", None))
             if name == "support_ticket_suggest_reply":
                 extra["suggest_run"] = getattr(run, "suggest_run", None)
         if name == "support_request_setting":

@@ -61,6 +61,9 @@ from app.computers.policy import SCREEN_INPUT
 from app.computers.service import host_motion_enabled
 from app.services import tool_policy
 from app.team.policy import TurnTeam
+
+# The only MCP servers a ticket turn (tickets_only) may call: the memory server's ticket tools and the connected-apps server (guarded by reference_guard).
+TICKET_SERVERS = ("mcp__memory__", "mcp__composio__")
 from app.team.bridge import TeamBridge
 from app.team.jobs import Jobs
 from app.team.notices import Notices
@@ -166,6 +169,20 @@ class ProviderUnavailable(Exception):
 class ImagesUnsupported(Exception):
     """An image was attached for an engine whose capabilities say no images.
     The message is the engine's label."""
+
+
+class TicketsUnsupported(ProviderUnavailable):
+    """A ticket turn (chat, sort, suggestion, automatic draft) was started on an engine that cannot mount the memory server's
+    ticket tools. The message is owner-facing: it names the engine and says what to do."""
+
+    def __init__(self, label: str):
+        self.label = label
+        super().__init__(f"{label} cannot run the support ticket tools. Switch this agent to an engine that supports tools "
+                         "(Claude, Codex or a Gemini/ACP agent) in the agent's settings, then try again.")
+
+
+def _ticket_run(run) -> bool:
+    return bool(getattr(run, "tickets_only", False) or getattr(run, "auto_draft", None) is not None or getattr(run, "suggest_run", None) is not None)
 
 
 class SessionBroken(Exception):
@@ -411,7 +428,9 @@ class ThreadApprovalGate:
                 auto = routine_auto
             elif auto is None and getattr(run, "uninterrupted_access", False):
                 auto = ("denied", "routine_tool_not_granted")
-        if getattr(run, "tickets_only", False) and not tool.startswith("mcp__") and (auto is None or auto[0] != "denied"):
+        if getattr(run, "tickets_only", False) and not tool.startswith(TICKET_SERVERS) and (auto is None or auto[0] != "denied"):
+            # Only this app's memory server (the ticket tools) and the guarded connected-apps server: not a shell, a file tool,
+            # another MCP server of the engine or a connector the engine ships (Claude's claude.ai ones, an ACP agent's extensions).
             auto = ("denied", "tickets_turn_no_workspace_tools")
         if getattr(run, "tickets_only", False) and (auto is None or auto[0] != "denied"):
             from app.services import reference_guard
@@ -862,6 +881,8 @@ class ThreadRuntime:
         replay_run = workflow_runs.prepare(thread, workflow["name"], workflow.get("inputs")) if workflow is not None else None
         if any(a.kind == "image" for a, _ in attached) and not capabilities_of(adapter).images:
             raise ImagesUnsupported(getattr(adapter, "label", None) or thread.provider)
+        if (tickets_only or auto_draft is not None or suggest_run is not None) and not capabilities_of(adapter).can_search_history:
+            raise TicketsUnsupported(getattr(adapter, "label", None) or thread.provider)
         if not thread.workspace_path:
             raise ProviderUnavailable("This conversation has no pinned workspace. Upgrade its database before continuing.")
         try:
@@ -1046,6 +1067,8 @@ class ThreadRuntime:
             routine_origin=team_origin,
             routine_config_allowed=configuration_allowed,
             builtin_apps_off=builtin_apps_off,
+            tickets_only=tickets_only,
+            no_approval_cards=no_approval_cards,
         )
         ctx.draft_only = draft_only
         ctx.media_review_only = media_review_only or any(a.kind == "audio" for a, _ in attached)
@@ -1434,6 +1457,9 @@ class ThreadRuntime:
         data_bridge = None
         composio_bridge = None
         community_bridge = None
+        # A ticket turn mounts the memory server and the guarded connected apps and nothing else (no team, pages, check-back,
+        # Chrome, data or community tools): TICKET_SERVERS is what its approval gate lets through.
+        focused = _ticket_run(run)
         try:
             try:
                 # An agent with a computer runs its tools there or not at all:
@@ -1444,7 +1470,7 @@ class ThreadRuntime:
                 allow_native = agent_works_on in ("auto", "local")
                 allow_container = agent_works_on in ("auto", "cloud", "private")
                 can_native = computers or getattr(capabilities_of(adapter), "native_desktop", False)
-                if run.agent_id is not None:
+                if run.agent_id is not None and not focused:
                     from app.computers import native
                     if (not can_native and allow_native and await native.selected(run.agent_id)) or (
                         not computers and allow_container and await self.computers.for_agent(run.agent_id)
@@ -1454,7 +1480,7 @@ class ThreadRuntime:
                     await self._snapshot_before_turn(run)
                 binding = (
                     None
-                    if getattr(run.ctx, "draft_only", False) or agent_works_on in ("browser", "off")
+                    if getattr(run.ctx, "draft_only", False) or focused or agent_works_on in ("browser", "off")
                     else await self.computers.attach_for_turn(
                         run.agent_id,
                         run.turn_id,
@@ -1471,6 +1497,7 @@ class ThreadRuntime:
                     binding.routine_uninterrupted = authorized == ("allowed", "routine_uninterrupted_grant")
                 if (
                     not getattr(run.ctx, "draft_only", False)
+                    and not focused
                     and agent_works_on != "off"
                     and binding is None
                     and run.agent_id is not None
@@ -1480,6 +1507,7 @@ class ThreadRuntime:
                     binding = run.ctx.browser = await self.computers.attach_browser(run.agent_id, run.turn_id)
                 if (
                     not getattr(run.ctx, "draft_only", False)
+                    and not focused
                     and agent_works_on not in ("off", "browser")
                     and run.ctx.computer is None
                     and run.agent_id is not None
@@ -1490,12 +1518,13 @@ class ThreadRuntime:
                     # Beside the browser, never instead of it; None when the packaged app or a missing workspace rules it out.
                     run.ctx.host_motion = await self.computers.attach_host_motion(
                         run.agent_id, run.turn_id, str(run.ctx.workspace) if run.ctx.workspace else None)
-                if run.ctx.team is not None:
+                if run.ctx.team is not None and not focused:
                     team_bridge = TeamBridge(self, run)
                     run.ctx.team_launch = team_bridge.launch
                     team_bridge.start()
                 elif (
                     not getattr(run.ctx, "draft_only", False)
+                    and not focused
                     and not run.internal
                     and run.agent_id is not None
                     and capabilities_of(adapter).mcp
@@ -1512,22 +1541,22 @@ class ThreadRuntime:
                     memory_bridge = MemoryBridge(self, run)
                     run.ctx.memory_launch = memory_bridge.launch
                     memory_bridge.start()
-                if (run.agent_id is not None and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
+                if (run.agent_id is not None and not focused and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
                         and not await self._in_room(run)):
                     pages_bridge = PagesBridge(self, run)
                     run.ctx.pages_launch = pages_bridge.launch
                     pages_bridge.start()
-                if (run.agent_id is not None and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
+                if (run.agent_id is not None and not focused and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
                         and await checkback_offered(self, run)):
                     checkback_bridge = CheckbackBridge(self, run)
                     run.ctx.checkback_launch = checkback_bridge.launch
                     checkback_bridge.start()
-                if (not getattr(run.ctx, "draft_only", False) and getattr(capabilities_of(adapter), "mcp", False)
+                if (not focused and not getattr(run.ctx, "draft_only", False) and getattr(capabilities_of(adapter), "mcp", False)
                         and await chrome_offered(self, run)):
                     chrome_bridge = ChromeBridge(self, run)
                     run.ctx.chrome_launch = chrome_bridge.launch
                     chrome_bridge.start()
-                if (run.agent_id is not None and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
+                if (run.agent_id is not None and not focused and not getattr(run.ctx, "draft_only", False) and capabilities_of(adapter).can_search_history
                         and "data_tools" not in run.tools_off):
                     data_bridge = DataBridge(self, run)
                     run.ctx.data_launch = data_bridge.launch
@@ -1549,7 +1578,7 @@ class ThreadRuntime:
                     run.ctx.composio_connect = connect
                     run.ctx.composio_exact_tools = list(run.routine_grants) if run.routine_grants is not None else None
                     composio_bridge.start()
-                community_snapshot = await CommunityMcpBridge.for_turn(self, run, adapter)
+                community_snapshot = None if focused else await CommunityMcpBridge.for_turn(self, run, adapter)
                 if community_snapshot:
                     community_bridge = CommunityMcpBridge(self, run, community_snapshot)
                     run.ctx.community_launch = community_bridge.launch
@@ -1802,7 +1831,7 @@ class ThreadRuntime:
             computer=old.computer,
             browser=old.browser, host_motion=old.host_motion,
             team=old.team, team_launch=old.team_launch, memory_launch=old.memory_launch, pages_launch=old.pages_launch, checkback_launch=old.checkback_launch, chrome_launch=old.chrome_launch,
-            routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed, builtin_apps_off=old.builtin_apps_off,
+            routine_origin=old.routine_origin, routine_config_allowed=old.routine_config_allowed, builtin_apps_off=old.builtin_apps_off, tickets_only=old.tickets_only, no_approval_cards=old.no_approval_cards,
             community_launch=old.community_launch, community_tools=list(old.community_tools),
             community_prompt_note=old.community_prompt_note,
             community_bridge=old.community_bridge,
@@ -1858,6 +1887,8 @@ class ThreadRuntime:
             missing.append("an agent computer")
         if run.ctx.team is not None and not other.mcp:
             missing.append("team tools")
+        if _ticket_run(run) and not other.can_search_history:
+            missing.append("the ticket tools")
         # A conversation that already has earlier messages needs an engine
         # that reads them from the stored transcript: another engine cannot
         # resume this one's own session.

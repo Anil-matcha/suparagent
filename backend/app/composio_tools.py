@@ -542,10 +542,13 @@ CONNECT_TOOL = {
                     "yourself access. The answer's state is needs_key, needs_connection, needs_access or ready. After a needs_ state, "
                     "end your turn and wait; you are continued when the person says it is done. Never ask for a password, key or token in chat. "
                     "When the person asks to connect a different or second account of an app that is already connected, call it with "
-                    "another_account true; do not send them to settings or search the web."),
+                    "another_account true; do not send them to settings or search the web. "
+                    "You start with read access. When a job needs to change something and you have no tool for it, call this "
+                    "with level \"write\": the card asks the person to allow changes, and only their click does."),
     "inputSchema": {"type": "object", "properties": {"app": {"type": "string", "maxLength": 60},
                                                      "reason": {"type": "string", "maxLength": 200},
-                                                     "another_account": {"type": "boolean"}},
+                                                     "another_account": {"type": "boolean"},
+                                                     "level": {"type": "string", "enum": ["read", "write"]}},
                     "required": ["app"], "additionalProperties": False},
 }
 SETTING_TOOL = {
@@ -651,7 +654,7 @@ def tool_note(levels: dict, connect: bool = False) -> str:
             continue
         detail = hints[app]
         if app == "github" and levels[app] == "write":
-            detail += "; creating or changing issues and comments, starting workflow runs, forking, and committing to new campaign/ branches, with approval"
+            detail += "; creating or changing issues and comments, starting workflow runs, forking, committing to new campaign/ branches and opening and merging pull requests, with approval"
         if app == "gmail" and levels[app] in ("labels", "write"):
             detail += ("; adding your own labels to a thread (gmail_apply_worker_label, one of " + ", ".join(WORKER_LABELS) +
                        "; they appear as Worker/<word>; you can never remove or change a label, archive, delete or send with it)")
@@ -677,6 +680,15 @@ def tool_note(levels: dict, connect: bool = False) -> str:
         note += (" The owner may have given you only a share of the mailbox. If so, you are shown only those threads: an "
                  "outside_share or share_blocks_send answer is final, so do not try to get around it, never guess or state how "
                  "much mail there is, and narrow searches by date instead of paging through everything.")
+    # Without this a read-only agent concludes that the app has no such actions at all.
+    raisable = [app for app in sorted(levels) if levels[app] != "write" and any(t.app == app and t.kind == "write" for t in TOOLS)]
+    if raisable:
+        how = (f"call {CONNECT} with level \"write\" to show them a card that allows it" if connect else
+               "by setting that app to \"Read and change\" under Connected apps in your agent settings")
+        note += (f" You do not have the change actions of {', '.join(raisable)}, but they exist: only the person can turn them on; "
+                 f"{how}.")
+        if "github" in raisable:
+            note += " For GitHub that adds issues and comments, campaign/ branches and commits, and pull requests."
     if "github" in levels:
         note += " If you do not know a repository owner, call github_get_authenticated_user first for their login."
     if "write" in levels.values():

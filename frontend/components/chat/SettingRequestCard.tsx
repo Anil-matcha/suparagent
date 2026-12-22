@@ -20,7 +20,7 @@ function HistoryLearningCard({ item, threadId, onContinue, sendDisabled = false 
 }) {
   const who = item.agentName || `Agent ${item.agentId}`;
   const storage = typeof window === "undefined" ? null : window.localStorage;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState("label:support");
   const [done, setDone] = useState(false);
   const [sent, setSent] = useState(() => wasResumed(item.requestId, storage));
   const [busy, setBusy] = useState<"allow" | "continue" | null>(null);
@@ -68,11 +68,11 @@ function HistoryLearningCard({ item, threadId, onContinue, sendDisabled = false 
         <p className="text-xs text-muted">{OFFER_SHORT} Nothing is used until you accept what it learns.</p>
         <label className="block text-xs font-medium">
           Gmail label or search for your support mail
-          <input className="mt-1 w-full rounded-field border border-line bg-surface px-2 py-1 text-sm" value={query} maxLength={200}
-            disabled={busy !== null} placeholder="label:support" onChange={(event) => setQuery(event.target.value)} />
+          <input className={`mt-1 w-full rounded-field border bg-surface px-2 py-1 text-sm ${error ? "border-danger" : "border-line"}`} value={query} maxLength={200}
+            disabled={busy !== null} placeholder="label:support" onChange={(event) => { setQuery(event.target.value); setError(null); }} />
         </label>
         <p className="text-xs leading-5 text-muted">{SEARCH_HELP} {OFFER_DETAIL}</p>
-        <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => void allow()}>
+        <button type="button" className={BUTTON} disabled={busy !== null || cleanQuery(query) === null} onClick={() => void allow()}>
           {busy === "allow" ? "Saving…" : "Turn on"}
         </button>
       </>}

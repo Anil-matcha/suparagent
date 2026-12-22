@@ -31,6 +31,8 @@ export type TicketSyncResult = {
   created: number; reopened: number; waiting: number; checked: number; accounts: number; partial: boolean; error: string | null;
   sort: { state: SyncSortState; count: number; waiting: number } | null;
 };
+// One ticket's own conversation (kept by the server; `closed`: the ticket was resolved, skipped or ignored, so the next message after a reopen starts a fresh one).
+export type TicketConversation = { ticket_id: number; thread_id: number; closed: boolean };
 export type TicketChat = { thread_id: number; created: boolean; started: boolean };
 export type ThreadMessage = { sender: string | null; at: string | null; from_owner: boolean; text: string; truncated: boolean };
 export type TicketThread = { ticket_id: number; messages: ThreadMessage[]; older_not_shown: boolean };
@@ -47,7 +49,9 @@ export type TicketSettings = {
   auto_sync: number; // minutes between automatic syncs while the app is open: 0 (off), 15, 30, 60 or 240
   next_sync_at: number | null; // epoch ms the server planned the next automatic sync (only while auto_sync is on)
   last_sort: TicketSortResult | null;
-  chat_thread_id: number | null; // the agent's one Tickets conversation, once it has started
+  chat_thread_id: number | null; // the agent's one queue-wide Tickets conversation, once it has started
+  ticket_conversations: TicketConversation[]; // each ticket's own conversation
+  open_conversations: number; // how many of them are not closed
 };
 export type TicketSort = { thread_id: number | null; count: number; batches: number; started: boolean };
 
@@ -162,7 +166,45 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     last_sort: parseSortResult(r.last_sort),
     reference_sources: parseReferenceSources(r.reference_sources),
     chat_thread_id: typeof r.chat_thread_id === "number" && Number.isInteger(r.chat_thread_id) && r.chat_thread_id > 0 ? r.chat_thread_id : null,
+    ticket_conversations: parseConversations(r.ticket_conversations),
+    open_conversations: count(r.open_conversations) ? r.open_conversations : 0,
   };
+}
+
+export function parseConversations(raw: unknown): TicketConversation[] {
+  if (!Array.isArray(raw)) return [];
+  const found: TicketConversation[] = [];
+  for (const item of raw.slice(0, 5000)) {
+    if (typeof item !== "object" || item === null) continue;
+    const c = item as Record<string, unknown>;
+    if (typeof c.ticket_id === "number" && Number.isInteger(c.ticket_id) && c.ticket_id > 0 && typeof c.thread_id === "number" && Number.isInteger(c.thread_id) && c.thread_id > 0) {
+      found.push({ ticket_id: c.ticket_id, thread_id: c.thread_id, closed: c.closed === true });
+    }
+  }
+  return found;
+}
+
+// Which conversation the chat box shows and polls: with a ticket open, THAT ticket's own conversation (none yet: nothing to show, the first
+// message creates it); with no ticket open, the one queue conversation.
+export function boxThreadFor(ticketId: number | null, conversations: TicketConversation[], queueThread: number | null): number | null {
+  if (ticketId === null) return queueThread;
+  return conversations.find((c) => c.ticket_id === ticketId)?.thread_id ?? null;
+}
+
+// After a message: the conversation a ticket now has (a new one replaces a closed or rolled-over one).
+export function withConversation(conversations: TicketConversation[], ticketId: number, threadId: number): TicketConversation[] {
+  return [...conversations.filter((c) => c.ticket_id !== ticketId), { ticket_id: ticketId, thread_id: threadId, closed: false }];
+}
+
+// The small muted line in the box: which conversation a message goes to.
+export function ownConversationLine(ticketOpen: boolean, hasThread: boolean): string | null {
+  if (!ticketOpen) return null;
+  return hasThread ? "This ticket has its own conversation." : "Your first message starts this ticket's own conversation.";
+}
+
+// In the Tickets settings: how many tickets have a conversation that is not closed.
+export function openConversationsText(n: number): string {
+  return n === 0 ? "No ticket has an open conversation." : `${plural(n, "ticket")} ${n === 1 ? "has" : "have"} an open conversation.`;
 }
 
 const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
@@ -465,6 +507,13 @@ export const AFTER_DRAFT_WAIT = "Wait for their reply";
 export const AFTER_DRAFT_LEAVE = "Leave it open";
 export const AFTER_DRAFT_CHIPS = [AFTER_DRAFT_RESOLVE, AFTER_DRAFT_WAIT, AFTER_DRAFT_LEAVE];
 export const DRAFT_TOOL = "support_ticket_draft_reply";
+// Engines spell a tool differently: `mcp__memory__x` (Claude, our approvals), `mcp:memory.x` (Codex), `memory/x`, `x (memory MCP Server)` (ACP
+// titles). Detection is a substring on the base name, never on one spelling.
+export const isDraftTool = (name: unknown): boolean => typeof name === "string" && name.toLowerCase().includes(DRAFT_TOOL);
+const ticketIdOf = (value: unknown): number | null => {
+  const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof n === "number" && Number.isInteger(n) ? n : null;
+};
 export const DRAFT_SAVED_LINE = "Draft saved in Gmail. Send it from Gmail drafts; this ticket moves to Waiting after you send.";
 
 type StoredEvent = { type: string; turn_id?: number | null; data: Record<string, unknown> };
@@ -480,14 +529,14 @@ export function draftedTicketOf(events: StoredEvent[]): DraftSeen | null {
   let found: DraftSeen | null = null;
   for (const e of events) {
     if (e.turn_id !== turn) continue;
-    if (e.type === "tool.started" && typeof e.data.call_id === "string" && typeof e.data.name === "string" && e.data.name.includes(DRAFT_TOOL)) {
+    if (e.type === "tool.started" && typeof e.data.call_id === "string" && isDraftTool(e.data.name)) {
       const input = e.data.input as Record<string, unknown> | null | undefined;
-      calls.set(e.data.call_id, typeof input?.ticket_id === "number" ? input.ticket_id : null);
+      calls.set(e.data.call_id, ticketIdOf(input?.ticket_id));
     } else if (e.type === "tool.completed" && typeof e.data.call_id === "string" && calls.has(e.data.call_id) && e.data.ok !== false) {
       const output = typeof e.data.output === "string" ? e.data.output : "";
       // The memory server returns the result's text line (the JSON form is accepted too).
-      if (!/"drafted"\s*:\s*true/.test(output) && !/^Saved a Gmail draft reply for ticket #\d+/.test(output)) continue;
-      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output) ?? /^Saved a Gmail draft reply for ticket #(\d+)/.exec(output);
+      if (!/"drafted"\s*:\s*true/.test(output) && !/Saved a Gmail draft reply for ticket #\d+/.test(output)) continue;
+      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output) ?? /Saved a Gmail draft reply for ticket #(\d+)/.exec(output);
       const id = fromOutput ? Number(fromOutput[1]) : calls.get(e.data.call_id) ?? null;
       if (id !== null) found = { turnId: turn, ticketId: id };
     }
@@ -714,14 +763,15 @@ export function pendingApprovalOf(events: StoredEvent[]): PendingApproval | null
   return all.length > 0 ? all[all.length - 1] : null;
 }
 
-const shortTool = (tool: string): string => tool.replace(/^mcp__[a-z0-9_]+?__/, "").replace(/^composio__/, "");
+const shortTool = (tool: string): string =>
+  tool.replace(/^mcp__[a-z0-9_]+?__/, "").replace(/^mcp:[a-z0-9_-]+\./i, "").replace(/^[a-z0-9_-]+\//i, "").replace(/\s*\(.*\)\s*$/, "").replace(/^composio__/, "").trim();
 const inputText = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && input[key] ? (input[key] as string) : null);
 
 // The tool in plain words: 'Save a Gmail draft on ticket #158', 'Read help/refunds.md in acme/docs', else the server's own summary.
 export function approvalTitle(a: Pick<PendingApproval, "tool" | "summary" | "input">): string {
   const tool = shortTool(a.tool);
-  if (tool.includes("support_ticket_draft_reply")) {
-    const id = typeof a.input.ticket_id === "number" ? a.input.ticket_id : null;
+  if (isDraftTool(tool)) {
+    const id = ticketIdOf(a.input.ticket_id);
     return id !== null ? `Save a Gmail draft on ticket #${id}` : "Save a Gmail draft";
   }
   if (tool.startsWith("github_")) {
@@ -735,7 +785,7 @@ export function approvalTitle(a: Pick<PendingApproval, "tool" | "summary" | "inp
 
 // What the card previews: the draft's text (the first ~300 characters, expandable). Other tools have no text to preview.
 export function approvalPreview(a: Pick<PendingApproval, "tool" | "input">, expanded: boolean): { text: string; folded: boolean } | null {
-  if (!shortTool(a.tool).includes("support_ticket_draft_reply")) return null;
+  if (!isDraftTool(shortTool(a.tool))) return null;
   const body = inputText(a.input, "body");
   if (!body) return null;
   const folded = body.length > APPROVAL_PREVIEW_CHARS;

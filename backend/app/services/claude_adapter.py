@@ -466,10 +466,12 @@ class ClaudeAdapter:
         if ctx.images:
             extra["images"] = ctx.images
         approval_mode = ctx.approval_mode
-        if approval_mode == "approve_for_me" and any((
+        if approval_mode == "approve_for_me" and (ctx.tickets_only or ctx.builtin_apps_off or any((
             ctx.computer, ctx.browser, ctx.host_motion, ctx.team_launch,
             ctx.composio_launch, ctx.community_launch,
-        )):
+        ))):
+            # A ticket turn too: the memory server's draft tool must reach the owner's card, and the CLI's own reviewer
+            # (`--permission-mode auto`) would answer it without asking this app.
             # These tools have app-level grants and must keep reaching their
             # own approval gates. Claude's native reviewer is for local CLI
             # tools only on this app's supported path.

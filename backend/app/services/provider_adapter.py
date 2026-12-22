@@ -231,6 +231,11 @@ class TurnContext:
     # True for a ticket sort or a ticket chat: an engine that ships its own app connectors (Codex's built-in Gmail)
     # switches them off for this turn, so only this app's connected-app tools can reach the mailbox.
     builtin_apps_off: bool = False
+    # A ticket turn (chat, sort, suggestion, automatic draft): only the memory server's ticket tools and the guarded connected-apps
+    # tools may run. no_approval_cards: nobody is there, so a call that needs a card is refused at once. Adapters read these to
+    # skip any engine-side shortcut that would answer a permission request before the approval gate (thread_runtime.py).
+    tickets_only: bool = False
+    no_approval_cards: bool = False
     # The MCP server giving the turn the agent's past-conversation search
     # (memory_bridge.py), when the engine can mount one.
     memory_launch: object | None = None

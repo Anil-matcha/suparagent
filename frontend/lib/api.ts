@@ -1619,8 +1619,10 @@ export const api = {
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
   removeTicketReferenceSource: (agentId: number, repo: string, path?: string | null) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/reference-sources?repo=${encodeURIComponent(repo)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, { method: "DELETE" }),
-  // The chat box of the Tickets tab: one message to the agent's single Tickets conversation (created on first use).
-  ticketsChat: (agentId: number, message: string) => request<TicketChatResponse>(`/agents/${agentId}/tickets/chat`, { method: "POST", body: JSON.stringify({ message }) }),
+  // The chat box of the Tickets tab: one message to the queue conversation, or (with a ticket id) to that ticket's own one.
+  // With a ticket id the message goes to that ticket's own conversation (created on its first message).
+  ticketsChat: (agentId: number, message: string, ticketId?: number | null) =>
+    request<TicketChatResponse>(`/agents/${agentId}/tickets/chat`, { method: "POST", body: JSON.stringify(ticketId ? { message, ticket_id: ticketId } : { message }) }),
   getTicketReceipts: (agentId: number) => request<unknown>(`/agents/${agentId}/tickets/receipts`),
   undoTicketReceipt: (agentId: number, receiptId: string) =>
     request<{ restored: number; skipped: { id: number; reason: string }[] }>(`/agents/${agentId}/tickets/receipts/${encodeURIComponent(receiptId)}/undo`, { method: "POST" }),
@@ -1947,6 +1949,9 @@ export const api = {
   draftAgent: (description: string, provider?: string | null) =>
     request<AgentDraft>("/agents/draft", { method: "POST", body: JSON.stringify({ description, ...(provider ? { provider } : {}) }) }),
 
+  // After the person allowed an app from a card: the agent's other jobs that were waiting for it go on.
+  resumeJobsAfterAccess: (agentId: number, threadId: number | null) =>
+    request<{ continued: number[] }>("/team/jobs/access-granted", { method: "POST", body: JSON.stringify({ agent_id: agentId, thread_id: threadId }) }),
   // Only the fields given change; `archived` archives or restores.
   updateAgent: (agentId: number, change: Partial<AgentInput> & { archived?: boolean }) =>
     request<Agent>(`/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(change) }),
