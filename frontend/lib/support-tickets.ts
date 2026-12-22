@@ -507,6 +507,13 @@ export const AFTER_DRAFT_WAIT = "Wait for their reply";
 export const AFTER_DRAFT_LEAVE = "Leave it open";
 export const AFTER_DRAFT_CHIPS = [AFTER_DRAFT_RESOLVE, AFTER_DRAFT_WAIT, AFTER_DRAFT_LEAVE];
 export const DRAFT_TOOL = "support_ticket_draft_reply";
+// Engines spell a tool differently: `mcp__memory__x` (Claude, our approvals), `mcp:memory.x` (Codex), `memory/x`, `x (memory MCP Server)` (ACP
+// titles). Detection is a substring on the base name, never on one spelling.
+export const isDraftTool = (name: unknown): boolean => typeof name === "string" && name.toLowerCase().includes(DRAFT_TOOL);
+const ticketIdOf = (value: unknown): number | null => {
+  const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof n === "number" && Number.isInteger(n) ? n : null;
+};
 export const DRAFT_SAVED_LINE = "Draft saved in Gmail. Send it from Gmail drafts; this ticket moves to Waiting after you send.";
 
 type StoredEvent = { type: string; turn_id?: number | null; data: Record<string, unknown> };
@@ -522,14 +529,14 @@ export function draftedTicketOf(events: StoredEvent[]): DraftSeen | null {
   let found: DraftSeen | null = null;
   for (const e of events) {
     if (e.turn_id !== turn) continue;
-    if (e.type === "tool.started" && typeof e.data.call_id === "string" && typeof e.data.name === "string" && e.data.name.includes(DRAFT_TOOL)) {
+    if (e.type === "tool.started" && typeof e.data.call_id === "string" && isDraftTool(e.data.name)) {
       const input = e.data.input as Record<string, unknown> | null | undefined;
-      calls.set(e.data.call_id, typeof input?.ticket_id === "number" ? input.ticket_id : null);
+      calls.set(e.data.call_id, ticketIdOf(input?.ticket_id));
     } else if (e.type === "tool.completed" && typeof e.data.call_id === "string" && calls.has(e.data.call_id) && e.data.ok !== false) {
       const output = typeof e.data.output === "string" ? e.data.output : "";
       // The memory server returns the result's text line (the JSON form is accepted too).
-      if (!/"drafted"\s*:\s*true/.test(output) && !/^Saved a Gmail draft reply for ticket #\d+/.test(output)) continue;
-      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output) ?? /^Saved a Gmail draft reply for ticket #(\d+)/.exec(output);
+      if (!/"drafted"\s*:\s*true/.test(output) && !/Saved a Gmail draft reply for ticket #\d+/.test(output)) continue;
+      const fromOutput = /"ticket_id"\s*:\s*(\d+)/.exec(output) ?? /Saved a Gmail draft reply for ticket #(\d+)/.exec(output);
       const id = fromOutput ? Number(fromOutput[1]) : calls.get(e.data.call_id) ?? null;
       if (id !== null) found = { turnId: turn, ticketId: id };
     }
@@ -756,14 +763,15 @@ export function pendingApprovalOf(events: StoredEvent[]): PendingApproval | null
   return all.length > 0 ? all[all.length - 1] : null;
 }
 
-const shortTool = (tool: string): string => tool.replace(/^mcp__[a-z0-9_]+?__/, "").replace(/^composio__/, "");
+const shortTool = (tool: string): string =>
+  tool.replace(/^mcp__[a-z0-9_]+?__/, "").replace(/^mcp:[a-z0-9_-]+\./i, "").replace(/^[a-z0-9_-]+\//i, "").replace(/\s*\(.*\)\s*$/, "").replace(/^composio__/, "").trim();
 const inputText = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && input[key] ? (input[key] as string) : null);
 
 // The tool in plain words: 'Save a Gmail draft on ticket #158', 'Read help/refunds.md in acme/docs', else the server's own summary.
 export function approvalTitle(a: Pick<PendingApproval, "tool" | "summary" | "input">): string {
   const tool = shortTool(a.tool);
-  if (tool.includes("support_ticket_draft_reply")) {
-    const id = typeof a.input.ticket_id === "number" ? a.input.ticket_id : null;
+  if (isDraftTool(tool)) {
+    const id = ticketIdOf(a.input.ticket_id);
     return id !== null ? `Save a Gmail draft on ticket #${id}` : "Save a Gmail draft";
   }
   if (tool.startsWith("github_")) {
@@ -777,7 +785,7 @@ export function approvalTitle(a: Pick<PendingApproval, "tool" | "summary" | "inp
 
 // What the card previews: the draft's text (the first ~300 characters, expandable). Other tools have no text to preview.
 export function approvalPreview(a: Pick<PendingApproval, "tool" | "input">, expanded: boolean): { text: string; folded: boolean } | null {
-  if (!shortTool(a.tool).includes("support_ticket_draft_reply")) return null;
+  if (!isDraftTool(shortTool(a.tool))) return null;
   const body = inputText(a.input, "body");
   if (!body) return null;
   const folded = body.length > APPROVAL_PREVIEW_CHARS;

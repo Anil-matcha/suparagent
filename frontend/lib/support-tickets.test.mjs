@@ -388,6 +388,24 @@ test('a draft is also recognised from the memory server text line', () => {
   assert.deepEqual(draftedTicketOf(text), { turnId: 9, ticketId: 156 });
 });
 
+test('a draft is recognised whatever way the engine spells the tool and whatever the result wrapper', () => {
+  const line = 'Saved a Gmail draft reply for ticket #77 (nothing was sent).';
+  for (const name of ['mcp__memory__support_ticket_draft_reply', 'mcp:memory.support_ticket_draft_reply', 'memory/support_ticket_draft_reply', 'support_ticket_draft_reply (memory MCP Server)', 'Memory: Support_Ticket_Draft_Reply']) {
+    for (const output of [line, `Gmail drafts: https://mail.google.com/#drafts\n${line}`, `tool result: ${line}`, JSON.stringify({ drafted: true, ticket_id: 77 })]) {
+      const events = [ev('turn.started', 1, {}), ev('tool.started', 1, { call_id: 'k', name, input: { ticket_id: '77' } }), ev('tool.completed', 1, { call_id: 'k', ok: true, output })];
+      assert.deepEqual(draftedTicketOf(events), { turnId: 1, ticketId: 77 }, `${name} / ${output.slice(0, 20)}`);
+    }
+  }
+});
+
+test('the approval card reads the draft tool in every spelling', () => {
+  for (const tool of ['mcp__memory__support_ticket_draft_reply', 'mcp:memory.support_ticket_draft_reply', 'memory/support_ticket_draft_reply', 'support_ticket_draft_reply (memory MCP Server)']) {
+    assert.equal(approvalTitle({ tool, summary: '', input: { ticket_id: 12 } }), 'Save a Gmail draft on ticket #12', tool);
+    assert.equal(approvalPreview({ tool, input: { ticket_id: 12, body: 'Hello' } }, false)?.text, 'Hello', tool);
+  }
+  assert.equal(approvalPreview({ tool: 'mcp__memory__support_tickets_list', input: { body: 'x' } }, false), null);
+});
+
 test('the three chips show only for the drafted open ticket until dismissed', () => {
   const draft = { turnId: 3, ticketId: 152 };
   assert.deepEqual(afterDraftChips(draft, { id: 152, status: 'open' }, null), ['Resolve it now', 'Wait for their reply', 'Leave it open']);
