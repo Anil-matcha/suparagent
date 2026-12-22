@@ -132,6 +132,34 @@ def _record_port(path: Path) -> int | None:
         port, pid = int(record["port"]), int(record["pid"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        # Windows does not support the POSIX os.kill(pid, 0) existence check;
+        # it raises WinError 87 even for a live process. Verify the recorded
+        # Chrome process through the kernel instead, or the Browser viewer
+        # treats every running instance as stale and gets stuck reconnecting.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return port if ctypes.get_last_error() == 5 else None  # Access denied still means the PID exists.
+        try:
+            exit_code = wintypes.DWORD()
+            if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) and exit_code.value == 259:
+                return port
+            return None
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except PermissionError:
@@ -149,6 +177,11 @@ def debug_port(folder: Path) -> int | None:
         if port is not None:
             return port
     return None
+
+
+def ui_debug_port(folder: Path) -> int | None:
+    """The persistent browser opened for the person's Browser workspace, if it is running."""
+    return _record_port(folder / "cdp-ui.json")
 
 
 def _page_ws(port: int, target_id: str) -> str | None:
