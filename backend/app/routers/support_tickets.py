@@ -13,6 +13,7 @@ POST /api/v1/agents/{id}/tickets/{ticket}/ignore-sender  move this sender's tick
 DELETE /api/v1/agents/{id}/tickets/ignored-senders?sender=  stop ignoring a sender
 PUT  /api/v1/agents/{id}/tickets/{ticket}/priority       the owner's own priority (never changes the status)
 PUT  /api/v1/agents/{id}/tickets/auto-sort               'Sort new tickets automatically' (on by default) and its daily cap
+PUT  /api/v1/agents/{id}/tickets/auto-draft              'Save a draft reply when a new ticket closely matches a saved answer' (off by default) and its daily cap
 PUT  /api/v1/agents/{id}/tickets/auto-sync               'Sync automatically' every 0 (off, default), 15, 30, 60 or 240 minutes, while the app is open
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
 POST /api/v1/agents/{id}/tickets/merge-duplicates       merge the same email seen in two Gmail accounts (local only)
@@ -26,10 +27,11 @@ POST /api/v1/agents/{id}/tickets/receipts/{receipt}/undo undo one of them (the s
 A status is kept in Open Dots only: nothing here changes the owner's mailbox."""
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.auth.middleware import principal_of
 from app.routers.agents import get_runtime
-from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoSortRequest, TicketAutoSyncRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
+from app.schemas.support_tickets import TicketChat, TicketChatMessage, TicketCleanup, TicketReceipts, TicketUndone, TicketList, TicketResponse, TicketFilterRequest, TicketIgnoreSender, TicketMerged, TicketMoved, TicketPriorityRequest, TicketAutoDraftRequest, TicketAutoSortRequest, TicketAutoSyncRequest, TicketSettings, TicketSort, TicketStatusRequest, TicketSync, TicketThread
 from app.services import support_auto, support_ticket_tools, support_tickets
 from app.services import thread_store as store
 from app.services.local_access_policy import require_local_access
@@ -125,6 +127,19 @@ async def get_ticket_settings(agent_id: int, rt: ThreadRuntime = Depends(get_run
 @router.put("/{agent_id}/tickets/auto-sort", response_model=TicketSettings)
 async def put_auto_sort(agent_id: int, body: TicketAutoSortRequest, rt: ThreadRuntime = Depends(get_runtime)):
     found = await support_tickets.set_auto_sort(rt, agent_id, body.enabled, body.daily_cap)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return found
+
+
+@router.put("/{agent_id}/tickets/auto-draft", response_model=TicketSettings)
+async def put_auto_draft(agent_id: int, body: TicketAutoDraftRequest, request: Request, rt: ThreadRuntime = Depends(get_runtime)):
+    """The owner's switch for automatic draft replies (off by default). Because the switch is the approval of those drafts,
+    a paired phone without admin access cannot flip it."""
+    principal = principal_of(request.scope)
+    if principal is not None and not principal.is_admin:
+        raise HTTPException(status_code=403, detail={"error_code": "auto_draft_requires_admin", "message": "Automatic drafts can only be switched from the web app."})
+    found = await support_tickets.set_auto_draft(rt, agent_id, body.enabled, body.daily_cap)
     if found is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     return found

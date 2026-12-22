@@ -552,9 +552,9 @@ SETTING_TOOL = {
     "name": SETTING,
     "description": ("Ask the person, with a card in this chat, to switch on a setting you need, instead of telling them to open settings. "
                     "It changes nothing itself. Offered: history_learning (let you read a bounded batch of the owner's past replies "
-                    "in their Gmail support mail, to learn their tone and usual answers). After the answer says pending, end your "
+                    "in their Gmail support mail, to learn their tone and usual answers) and gmail_drafts (let you save reply drafts in Gmail: drafts only, never sent). After the answer says pending, end your "
                     "turn and wait; you are continued when the person says it is done. Any other setting: say where it is, in one sentence."),
-    "inputSchema": {"type": "object", "properties": {"setting": {"type": "string", "enum": ["history_learning"]},
+    "inputSchema": {"type": "object", "properties": {"setting": {"type": "string", "enum": ["history_learning", "gmail_drafts"]},
                                                      "reason": {"type": "string", "maxLength": 200}},
                     "required": ["setting"], "additionalProperties": False},
 }

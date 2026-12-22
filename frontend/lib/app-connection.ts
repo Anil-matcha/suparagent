@@ -88,7 +88,7 @@ export function continueText(app: string): string {
 }
 
 // A setting an agent asked for with request_setting_change. The card, not the agent, makes the change.
-export const SETTING_NAMES = ["history_learning"] as const;
+export const SETTING_NAMES = ["history_learning", "gmail_drafts"] as const;
 export type SettingName = (typeof SETTING_NAMES)[number];
 
 export function parseSettingRequest(data: Record<string, unknown>) {
@@ -103,4 +103,6 @@ export function parseSettingRequest(data: Record<string, unknown>) {
 }
 
 export const settingContinueText = (setting: SettingName): string =>
-  setting === "history_learning" ? "I turned on learning from my past replies. Please continue." : "I changed the setting. Please continue.";
+  setting === "history_learning" ? "I turned on learning from my past replies. Please continue."
+    : setting === "gmail_drafts" ? "I allowed Gmail drafts. Please save the draft now."
+    : "I changed the setting. Please continue.";

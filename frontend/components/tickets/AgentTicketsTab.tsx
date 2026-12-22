@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import {
-  accountChoices, accountLabel, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, lastSyncedAt, parseTicketList,
+  accountChoices, accountLabel, AUTO_DRAFT_LABEL, autoDraftText, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, gmailLevel, lastSyncedAt, parseTicketList,
   parseTicketSettings, parseTicketSort, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
   STATUS_LINE_MS, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
@@ -186,6 +186,10 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     const s = parseTicketSettings(await api.setTicketAutoSort(agentId, enabled, cap));
     if (live.current && s) { setSettings(s); setCapDraft(null); }
   });
+  const saveAutoDraft = (enabled: boolean) => act("autodraft", async () => {
+    const s = parseTicketSettings(await api.setTicketAutoDraft(agentId, enabled));
+    if (live.current && s) setSettings(s);
+  });
   const saveAutoSync = (minutes: number) => act("autosync", async () => {
     const s = parseTicketSettings(await api.setTicketAutoSync(agentId, minutes));
     if (live.current && s) setSettings(s);
@@ -207,7 +211,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
 
   const chat = (
     <TicketsChatBox
-      agentId={agentId} threadId={chatThread} onThread={setChatThread} onChanged={() => { void reload(); }}
+      agentId={agentId} agentName={agent.name} gmailLevel={gmailLevel(agent.connector_scopes)} threadId={chatThread} onThread={setChatThread} onChanged={() => { void reload(); }}
       context={selected ? { id: selected.id, subject: selected.subject, accountLabel: choices.length > 0 ? labelOf(selected.account_id) : null } : null}
     />
   );
@@ -361,6 +365,16 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
               </div>
               <p className="text-muted" aria-live="polite">{autoSortText(settings, counts.review)}</p>
               <p className="text-muted">{AUTO_SORT_COST_NOTE}</p>
+            </div>
+          )}
+          {settings && (
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 font-medium">
+                <input type="checkbox" checked={settings.auto_draft} disabled={busy !== null} onChange={(e) => void saveAutoDraft(e.target.checked)} />
+                Draft replies automatically
+              </label>
+              <p className="text-muted">{AUTO_DRAFT_LABEL}</p>
+              <p className="text-muted" aria-live="polite">{autoDraftText(settings, gmailLevel(agent.connector_scopes))}</p>
             </div>
           )}
           <p className="text-muted">Syncing and sorting automatically happen only while Open Dots is open. Closed, nothing runs and the next sync catches up once.</p>

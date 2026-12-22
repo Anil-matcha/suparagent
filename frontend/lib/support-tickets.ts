@@ -39,6 +39,7 @@ export type TicketSortResult = { state: "running" | "done" | "unknown"; requeste
 export type TicketSettings = {
   filter: string; ignored_senders: string[];
   auto_sort: boolean; auto_sort_cap: number; auto_sort_used: number; last_synced_at: number | null; // last_synced_at: epoch ms
+  auto_draft: boolean; auto_draft_cap: number; auto_draft_used: number; // save a draft when a new ticket closely matches a saved answer (off by default)
   auto_sync: number; // minutes between automatic syncs while the app is open: 0 (off), 15, 30, 60 or 240
   next_sync_at: number | null; // epoch ms the server planned the next automatic sync (only while auto_sync is on)
   last_sort: TicketSortResult | null;
@@ -146,6 +147,9 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
   const nextSync = typeof r.next_sync_at === "string" ? Date.parse(r.next_sync_at) : NaN;
   return {
     filter: r.filter.slice(0, 400), ignored_senders: (r.ignored_senders as string[]).slice(0, 200),
+    auto_draft: r.auto_draft === true,
+    auto_draft_cap: typeof r.auto_draft_cap === "number" && Number.isInteger(r.auto_draft_cap) && r.auto_draft_cap >= 1 && r.auto_draft_cap <= 100 ? r.auto_draft_cap : 10,
+    auto_draft_used: count(r.auto_draft_used) ? r.auto_draft_used : 0,
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
     auto_sync: AUTO_SYNC_OPTIONS.some((o) => o.minutes === r.auto_sync) ? (r.auto_sync as number) : 0, next_sync_at: Number.isFinite(nextSync) ? nextSync : null,
     last_sort: parseSortResult(r.last_sort),
@@ -390,7 +394,27 @@ export const EXAMPLES_TICKET = [
   "Waiting on the customer",
   "Make this urgent",
 ];
-export const examplePrompts = (ticketOpen: boolean): string[] => (ticketOpen ? EXAMPLES_TICKET : EXAMPLES_QUEUE);
+export const ALLOW_DRAFTS_CHIP = "Allow drafts, then draft a reply";
+// The example chips. "Draft a reply" is only offered as such when the agent may save Gmail drafts; otherwise the chip says it asks first.
+export const examplePrompts = (ticketOpen: boolean, draftsAllowed = true): string[] =>
+  !ticketOpen ? EXAMPLES_QUEUE : draftsAllowed ? EXAMPLES_TICKET : EXAMPLES_TICKET.map((example) => (example === "Draft a reply" ? ALLOW_DRAFTS_CHIP : example));
+// What choosing a chip puts in the message box (the allow chip still means "draft a reply" once drafts are allowed).
+export const chipMessage = (example: string): string => (example === ALLOW_DRAFTS_CHIP ? "Draft a reply" : example);
+
+// The agent's Gmail level from its connected-app scopes: whether it may save drafts. null: no Gmail access at all (no chip change then).
+export type GmailLevel = "read" | "labels" | "write";
+export function gmailLevel(scopes: Record<string, string> | null | undefined): GmailLevel | null {
+  const level = scopes?.gmail;
+  return level === "read" || level === "labels" || level === "write" ? level : null;
+}
+export const draftsAllowed = (level: GmailLevel | null): boolean => level === null || level === "write";
+
+export const AUTO_DRAFT_LABEL = "Save a draft reply when a new ticket closely matches a saved answer. Drafts only, never sent. Uses your engine.";
+export function autoDraftText(settings: Pick<TicketSettings, "auto_draft" | "auto_draft_cap" | "auto_draft_used">, level: GmailLevel | null): string {
+  if (!settings.auto_draft) return "Automatic drafts are off.";
+  if (!draftsAllowed(level) || level === null) return "Automatic drafts are on, but this agent may only read Gmail: allow drafts first (ask it to draft a reply), then new matches get a draft.";
+  return `Automatic drafts are on: ${settings.auto_draft_used} of ${settings.auto_draft_cap} saved today. Nothing is sent.`;
+}
 
 export type TicketReceipt = { id: string; at: string | null; by: string | null; text: string; tickets: number; undoable: boolean; undone: boolean };
 

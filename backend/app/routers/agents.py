@@ -611,6 +611,25 @@ async def update_agent(
     return await _apply_update(agent_id, payload, request, rt)
 
 
+@router.post("/{agent_id}/gmail-drafts", response_model=AgentResponse)
+async def allow_gmail_drafts(agent_id: int, request: Request, rt: ThreadRuntime = Depends(get_runtime)):
+    """The owner's click on the "Allow drafts" card in the Tickets chat (setting_request.py, gmail_drafts): raise THIS agent's
+    Gmail level from read (or labels) to write, and nothing else. Only the Gmail entry of `connector_scopes` changes; the
+    accounts, shares and every other app stay as they were, and no other agent is touched. 422 `gmail_not_allowed` when the agent
+    has no Gmail access to raise (it is never granted here). Recorded in the agent's history as a change made in chat.
+    Admin only, like any change to connected-app access."""
+    if _restricted(request):
+        raise _admin_only("Gmail drafts")
+    agent = await _agent_or_404(rt, agent_id)
+    scopes = dict(agent.connector_scopes) if isinstance(agent.connector_scopes, dict) else {}
+    if scopes.get("gmail") not in ("read", "labels", "write"):
+        raise _error(422, "gmail_not_allowed", "This agent has no Gmail access to raise. Allow Gmail for it first.")
+    if scopes["gmail"] != "write":
+        scopes["gmail"] = "write"
+        return await _apply_update(agent_id, AgentUpdateRequest(connector_scopes=scopes), request, rt, revision_source="chat")
+    return (await _with_computers(rt, [agent]))[0]
+
+
 async def _apply_update(
     agent_id: int, payload: AgentUpdateRequest, request: Request, rt: ThreadRuntime,
     *, revision_source: str = "edit", restored_from: int | None = None, share_seeds: dict | None = None,

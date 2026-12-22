@@ -22,12 +22,12 @@ from app import composio_tools
 from app.db.models import Agent, SupportTicket
 from app.db.models.support_ticket import TICKET_STATUSES
 from app.db.transactions import begin_write
-from app.services import agent_memory, composio_bridge, composio_service, support_auto, support_links, support_settings, support_ticket_receipts as receipts, support_tickets
+from app.services import agent_memory, composio_bridge, composio_service, knowledge_base, support_auto, support_knowledge, support_links, support_settings, support_ticket_receipts as receipts, support_tickets
 from app.services.shadow_report import address_of
 # The tools' names, arguments and texts live in a light module the memory MCP server process can import (re-exported here).
 from app.support_ticket_spec import (  # noqa: F401
-    CONFIRM_ABOVE, DESCRIPTIONS, DRAFT, DRAFT_MAX_CHARS, DRAFT_PROPERTIES, EXAMPLES, INSTRUCTION, LIST, LIST_DEFAULT, LIST_MAX, LIST_PROPERTIES, MAX_IDS, NAMES,
-    PRIORITY_FILTER, READ_THREAD, READ_THREAD_PROPERTIES, REQUIRED, SETTINGS, SETTINGS_PROPERTIES, SYNC, SYNC_PROPERTIES, UNDO,
+    CONFIRM_ABOVE, DESCRIPTIONS, DRAFT, DRAFT_MAX_CHARS, DRAFT_PROPERTIES, EXAMPLES, INSTRUCTION, KNOWLEDGE_SAVE, KNOWLEDGE_SAVE_PROPERTIES, LIST, LIST_DEFAULT, LIST_MAX, LIST_PROPERTIES, MAX_IDS, NAMES,
+    PRIORITY_FILTER, READ_THREAD, READ_THREAD_PROPERTIES, REQUEST_SETTING, REQUEST_SETTING_PROPERTIES, REQUIRED, SETTINGS, SETTINGS_PROPERTIES, SYNC, SYNC_PROPERTIES, UNDO,
     UNDO_PROPERTIES, UPDATE, UPDATE_PROPERTIES)
 
 _SAME = ("status", "summary", "priority", "priority_reason")   # what "changed again since" compares
@@ -39,7 +39,12 @@ class BadArguments(Exception):
 
 SPECS = {LIST: (LIST_PROPERTIES, REQUIRED[LIST]), UPDATE: (UPDATE_PROPERTIES, REQUIRED[UPDATE]), UNDO: (UNDO_PROPERTIES, REQUIRED[UNDO]),
          READ_THREAD: (READ_THREAD_PROPERTIES, REQUIRED[READ_THREAD]), SYNC: (SYNC_PROPERTIES, REQUIRED[SYNC]),
-         SETTINGS: (SETTINGS_PROPERTIES, REQUIRED[SETTINGS]), DRAFT: (DRAFT_PROPERTIES, REQUIRED[DRAFT])}
+         SETTINGS: (SETTINGS_PROPERTIES, REQUIRED[SETTINGS]), DRAFT: (DRAFT_PROPERTIES, REQUIRED[DRAFT]),
+         REQUEST_SETTING: (REQUEST_SETTING_PROPERTIES, REQUIRED[REQUEST_SETTING]), KNOWLEDGE_SAVE: (KNOWLEDGE_SAVE_PROPERTIES, REQUIRED[KNOWLEDGE_SAVE])}
+NOT_ALLOWED_DRAFT = ("This agent may only read Gmail, so it cannot save a draft; call support_request_setting with gmail_drafts to ask the "
+                     "owner, then wait.")
+ASK_INSTRUCTION = ("Call support_request_setting with setting gmail_drafts: it shows the owner a card to allow drafts. End your turn and wait "
+                   "for them. Meanwhile you may show the reply text in chat.")
 READ_THREAD_MESSAGES, READ_THREAD_CHARS = 12, 2500   # the newest messages one read returns, each cut to this many characters
 
 
@@ -344,6 +349,8 @@ async def undo(db, owner_id: str, agent: Agent, allowed: list[str], receipt_id: 
         return {"error": "This change was already undone.", "code": "already_undone"}
     if receipt.get("undoable") is not True:
         return {"error": "This change cannot be undone (a merge removes tickets).", "code": "not_undoable"}
+    if receipt.get("kind") == "knowledge":
+        return await support_knowledge.undo(db, owner_id, agent, receipt, by)
     await begin_write(db)
     links = support_links.load(agent.id)
     inside = _scope(agent, allowed, links)
@@ -446,17 +453,19 @@ def _refusal(result: object) -> dict | None:
 
 
 async def draft_reply(db, owner_id: str, agent: Agent, allowed: list[str], args: dict, *, turn_id: int | None = None,
-                      turn_level: str | None = None, claim=None) -> dict:
+                      turn_level: str | None = None, claim=None, auto: bool = False) -> dict:
     """`support_ticket_draft_reply`: a Gmail DRAFT in one ticket's thread through the same run_tool door as the connected-app
     tool gmail_create_draft_reply (grant, selected account and the CURRENT share are checked again; one call, never retried).
     Never sends and never changes, labels, archives or deletes mail. The recipient is the thread's customer (the sender of
     its newest mail that is not the owner's), never an argument; the subject is `Re:` the ticket's. `claim` is awaited right
-    before the Gmail write and must return True (the owner's approval card was answered yes); without it nothing is written."""
+    before the Gmail write and must return True (the owner's approval card was answered yes, or, with `auto`, the owner's switch for
+    automatic drafts is on and the daily cap and ticket list allow it: support_autodraft.py); without it nothing is written. `auto`
+    also requires `knowledge_id`, an entry this agent may read, which the receipt records."""
     level = composio_bridge.apps_for(agent.connector_scopes).get("gmail")
     if turn_level is not None:
         level = composio_tools.lower_level(level, turn_level)
     if not composio_tools.allows(level, "write"):
-        return {"error": "This agent may only read Gmail, so it cannot save a draft.", "code": "not_allowed"}
+        return {"error": NOT_ALLOWED_DRAFT, "code": "not_allowed", "instruction": ASK_INSTRUCTION}
     body = args["body"].replace("\r\n", "\n").strip()
     if not body:
         return {"error": "The reply is empty.", "code": "bad_arguments"}
@@ -464,6 +473,11 @@ async def draft_reply(db, owner_id: str, agent: Agent, allowed: list[str], args:
         return {"error": f"The reply is too long (at most {DRAFT_MAX_CHARS} characters).", "code": "bad_arguments"}
     if agent_memory.redact_secrets(body)[1]:
         return {"error": "The reply looks like it contains a key, password or other secret. Remove it and try again.", "code": "secret_in_body"}
+    knowledge_id = args.get("knowledge_id")
+    if auto and knowledge_id is None:
+        return {"error": "An automatic draft must name the knowledge entry it is based on (knowledge_id).", "code": "bad_arguments"}
+    if knowledge_id is not None and not any(e.id == knowledge_id for e in await knowledge_base.visible_to(db, owner_id, agent.id)):
+        return {"error": "No such knowledge entry is available to you.", "code": "bad_arguments"}
     found = await _target(db, owner_id, agent, allowed, {"ticket_id": args["ticket_id"]})
     if isinstance(found, dict):
         return found
@@ -493,7 +507,8 @@ async def draft_reply(db, owner_id: str, agent: Agent, allowed: list[str], args:
     except composio_tools.BadArguments as exc:
         return {"error": str(exc), "code": "bad_arguments"}
     if claim is None or not await claim():
-        return {"error": "The owner has not approved this draft on a card.", "code": "not_approved"}
+        return {"error": "The owner has not approved this draft on a card." if not auto else "Automatic drafts are off, over today's limit or not for this ticket.",
+                "code": "not_approved"}
     try:
         done = await composio_service.run_tool(db, owner_id, lambda key: composio_bridge.make_client(key), tool, sent, None,
                                                account_id=account, allowed_account_ids=allowed, shares=shares)
@@ -506,16 +521,18 @@ async def draft_reply(db, owner_id: str, agent: Agent, allowed: list[str], args:
     draft_id = draft.get("id") if isinstance(draft.get("id"), str) else None
     link = f"https://mail.google.com/mail/?authuser={owner_address}#drafts"
     text = f"Saved a Gmail draft reply for ticket #{ticket.id} (nothing was sent; the owner reviews and sends it from Gmail drafts)."
-    receipt = receipts.add(agent.id, {"at": datetime.now(UTC).isoformat(), "by": "agent", "turn_id": turn_id, "kind": "draft", "text": text,
-                                      "undoable": False, "ticket_id": ticket.id, "body_sha": digest, "draft_id": draft_id,
+    receipt = receipts.add(agent.id, {"at": datetime.now(UTC).isoformat(), "by": "auto" if auto else "agent", "turn_id": turn_id, "kind": "draft", "text": text,
+                                      "undoable": False, "ticket_id": ticket.id, "body_sha": digest, "draft_id": draft_id, "knowledge_id": knowledge_id,
                                       "changes": [{"ticket_id": ticket.id, "subject": support_tickets._clean_line(ticket.subject, 80), "old": {}, "new": {}}]})
     return {"drafted": True, "ticket_id": ticket.id, "draft_id": draft_id, "receipt_id": receipt, "drafts_url": link, "text": text,
+            **({"knowledge_id": knowledge_id} if knowledge_id is not None else {}),
             "note": "Tell the owner the draft is waiting in Gmail drafts (and give the link); it is not sent and cannot be undone from here."}
 
 
 def _prefs(agent_id: int) -> dict:
     p = support_settings.load(agent_id)
     return {"auto_sync": p["auto_sync"], "auto_sort": p["auto_sort"], "auto_sort_cap": p["auto_sort_cap"], "auto_sort_used": p["auto_sort_used"],
+            "auto_draft": p["auto_draft"], "auto_draft_cap": p["auto_draft_cap"], "auto_draft_used": p["auto_draft_used"],
             "last_synced_at": p["last_synced_at"], "next_sync_at": p["next_sync_at"] if p["auto_sync"] else None}
 
 
@@ -559,6 +576,14 @@ async def settings(agent: Agent, args: dict) -> dict:
                 changed.append("automatic sorting " + ("on" if enabled else "off"))
             if cap is not None and cap != before["auto_sort_cap"]:
                 changed.append(f"daily sorting limit {cap}")
+    if "auto_draft" in args or "auto_draft_cap" in args:
+        enabled, cap = args.get("auto_draft", before["auto_draft"]), args.get("auto_draft_cap")
+        if enabled != before["auto_draft"] or (cap is not None and cap != before["auto_draft_cap"]):
+            support_settings.set_auto_draft(agent.id, enabled, cap)
+            if enabled != before["auto_draft"]:
+                changed.append("automatic drafts " + ("on (drafts only, never sent; it uses your engine)" if enabled else "off"))
+            if cap is not None and cap != before["auto_draft_cap"]:
+                changed.append(f"daily automatic draft limit {cap}")
     now = _prefs(agent.id)
     return {**now, "changed": changed, "text": ("Changed: " + ", ".join(changed) + ".") if changed else "Nothing changed: those were already the settings."}
 
@@ -567,9 +592,9 @@ async def settings(agent: Agent, args: dict) -> dict:
 
 async def run_from_memory(db, owner_id: str, agent: Agent | None, name: str, arguments: dict, *, plan_mode: bool = False,
                           turn_accounts: list[str] | None = None, turn_id: int | None = None, rt=None, turn_level: str | None = None,
-                          claim=None) -> dict:
+                          claim=None, auto: bool = False) -> dict:
     """The ticket tools through the memory MCP server, as this turn's agent (see the module docstring)."""
-    if name not in NAMES:
+    if name not in NAMES or name == REQUEST_SETTING:   # the card tool is answered by memory_bridge (it needs the turn's recorder)
         return {"error": "Unknown tool.", "code": "unknown_tool"}
     reads = name in (LIST, READ_THREAD) or (name == SETTINGS and isinstance(arguments, dict) and not arguments)
     guard = _guard(agent, owner_id, turn_accounts, write=not reads, plan_mode=plan_mode)
@@ -591,7 +616,9 @@ async def run_from_memory(db, owner_id: str, agent: Agent | None, name: str, arg
     if name == SETTINGS:
         return await settings(agent, args)
     if name == DRAFT:
-        return await draft_reply(db, owner_id, agent, allowed, args, turn_id=turn_id, turn_level=turn_level, claim=claim)
+        return await draft_reply(db, owner_id, agent, allowed, args, turn_id=turn_id, turn_level=turn_level, claim=claim, auto=auto)
+    if name == KNOWLEDGE_SAVE:
+        return await support_knowledge.save(db, owner_id, agent, args, turn_id=turn_id)
     return await update(db, owner_id, agent, allowed, args, turn_id=turn_id)
 
 

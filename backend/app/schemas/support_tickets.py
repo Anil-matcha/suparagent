@@ -105,6 +105,9 @@ class TicketSettings(BaseModel):
     next_sync_at: str | None = None
     auto_sort_cap: int = 50
     auto_sort_used: int = 0
+    auto_draft: bool = False
+    auto_draft_cap: int = 10
+    auto_draft_used: int = 0
     last_synced_at: str | None = None
     last_sort: TicketSortResult | None = None
     chat_thread_id: int | None = None
@@ -117,6 +120,11 @@ class TicketAutoSyncRequest(BaseModel):
 class TicketAutoSortRequest(BaseModel):
     enabled: bool
     daily_cap: int | None = Field(default=None, ge=1, le=500)
+
+
+class TicketAutoDraftRequest(BaseModel):
+    enabled: bool
+    daily_cap: int | None = Field(default=None, ge=1, le=100)
 
 
 class TicketFilterRequest(BaseModel):

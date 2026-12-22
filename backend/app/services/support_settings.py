@@ -16,6 +16,8 @@ FILTER_MAX = 200
 SENDERS_MAX = 200
 AUTO_SORT_CAP_DEFAULT = 50          # threads the worker may sort by itself per day (UTC), per agent
 AUTO_SORT_CAP_MAX = 500
+AUTO_DRAFT_CAP_DEFAULT = 10         # automatic drafts per day (UTC), per agent; automatic drafting itself is OFF until the owner turns it on
+AUTO_DRAFT_CAP_MAX = 100
 AUTO_SYNC_MINUTES = (0, 15, 30, 60, 240)   # 0 = off (the default); the owner's choice of "sync automatically"
 _ADDR = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9.-]+$")
 
@@ -92,7 +94,8 @@ def load(agent_id: int) -> dict:
     owner set it, and only then is the saved value used; a file written before that key existed counts as not chosen),
     "auto_sort_cap" (threads per day), "auto_sort_used" (threads sorted automatically today, UTC), "auto_sync" (minutes
     between automatic syncs: 0 off (default), 15, 30, 60 or 240), "next_sync_at" (ISO time the scheduler planned the next
-    automatic sync, or None), "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
+    automatic sync, or None), "auto_draft" (False unless the owner turned it on), "auto_draft_cap" and "auto_draft_used" (drafts per day, UTC),
+    "last_synced_at" (ISO time of the last ticket sync, or None), "last_sort"
     (the result of the latest sort run: state running|done|unknown, requested, sorted, followup, at, reason; or None),
     "chat_thread_id" (the agent's one Tickets conversation, or None)}."""
     try:
@@ -111,6 +114,9 @@ def load(agent_id: int) -> dict:
             "next_sync_at": _time(raw.get("next_sync_at")),
             "auto_sort_cap": _count(raw.get("auto_sort_cap"), AUTO_SORT_CAP_DEFAULT, 1, AUTO_SORT_CAP_MAX),
             "auto_sort_used": _count(raw.get("auto_sort_used"), 0, 0, 10**6) if used_today else 0,
+            "auto_draft": raw.get("auto_draft") is True,
+            "auto_draft_cap": _count(raw.get("auto_draft_cap"), AUTO_DRAFT_CAP_DEFAULT, 1, AUTO_DRAFT_CAP_MAX),
+            "auto_draft_used": _count(raw.get("auto_draft_used"), 0, 0, 10**6) if used_today else 0,
             "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort")),
             "chat_thread_id": raw["chat_thread_id"] if type(raw.get("chat_thread_id")) is int and raw["chat_thread_id"] > 0 else None}
 
@@ -165,6 +171,25 @@ def set_auto_sort(agent_id: int, enabled: bool, cap: int | None = None) -> dict:
     current["auto_sort"], current["auto_sort_chosen"] = bool(enabled), True
     if cap is not None:
         current["auto_sort_cap"] = _count(cap, current["auto_sort_cap"], 1, AUTO_SORT_CAP_MAX)
+    _write(agent_id, current)
+    return current
+
+
+def set_auto_draft(agent_id: int, enabled: bool, cap: int | None = None) -> dict:
+    """The owner's switch 'Save a draft reply when a new ticket closely matches a saved answer' (off by default) and its
+    daily cap (1 to 100). Keeps today's count. The switch is the owner's approval for those drafts (support_autodraft.py)."""
+    current = load(agent_id)
+    current["auto_draft"] = bool(enabled)
+    if cap is not None:
+        current["auto_draft_cap"] = _count(cap, current["auto_draft_cap"], 1, AUTO_DRAFT_CAP_MAX)
+    _write(agent_id, current)
+    return current
+
+
+def add_auto_drafted(agent_id: int, count: int = 1) -> dict:
+    """Count drafts saved by the automatic draft run today."""
+    current = load(agent_id)
+    current["auto_draft_used"] = current["auto_draft_used"] + max(0, count)
     _write(agent_id, current)
     return current
 

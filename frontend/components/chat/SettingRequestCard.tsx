@@ -5,13 +5,14 @@ import { api, ApiError } from "@/lib/api";
 import { markResumed, settingContinueText, wasResumed } from "@/lib/app-connection";
 import { OFFER_DETAIL, OFFER_SHORT, SEARCH_HELP, cleanQuery } from "@/lib/history-learning";
 import type { TranscriptItem } from "@/lib/transcript";
+import { GmailDraftsCard } from "./GmailDraftsCard";
 
 const BUTTON = "cursor-pointer rounded-md border border-line px-2 py-1 text-[11px] font-medium hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50";
 const fail = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 
 // An agent asked, in the chat, for one setting to be switched on. The agent changes nothing: the person's click here
 // calls the same owner-only route as the settings page, then asks the agent to carry on.
-export function SettingRequestCard({ item, threadId, onContinue, sendDisabled = false }: {
+function HistoryLearningCard({ item, threadId, onContinue, sendDisabled = false }: {
   item: Extract<TranscriptItem, { kind: "setting_request" }>;
   threadId?: number | null;
   onContinue?: (message: string) => Promise<boolean>;
@@ -82,4 +83,14 @@ export function SettingRequestCard({ item, threadId, onContinue, sendDisabled = 
       {error && <p role="alert" className="text-danger">{error}</p>}
     </article>
   );
+}
+
+// Which card a setting request shows: the Gmail drafts card has its own file; the history learning card is the one above.
+export function SettingRequestCard(props: Parameters<typeof HistoryLearningCard>[0]) {
+  const { item, onContinue, sendDisabled, threadId } = props;
+  if (item.setting === "gmail_drafts") {
+    return <GmailDraftsCard requestId={item.requestId} agentId={item.agentId} agentName={item.agentName} reason={item.reason}
+      onContinue={onContinue} sendDisabled={sendDisabled} canContinue={threadId != null} />;
+  }
+  return <HistoryLearningCard {...props} />;
 }

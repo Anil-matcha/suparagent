@@ -205,6 +205,10 @@ class ActiveRun:
     # A Tickets chat turn (the Tickets conversation, a ticket's chat): the engine's own shell, file reads and file writes are
     # denied at once, without a card, so a missing ticket tool is reported instead of worked around with a notes file.
     tickets_only: bool = False
+    # The headless "automatic drafts" turn (support_autodraft.py), started only when the owner's switch is on: {"tickets": [ids]}. The owner's
+    # switch is the approval for those drafts, so only the draft, read, list and knowledge tools are allowed (tool_policy.py) and a draft is
+    # accepted only for a listed ticket, within the daily cap, and with a knowledge entry the agent may read (memory_bridge.py).
+    auto_draft: dict | None = None
     needed_approval: list[str] = field(default_factory=list)
     # The turn watchdog: when the engine last did anything (event loop time),
     # and whether the watchdog stopped it for doing nothing for too long.
@@ -797,6 +801,7 @@ class ThreadRuntime:
         builtin_apps_off: bool = False,
         no_approval_cards: bool = False,
         tickets_only: bool = False,
+        auto_draft: dict | None = None,
     ) -> store.Turn:
         """Start a turn and run it in the background. Raises ThreadNotFound,
         UnknownProvider, SessionBroken, ProviderUnavailable, ThreadBusy (a
@@ -1046,6 +1051,7 @@ class ThreadRuntime:
             approval_timeout=approval_timeout,
             no_approval_cards=no_approval_cards,
             tickets_only=tickets_only,
+            auto_draft=auto_draft,
             engine_id=thread.provider,
             fallback=None if draft_only else _fallback_of(agent, thread.provider),
             continues=turn.seq > 1,
