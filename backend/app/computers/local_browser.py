@@ -205,11 +205,12 @@ class LocalBrowser:
         })
         if self.proxy_server:
             env["OD_BROWSER_PROXY"] = self.proxy_server
-        self.process = self.popen(
-            [sys.executable, str(broker), "--serve"], env=env, cwd=str(self.runtime),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        with open(self.runtime / "broker.log", "wb") as log:
+            self.process = self.popen(
+                [sys.executable, str(broker), "--serve"], env=env, cwd=str(self.runtime),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
+                start_new_session=True,
+            )
         _bookkeeping(engine_processes.record, self.process.pid, "od-browser")
         guard.protect_app(self.process.pid)  # the broker's children (Chromium) inherit the raised score
         if self.registry:
@@ -217,14 +218,22 @@ class LocalBrowser:
         deadline = time.monotonic() + START_SECONDS
         while time.monotonic() < deadline:
             if not self.running():
+                why = self._last_error()
                 self.release()
-                raise LocalBrowserError("The browser broker exited at start.")
+                raise LocalBrowserError("The browser broker exited at start." + (f" {why}" if why else ""))
             if self.socket_path.exists():
                 self._publish_port()
                 return
             time.sleep(.05)
         self.release()
         raise LocalBrowserError("The browser broker did not start.")
+
+    def _last_error(self) -> str:
+        try:
+            lines = (self.runtime / "broker.log").read_bytes()[-2000:].decode("utf-8", "replace").strip().splitlines()
+        except OSError:
+            return ""
+        return lines[-1] if lines else ""
 
     def _publish_port(self) -> None:
         """Tell the app which loopback port Chromium listens on, so the person can watch and take over.
