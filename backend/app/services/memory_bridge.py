@@ -88,6 +88,20 @@ def is_memory_call(*, server: str | None = None, tool: str | None = None, title:
     return len(text) <= 200 and SERVER in text and any(name in text for name in TOOLS)
 
 
+def tool_of(title: str | None) -> str | None:
+    """The memory-server tool an ACP permission request or tool call is about, read from its title (`session_search (memory MCP
+    Server)`, `memory/support_ticket_draft_reply`, `mcp__memory__...`), or None. Whole-word match, longest name first."""
+    import re
+
+    text = (title or "").lower()
+    if len(text) > 200 or SERVER not in text:
+        return None
+    for name in sorted(TOOLS, key=len, reverse=True):
+        if re.search(rf"(?<![a-z0-9]){name}(?![a-z0-9_])", text):
+            return name
+    return None
+
+
 def render_hit(hit: session_search.Hit, *, with_query: bool) -> str:
     at = hit.at.astimezone().strftime("%Y-%m-%d %H:%M") if hit.at else "undated"
     where = "this conversation" if hit.current else hit.where + (", private to this person" if hit.private else "")
