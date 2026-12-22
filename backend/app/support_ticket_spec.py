@@ -9,14 +9,14 @@ SUGGEST = "support_ticket_suggest_reply"
 NAMES = (LIST, UPDATE, UNDO, READ_THREAD, SYNC, SETTINGS, DRAFT, REQUEST_SETTING, KNOWLEDGE_SAVE, SUGGEST)
 SUGGEST_SOURCE_KINDS = ("knowledge", "reference", "thread")
 SUGGEST_MODES = ("on_open", "on_sort", "off")   # when a suggested reply is prepared; the same as services/support_settings.py (a test pins it)
-SUGGEST_CAP_DEFAULT, SUGGEST_CAP_MAX = 20, 100   # the same as services/support_settings.py (a test pins it)
+SUGGEST_CAP_DEFAULT, SUGGEST_CAP_MAX = 100, 1000   # the same as services/support_settings.py (a test pins it)
 SUGGEST_SOURCES_MAX, SUGGEST_GAPS_MAX, SUGGEST_REF_MAX, SUGGEST_GAP_MAX = 12, 8, 200, 200
 REQUEST_SETTINGS = ("gmail_drafts",)   # the same words as services/setting_request.py (a test pins it)
 KNOWLEDGE_TITLE_MAX, KNOWLEDGE_BODY_MAX = 120, 1500   # the title limit is the knowledge base's (a test pins it); a saved answer is shorter than any entry
 AUTO_DRAFT_CAP_DEFAULT, AUTO_DRAFT_CAP_MAX = 10, 100   # the same as services/support_settings.py (a test pins it)
 DRAFT_MAX_CHARS = 4000
 AUTO_SYNC_MINUTES = (0, 15, 30, 60, 240)   # the same as services/support_settings.py (a test pins it)
-AUTO_SORT_CAP_MAX = 500
+AUTO_SORT_CAP_MAX = 5000
 CONFIRM_ABOVE = 5            # a call that changes more tickets than this needs the owner's yes
 MAX_IDS = 50
 LIST_DEFAULT, LIST_MAX = 25, 100
@@ -75,7 +75,7 @@ SETTINGS_PROPERTIES = {
     "auto_sort_cap": {"type": "integer", "minimum": 1, "maximum": AUTO_SORT_CAP_MAX, "description": "Most threads sorted automatically per day."},
     "auto_draft": {"type": "boolean", "description": "Save a draft reply when a new ticket closely matches a saved answer. Drafts only, never sent. Off unless the owner asks."},
     "auto_draft_cap": {"type": "integer", "minimum": 1, "maximum": AUTO_DRAFT_CAP_MAX, "description": "Most automatic drafts per day."},
-    "suggest_replies": {"type": "string", "enum": list(SUGGEST_MODES), "description": "When a suggested reply is prepared for a ticket that needs one: on_open (when the owner opens it, the default), on_sort (also for newly sorted tickets, a few per run) or off. It uses the engine, so it counts toward suggest_cap."},
+    "suggest_replies": {"type": "string", "enum": list(SUGGEST_MODES), "description": "When a suggested reply is prepared for a ticket that needs one: on_open (only when the owner opens it), on_sort (also for newly sorted tickets, a few per run) or off. It uses the engine, so it counts toward suggest_cap."},
     "suggest_cap": {"type": "integer", "minimum": 1, "maximum": SUGGEST_CAP_MAX, "description": "Most suggested replies prepared per day."},
     "reference_action": {"type": "string", "enum": ["add", "remove"], "description": "add or remove one reference source the owner chose (with reference_repo). Only when the owner names it."},
     "reference_repo": {"type": "string", "maxLength": 200, "description": "The GitHub repository as owner/name, for example acme/docs."},

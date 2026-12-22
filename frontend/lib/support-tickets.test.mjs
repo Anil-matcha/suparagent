@@ -140,7 +140,7 @@ test('thread, settings and sort answers are checked', () => {
   assert.equal(parseTicketThread({ ticket_id: 1, messages: [{ ...msg, text: 5 }] }), null);
   assert.equal(parseTicketThread({ ticket_id: 1, messages: 'x' }), null);
   assert.deepEqual(parseTicketSettings({ filter: 'label:support', ignored_senders: ['a@x.example'] }),
-    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 50, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], suggest_replies: 'on_sort', suggest_cap: 20, suggest_used: 0, chat_thread_id: null });
+    { filter: 'label:support', ignored_senders: ['a@x.example'], auto_draft: false, auto_draft_cap: 10, auto_draft_used: 0, auto_sort: false, auto_sort_cap: 200, auto_sort_used: 0, last_synced_at: null, auto_sync: 0, next_sync_at: null, last_sort: null, reference_sources: [], suggest_replies: 'on_sort', suggest_cap: 100, suggest_used: 0, chat_thread_id: null });
   assert.equal(parseTicketSettings({ filter: 1, ignored_senders: [] }), null);
   assert.deepEqual(parseTicketSort({ thread_id: 9, count: 30, batches: 2, started: true }), { thread_id: 9, count: 30, batches: 2, started: true });
   assert.equal(parseTicketSort({ count: 1, batches: 1, started: 'yes' }), null);
@@ -153,7 +153,7 @@ test('automatic sorting is off unless the server says it is on, with a cap and a
   const on = parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: true, auto_sort_cap: 20, auto_sort_used: 5, last_synced_at: '2026-12-22T10:00:00+00:00' });
   assert.deepEqual([on.auto_sort, on.auto_sort_cap, on.auto_sort_used, on.last_synced_at], [true, 20, 5, Date.parse('2026-12-22T10:00:00+00:00')]);
   assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort: 'yes', auto_sort_cap: 9999 }).auto_sort, false);
-  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort_cap: 9999 }).auto_sort_cap, 50);
+  assert.equal(parseTicketSettings({ filter: '', ignored_senders: [], auto_sort_cap: 99999 }).auto_sort_cap, 200);
   assert.match(autoSortText(off, 3), /off\. 3 tickets waiting in To review/);
   assert.match(autoSortText(off, 0), /New tickets wait in To review/);
   assert.match(autoSortText(on, 0), /on: 5 of 20 threads sorted today\.$/);
@@ -561,7 +561,7 @@ test('the status line says waiting for your approval instead of working', () => 
 
 test('the settings carry the suggested reply mode and cap', () => {
   const base = { filter: '', ignored_senders: [] };
-  assert.deepEqual([parseTicketSettings(base).suggest_replies, parseTicketSettings(base).suggest_cap, parseTicketSettings(base).suggest_used], ['on_sort', 20, 0]);
+  assert.deepEqual([parseTicketSettings(base).suggest_replies, parseTicketSettings(base).suggest_cap, parseTicketSettings(base).suggest_used], ['on_sort', 100, 0]);
   const s = parseTicketSettings({ ...base, suggest_replies: 'off', suggest_cap: 5, suggest_used: 2 });
   assert.deepEqual([s.suggest_replies, s.suggest_cap, s.suggest_used], ['off', 5, 2]);
   assert.equal(parseTicketSettings({ ...base, suggest_replies: 'x', suggest_cap: 500 }).suggest_replies, 'on_sort');

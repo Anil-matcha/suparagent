@@ -273,7 +273,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   });
   const saveCap = () => {
     if (!settings || capDraft === null) return;
-    if (/^\d+$/.test(capDraft) && Number(capDraft) >= 1 && Number(capDraft) <= 500 && Number(capDraft) !== settings.auto_sort_cap) void saveAutoSort(settings.auto_sort, Number(capDraft));
+    if (/^\d+$/.test(capDraft) && Number(capDraft) >= 1 && Number(capDraft) <= 5000 && Number(capDraft) !== settings.auto_sort_cap) void saveAutoSort(settings.auto_sort, Number(capDraft));
     else setCapDraft(null);
   };
   // The '…' menu: sort what is left in To review (for example what was over the daily limit).
@@ -449,7 +449,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
                   Sort new tickets automatically
                 </label>
                 <label className="flex items-center gap-1 text-muted" htmlFor="auto-sort-cap">Daily limit
-                  <input id="auto-sort-cap" type="number" min={1} max={500} className={`${FIELD} w-20`} value={capDraft ?? String(settings.auto_sort_cap)}
+                  <input id="auto-sort-cap" type="number" min={1} max={5000} className={`${FIELD} w-20`} value={capDraft ?? String(settings.auto_sort_cap)}
                     onChange={(e) => setCapDraft(e.target.value)} onBlur={saveCap} onKeyDown={(e) => { if (e.key === "Enter") saveCap(); }} />
                 </label>
               </div>

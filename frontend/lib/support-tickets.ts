@@ -145,7 +145,7 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.filter !== "string" || !Array.isArray(r.ignored_senders) || !r.ignored_senders.every((x) => typeof x === "string")) return null;
-  const cap = typeof r.auto_sort_cap === "number" && Number.isInteger(r.auto_sort_cap) && r.auto_sort_cap >= 1 && r.auto_sort_cap <= 500 ? r.auto_sort_cap : 50;
+  const cap = typeof r.auto_sort_cap === "number" && Number.isInteger(r.auto_sort_cap) && r.auto_sort_cap >= 1 && r.auto_sort_cap <= 5000 ? r.auto_sort_cap : 200;
   const used = count(r.auto_sort_used) ? r.auto_sort_used : 0;
   const synced = typeof r.last_synced_at === "string" ? Date.parse(r.last_synced_at) : NaN;
   const nextSync = typeof r.next_sync_at === "string" ? Date.parse(r.next_sync_at) : NaN;
@@ -155,7 +155,7 @@ export function parseTicketSettings(raw: unknown): TicketSettings | null {
     auto_draft_cap: typeof r.auto_draft_cap === "number" && Number.isInteger(r.auto_draft_cap) && r.auto_draft_cap >= 1 && r.auto_draft_cap <= 100 ? r.auto_draft_cap : 10,
     auto_draft_used: count(r.auto_draft_used) ? r.auto_draft_used : 0,
     suggest_replies: SUGGEST_MODES.some((m) => m.value === r.suggest_replies) ? (r.suggest_replies as SuggestMode) : "on_sort",
-    suggest_cap: typeof r.suggest_cap === "number" && Number.isInteger(r.suggest_cap) && r.suggest_cap >= 1 && r.suggest_cap <= 100 ? r.suggest_cap : 20,
+    suggest_cap: typeof r.suggest_cap === "number" && Number.isInteger(r.suggest_cap) && r.suggest_cap >= 1 && r.suggest_cap <= 1000 ? r.suggest_cap : 100,
     suggest_used: count(r.suggest_used) ? r.suggest_used : 0,
     auto_sort: r.auto_sort === true, auto_sort_cap: cap, auto_sort_used: used, last_synced_at: Number.isFinite(synced) ? synced : null,
     auto_sync: AUTO_SYNC_OPTIONS.some((o) => o.minutes === r.auto_sync) ? (r.auto_sync as number) : 0, next_sync_at: Number.isFinite(nextSync) ? nextSync : null,

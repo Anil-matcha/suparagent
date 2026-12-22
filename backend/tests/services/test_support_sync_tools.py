@@ -164,7 +164,7 @@ async def test_the_settings_tool_reads_and_changes_sync_interval_sorting_and_cap
     runtime, engine, agent = world
     await grant(sessions, agent, {})
     now = await call(sessions, owner, runtime, agent.id, tools.SETTINGS, {})
-    assert (now["auto_sync"], now["auto_sort"], now["auto_sort_cap"]) == (0, True, 50)
+    assert (now["auto_sync"], now["auto_sort"], now["auto_sort_cap"]) == (0, True, 200)
     out = await call(sessions, owner, runtime, agent.id, tools.SETTINGS, {"auto_sync": 30})
     assert out["auto_sync"] == 30 and out["changed"] == ["automatic sync every 30 minutes (only while the app is open)"]
     out = await call(sessions, owner, runtime, agent.id, tools.SETTINGS, {"auto_sort": False, "auto_sort_cap": 20})
@@ -173,7 +173,7 @@ async def test_the_settings_tool_reads_and_changes_sync_interval_sorting_and_cap
     again = await call(sessions, owner, runtime, agent.id, tools.SETTINGS, {"auto_sync": 30})
     assert again["changed"] == [] and "Nothing changed" in again["text"]
     assert (await call(sessions, owner, runtime, agent.id, tools.SETTINGS, {"auto_sync": 0}))["changed"] == ["automatic sync off"]
-    for bad in ({"auto_sync": 7}, {"auto_sync": True}, {"auto_sort": "yes"}, {"auto_sort_cap": 0}, {"auto_sort_cap": 501}, {"agent_id": 2}, {"auto_sync": "30"}):
+    for bad in ({"auto_sync": 7}, {"auto_sync": True}, {"auto_sort": "yes"}, {"auto_sort_cap": 0}, {"auto_sort_cap": 5001}, {"agent_id": 2}, {"auto_sync": "30"}):
         assert (await call(sessions, owner, runtime, agent.id, tools.SETTINGS, bad))["code"] == "bad_arguments", bad
 
 

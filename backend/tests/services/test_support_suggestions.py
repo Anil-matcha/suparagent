@@ -286,10 +286,10 @@ async def test_in_the_real_gate_github_is_never_read_without_a_source_and_only_l
 
 # -- the settings and the cap --------------------------------------------------------------------------------------------
 
-def test_the_settings_default_to_on_sort_with_a_cap_of_twenty_and_reject_bad_values(tmp_path, monkeypatch):
+def test_the_settings_default_to_on_sort_with_a_cap_of_a_hundred_and_reject_bad_values(tmp_path, monkeypatch):
     monkeypatch.setattr(ss, "agent_home", lambda agent_id: tmp_path / str(agent_id))
     loaded = ss.load(1)
-    assert (loaded["suggest_replies"], loaded["suggest_cap"], loaded["suggest_used"]) == ("on_sort", 20, 0)
+    assert (loaded["suggest_replies"], loaded["suggest_cap"], loaded["suggest_used"]) == ("on_sort", 100, 0)
     assert ss.set_suggest_replies(1, "on_open", 3)["suggest_cap"] == 3 and ss.load(1)["suggest_replies"] == "on_open"
     assert ss.load(2)["suggest_replies"] == "on_sort"
     # a file saved before the owner chose anything may hold the old default: it is not a choice
@@ -299,8 +299,8 @@ def test_the_settings_default_to_on_sort_with_a_cap_of_twenty_and_reject_bad_val
     assert ss.load(1)["suggest_used"] == 2 and ss.set_suggest_replies(1, "off")["suggest_used"] == 2
     with pytest.raises(ValueError):
         ss.set_suggest_replies(1, "always")
-    ss._write(1, {**ss.load(1), "suggest_replies": "weird", "suggest_cap": 500})
-    assert (ss.load(1)["suggest_replies"], ss.load(1)["suggest_cap"]) == ("on_sort", 20)
+    ss._write(1, {**ss.load(1), "suggest_replies": "weird", "suggest_cap": 500000})
+    assert (ss.load(1)["suggest_replies"], ss.load(1)["suggest_cap"]) == ("on_sort", 100)
 
 
 async def test_the_settings_tool_reads_and_changes_the_mode_and_the_cap(tmp_path, monkeypatch):
@@ -314,7 +314,7 @@ async def test_the_settings_tool_reads_and_changes_the_mode_and_the_cap(tmp_path
     with pytest.raises(tools.BadArguments):
         tools.clean_arguments(tools.SETTINGS, {"suggest_replies": "always"})
     with pytest.raises(tools.BadArguments):
-        tools.clean_arguments(tools.SETTINGS, {"suggest_cap": 101})
+        tools.clean_arguments(tools.SETTINGS, {"suggest_cap": 1001})
 
 
 # -- request, refresh, dismiss, eligibility -------------------------------------------------------------------------------

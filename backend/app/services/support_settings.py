@@ -14,13 +14,13 @@ from app.services.agent_memory import agent_home
 FILE = "support-settings.json"
 FILTER_MAX = 200
 SENDERS_MAX = 200
-AUTO_SORT_CAP_DEFAULT = 50          # threads the worker may sort by itself per day (UTC), per agent
-AUTO_SORT_CAP_MAX = 500
+AUTO_SORT_CAP_DEFAULT = 200         # threads the worker may sort by itself per day (UTC), per agent
+AUTO_SORT_CAP_MAX = 5000
 AUTO_DRAFT_CAP_DEFAULT = 10         # automatic drafts per day (UTC), per agent; automatic drafting itself is OFF until the owner turns it on
 AUTO_DRAFT_CAP_MAX = 100
 SUGGEST_MODES = ("on_open", "on_sort", "off")   # when a suggested reply is prepared (services/support_suggestions.py)
-SUGGEST_CAP_DEFAULT = 20            # suggested replies prepared per day (UTC), per agent
-SUGGEST_CAP_MAX = 100
+SUGGEST_CAP_DEFAULT = 100           # suggested replies prepared per day (UTC), per agent
+SUGGEST_CAP_MAX = 1000
 AUTO_SYNC_MINUTES = (0, 15, 30, 60, 240)   # 0 = off (the default); the owner's choice of "sync automatically"
 REFERENCE_MAX = 10                  # reference sources the owner may choose per agent
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9._-]{1,100}$")
@@ -204,7 +204,7 @@ def load(agent_id: int) -> dict:
             "auto_sort": raw.get("auto_sort") is True if chosen else True, "auto_sort_chosen": chosen,
             "auto_sync": raw["auto_sync"] if raw.get("auto_sync") in AUTO_SYNC_MINUTES and type(raw.get("auto_sync")) is int else 0,
             "next_sync_at": _time(raw.get("next_sync_at")),
-            "auto_sort_cap": _count(raw.get("auto_sort_cap"), AUTO_SORT_CAP_DEFAULT, 1, AUTO_SORT_CAP_MAX),
+            "auto_sort_cap": _cap(raw, "auto_sort_cap", AUTO_SORT_CAP_DEFAULT, AUTO_SORT_CAP_MAX),
             "auto_sort_used": _count(raw.get("auto_sort_used"), 0, 0, 10**6) if used_today else 0,
             "auto_draft": raw.get("auto_draft") is True,
             "auto_draft_cap": _count(raw.get("auto_draft_cap"), AUTO_DRAFT_CAP_DEFAULT, 1, AUTO_DRAFT_CAP_MAX),
@@ -213,11 +213,17 @@ def load(agent_id: int) -> dict:
             # key, so only `suggest_chosen` tells a choice from the default.
             "suggest_replies": raw["suggest_replies"] if raw.get("suggest_chosen") is True and raw.get("suggest_replies") in SUGGEST_MODES else "on_sort",
             "suggest_chosen": raw.get("suggest_chosen") is True,
-            "suggest_cap": _count(raw.get("suggest_cap"), SUGGEST_CAP_DEFAULT, 1, SUGGEST_CAP_MAX),
+            "auto_sort_cap_chosen": raw.get("auto_sort_cap_chosen") is True, "suggest_cap_chosen": raw.get("suggest_cap_chosen") is True,
+            "suggest_cap": _cap(raw, "suggest_cap", SUGGEST_CAP_DEFAULT, SUGGEST_CAP_MAX),
             "suggest_used": _count(raw.get("suggest_used"), 0, 0, 10**6) if used_today else 0,
             "reference_sources": _references(raw.get("reference_sources")),
             "last_synced_at": synced, "last_sort": _last_sort(raw.get("last_sort")),
             "chat_thread_id": raw["chat_thread_id"] if type(raw.get("chat_thread_id")) is int and raw["chat_thread_id"] > 0 else None}
+
+
+def _cap(raw: dict, key: str, default: int, maximum: int) -> int:
+    """A daily limit: the stored number only once the owner set it (`<key>_chosen`; every save writes the number, so it alone is not a choice)."""
+    return _count(raw.get(key), default, 1, maximum) if raw.get(key + "_chosen") is True else default
 
 
 def set_chat_thread(agent_id: int, thread_id: int | None) -> dict:
@@ -269,7 +275,7 @@ def set_auto_sort(agent_id: int, enabled: bool, cap: int | None = None) -> dict:
     current = load(agent_id)
     current["auto_sort"], current["auto_sort_chosen"] = bool(enabled), True
     if cap is not None:
-        current["auto_sort_cap"] = _count(cap, current["auto_sort_cap"], 1, AUTO_SORT_CAP_MAX)
+        current["auto_sort_cap"], current["auto_sort_cap_chosen"] = _count(cap, current["auto_sort_cap"], 1, AUTO_SORT_CAP_MAX), True
     _write(agent_id, current)
     return current
 
@@ -292,7 +298,7 @@ def set_suggest_replies(agent_id: int, mode: str, cap: int | None = None) -> dic
     current = load(agent_id)
     current["suggest_replies"], current["suggest_chosen"] = mode, True
     if cap is not None:
-        current["suggest_cap"] = _count(cap, current["suggest_cap"], 1, SUGGEST_CAP_MAX)
+        current["suggest_cap"], current["suggest_cap_chosen"] = _count(cap, current["suggest_cap"], 1, SUGGEST_CAP_MAX), True
     _write(agent_id, current)
     return current
 

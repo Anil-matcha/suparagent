@@ -117,7 +117,7 @@ async def test_automatic_sorting_is_on_by_default_so_a_sync_that_found_tickets_s
     runtime, engine, agent = world
     await grant(sessions, agent, {})
     prefs = support_settings.load(agent.id)
-    assert prefs["auto_sort"] is True and prefs["auto_sort_chosen"] is False and prefs["auto_sort_cap"] == 50 and prefs["auto_sort_used"] == 0
+    assert prefs["auto_sort"] is True and prefs["auto_sort_chosen"] is False and prefs["auto_sort_cap"] == 200 and prefs["auto_sort_used"] == 0
     sent, send_turn = recorder()
     mail.rows = [message("t1", 1), message("t2", 2)]
     result = await support_auto.run_sync(runtime, agent.id, send_turn)
@@ -143,7 +143,7 @@ async def test_a_file_written_before_the_choice_existed_counts_as_not_chosen(tmp
     monkeypatch.setattr(local_claude_runner, "workspace_dir", lambda: tmp_path)
     (tmp_path / "agents" / "5").mkdir(parents=True)
     (tmp_path / "agents" / "5" / "support-settings.json").write_text('{"auto_sort": false, "auto_sort_cap": 20}')
-    assert support_settings.load(5)["auto_sort"] is True and support_settings.load(5)["auto_sort_cap"] == 20
+    assert support_settings.load(5)["auto_sort"] is True and support_settings.load(5)["auto_sort_cap"] == 200   # a stored number is no choice until the owner set it
     support_settings.set_auto_sort(5, False)
     assert support_settings.load(5)["auto_sort"] is False and support_settings.load(5)["auto_sort_chosen"] is True
 
@@ -203,7 +203,7 @@ async def test_automatic_sorting_never_overlaps_a_running_sort_but_the_button_st
 def test_the_auto_sort_setting_is_validated_and_stored_with_the_other_support_settings(tmp_path, monkeypatch):
     from app.services import local_claude_runner
     monkeypatch.setattr(local_claude_runner, "workspace_dir", lambda: tmp_path)
-    assert support_settings.set_auto_sort(5, True, 9999)["auto_sort_cap"] == 50    # out of range: the cap is kept
+    assert support_settings.set_auto_sort(5, True, 99999)["auto_sort_cap"] == 200    # out of range: the cap is kept
     assert support_settings.set_auto_sort(5, True, 20)["auto_sort_cap"] == 20
     assert support_settings.save(5, filter="label:x")["auto_sort"] is True        # other saves keep it
     (tmp_path / "agents" / "5" / "support-settings.json").write_text("not json")

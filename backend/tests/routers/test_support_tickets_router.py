@@ -133,7 +133,7 @@ async def test_settings_show_the_new_defaults_and_the_auto_sync_route_validates_
     agent = await made(client)
     base = f"/api/v1/agents/{agent['id']}/tickets"
     shown = (await client.get(f"{base}/settings")).json()
-    assert shown["auto_sort"] is True and shown["auto_sync"] == 0 and shown["next_sync_at"] is None and shown["auto_sort_cap"] == 50
+    assert shown["auto_sort"] is True and shown["auto_sync"] == 0 and shown["next_sync_at"] is None and shown["auto_sort_cap"] == 200
     for minutes in (15, 30, 60, 240, 0):
         response = await client.put(f"{base}/auto-sync", json={"minutes": minutes})
         assert response.status_code == 200 and response.json()["auto_sync"] == minutes
