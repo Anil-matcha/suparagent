@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, func, select
 
 from app.db.models import Agent, KnowledgeEntry
+from app.db.transactions import begin_write
 from app.services.agent_memory import redact_secrets
 
 TITLE_MAX = 120
@@ -70,6 +71,9 @@ async def list_entries(db, owner_id: str) -> list[dict]:
 
 async def create(db, owner_id: str, *, title, body, all_agents: bool = True, agent_ids=()) -> dict:
     title, body = _clean(title, body)
+    # The count below is a read; without the write lock first, SQLite fails the insert
+    # with "database is locked" when another connection commits in between.
+    await begin_write(db)
     count = (await db.execute(select(func.count()).select_from(KnowledgeEntry).where(KnowledgeEntry.owner_id == owner_id))).scalar_one()
     if count >= ENTRY_MAX:
         raise KnowledgeError("too_many", f"The knowledge base holds at most {ENTRY_MAX} entries. Delete one first.")
@@ -87,6 +91,7 @@ async def _owned(db, owner_id: str, entry_id: int) -> KnowledgeEntry | None:
 
 
 async def update(db, owner_id: str, entry_id: int, *, title, body, all_agents: bool, agent_ids=()) -> dict | None:
+    await begin_write(db)
     entry = await _owned(db, owner_id, entry_id)
     if entry is None:
         return None

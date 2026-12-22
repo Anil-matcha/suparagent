@@ -165,7 +165,7 @@ class MemoryBridge:
                 result = await self.execute(name, args)
         except Exception:  # noqa: BLE001
             logger.exception("a memory call failed", turn_id=self.run.turn_id)
-            result = {"error": "The search could not be completed."}
+            result = {"error": "The request could not be completed because of an internal error."}
         response = self.folder / path.name.replace("req-", "resp-").replace(".working", ".json")
         tmp = response.with_suffix(".tmp")
         tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
