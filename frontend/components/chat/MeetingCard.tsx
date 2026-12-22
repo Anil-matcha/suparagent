@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/Button";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { api, type Meeting } from "@/lib/api";
 
-const ACTIVE = new Set<Meeting["state"]>(["queued", "joining", "waiting", "live"]);
+const ACTIVE = new Set<Meeting["state"]>(["queued", "joining", "authenticating", "waiting", "live"]);
 const STATE_LABEL: Record<Meeting["state"], string> = {
   scheduled: "Scheduled",
   queued: "Starting meeting assistant…",
   joining: "Joining Google Meet…",
+  authenticating: "Google sign-in needed in this agent's Browser workspace",
   waiting: "Waiting for the host to admit the assistant",
   live: "Transcribing the meeting",
   ended: "Meeting ended",
@@ -38,6 +39,7 @@ export function MeetingCard({ threadId, enabled, open, onClose }: {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);
+  const [unreachable, setUnreachable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const polling = meetings.some((m) => ACTIVE.has(m.state) || m.state === "scheduled" ||
     m.recap_status === "pending" || m.recap_status === "running");
@@ -51,20 +53,23 @@ export function MeetingCard({ threadId, enabled, open, onClose }: {
       checking = true;
       try {
         const result = await api.listMeetings(id);
-        if (current) setMeetings(result.meetings);
+        if (current) {
+          setMeetings(result.meetings);
+          setUnreachable(false);
+        }
       } catch {
-        // A missed refresh can be retried independently of the chat.
+        if (current) setUnreachable(true);
       } finally {
         checking = false;
       }
     }
     void refresh(threadId);
-    const timer = polling ? window.setInterval(() => void refresh(threadId), 2500) : null;
+    const timer = polling || (open && unreachable) ? window.setInterval(() => void refresh(threadId), 2500) : null;
     return () => {
       current = false;
       if (timer !== null) window.clearInterval(timer);
     };
-  }, [threadId, enabled, polling]);
+  }, [threadId, enabled, polling, open, unreachable]);
 
   async function importInvite(file: File | undefined) {
     if (threadId === null || !file) return;
@@ -116,9 +121,15 @@ export function MeetingCard({ threadId, enabled, open, onClose }: {
     setError(null);
     try {
       const meeting = await api.cancelMeeting(threadId, meetingId);
-      setMeetings((current) => current.map((item) => item.id === meeting.id ? meeting : item));
+      setMeetings((current) => current.map((item) =>
+        item.id === meeting.id && (ACTIVE.has(item.state) || item.state === "scheduled") ? meeting : item));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not stop the meeting assistant.");
+      if (err instanceof Error && err.name === "TimeoutError") {
+        setUnreachable(true);
+        setError("Stop was not confirmed. Retry Stop or close the assistant’s Meet tab.");
+      } else {
+        setError(err instanceof Error ? err.message : "Could not stop the meeting assistant.");
+      }
     } finally {
       setStopping(null);
     }
@@ -141,7 +152,7 @@ export function MeetingCard({ threadId, enabled, open, onClose }: {
           </Tooltip>
         </div>
         <p className="mt-1 text-xs text-muted">
-          The assistant posts a notice before transcribing. For a scheduled call, keep the app running at the start time.
+          The assistant joins muted and posts a notice before transcribing. Speak from your own Meet window or unmute in the assistant’s tab. Keep the app running for scheduled calls.
         </p>
         <form className="mt-2 space-y-2" onSubmit={join}>
           <div className="flex gap-2">
@@ -177,6 +188,7 @@ export function MeetingCard({ threadId, enabled, open, onClose }: {
           </div>
         </form>
         {error && <p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
+        {unreachable && <p role="status" className="mt-2 text-xs text-muted">Meeting status unavailable. Reconnecting…</p>}
         {meetings.length > 0 && (
           <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
             {meetings.map((meeting) => (
@@ -184,12 +196,13 @@ export function MeetingCard({ threadId, enabled, open, onClose }: {
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-ink">{meeting.title}</p>
-                    <p className="text-xs text-muted">{STATE_LABEL[meeting.state]}
+                    <p className="text-xs text-muted">{unreachable && ACTIVE.has(meeting.state) ? "Status unknown"
+                      : stopping === meeting.id || meeting.stopping ? "Stopping assistant…" : STATE_LABEL[meeting.state]}
                       {meeting.state === "scheduled" && meeting.join_at && " · " + new Date(meeting.join_at).toLocaleString()}
                     </p>
                   </div>
                   {(ACTIVE.has(meeting.state) || meeting.state === "scheduled") && (
-                    <Button size="sm" variant="danger" loading={stopping === meeting.id}
+                    <Button size="sm" variant="danger" loading={stopping === meeting.id} disabled={meeting.stopping && !unreachable}
                       onClick={() => void cancel(meeting.id)} icon={<Square size={13} />}>
                       {meeting.state === "scheduled" ? "Cancel" : "Stop"}
                     </Button>

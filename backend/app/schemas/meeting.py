@@ -104,7 +104,7 @@ class MeetingResponse(BaseModel):
     provider: Literal["meet"] = "meet"
     title: str
     url: str
-    state: Literal["scheduled", "queued", "joining", "waiting", "live", "ended", "failed", "cancelled"]
+    state: Literal["scheduled", "queued", "joining", "authenticating", "waiting", "live", "ended", "failed", "cancelled"]
     join_at: datetime | None = None
     reply_name: str | None = None
     transcript_path: str | None = None
@@ -113,6 +113,7 @@ class MeetingResponse(BaseModel):
     failure: str | None = None
     created_at: datetime
     ended_at: datetime | None = None
+    stopping: bool = False
 
 
 class MeetingListResponse(BaseModel):

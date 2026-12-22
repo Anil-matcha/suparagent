@@ -1,117 +1,27 @@
 // One Chromium context per meeting. Only normalized audio and chat events go to the parent.
 import { chromium } from "playwright";
 import { createInterface } from "node:readline";
+import { registerAudio } from "./meeting_audio.mjs";
 import { setTimeout as delay } from "node:timers/promises";
+import { confirmDisclosureBeforeCapture, isActuallyAdmitted, muteBeforeJoin, callEnded } from "./meeting_gate.mjs";
 
 const emit = (event) => process.stdout.write(JSON.stringify(event) + "\n");
 const input = createInterface({ input: process.stdin });
 const commands = input[Symbol.asyncIterator]();
 let stopping = false;
-let context;
 let page;
 const replies = [];
 const leave = () => page?.getByRole("button", { name: /^(leave call|hang up)$/i }).first();
 
 async function visible(locator) {
-  return locator.first().isVisible();
+  try {
+    return await locator.first().isVisible();
+  } catch {
+    return false;
+  }
 }
 
-// Inject before Meet negotiates its media. Store track references until the
-// notice is confirmed. The bot never requests microphone or camera access.
-function registerAudio() {
-  const tracks = new Set();
-  const PeerConnection = window.RTCPeerConnection;
-  if (!PeerConnection) return;
-  window.RTCPeerConnection = new Proxy(PeerConnection, {
-    construct(target, args, newTarget) {
-      const pc = Reflect.construct(target, args, newTarget);
-      pc.addEventListener("track", ({ track }) => {
-        if (track.kind === "audio") {
-          tracks.add(track);
-          track.addEventListener("ended", () => tracks.delete(track), { once: true });
-        }
-      });
-      return pc;
-    },
-  });
-
-  const unavailable = () => Promise.reject(new DOMException("Microphone and camera are disabled", "NotAllowedError"));
-  if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = unavailable;
-
-  window.openDotsStartAudio = async () => {
-    const audio = new AudioContext({ sampleRate: 16000 });
-    const mixer = audio.createGain();
-    const processor = audio.createScriptProcessor(4096, 1, 1);
-    const silence = audio.createGain();
-    silence.gain.value = 0;
-    mixer.connect(processor);
-    processor.connect(silence).connect(audio.destination);
-    const nodes = new Map();
-    function connectTracks() {
-      const available = new Set(tracks);
-      for (const element of document.querySelectorAll("audio, video")) {
-        if (!element.paused && element.srcObject instanceof MediaStream) {
-          for (const track of element.srcObject.getAudioTracks()) {
-            if (track.readyState === "live") available.add(track);
-          }
-        }
-      }
-      for (const [track, node] of nodes) {
-        if (!available.has(track)) {
-          node.disconnect();
-          nodes.delete(track);
-        }
-      }
-      for (const track of available) {
-        if (!nodes.has(track)) {
-          const node = audio.createMediaStreamSource(new MediaStream([track]));
-          node.connect(mixer);
-          nodes.set(track, node);
-        }
-      }
-    }
-    const frames = [];
-    let busy = false;
-    let trailingSilence = 0;
-    let fault = null;
-    async function flush() {
-      if (!frames.length || busy) return;
-      busy = true;
-      const batch = frames.splice(0);
-      try {
-        const pcm = new Int16Array(batch.length * 4096);
-        batch.forEach((frame, i) => pcm.set(frame, i * 4096));
-        await window.openDotsAudio(Array.from(pcm));
-      } catch (error) {
-        fault = String(error);
-      } finally {
-        busy = false;
-      }
-    }
-    const scan = setInterval(connectTracks, 1000);
-    processor.onaudioprocess = (event) => {
-      const frame = event.inputBuffer.getChannelData(0);
-      const voiced = frame.some((value) => Math.abs(value) > 0.008);
-      if (!voiced && !frames.length) return;
-      trailingSilence = voiced ? 0 : trailingSilence + 1;
-      frames.push(Int16Array.from(frame, (value) => Math.round(Math.max(-1, Math.min(1, value)) * 32767)));
-      if (frames.length >= 32 || trailingSilence >= 3) void flush();
-      if (frames.length >= 64) fault = "Audio transcription is not keeping up.";
-    };
-    connectTracks();
-    await audio.resume();
-    window.openDotsAudioFault = () => fault;
-    window.openDotsStopAudio = async () => {
-      clearInterval(scan);
-      processor.onaudioprocess = null;
-      while (busy) await new Promise((resolve) => setTimeout(resolve, 50));
-      await flush();
-      await audio.close();
-    };
-  };
-}
-
-async function join({ url, name }) {
+async function join({ url, name, urlOrigin, interactive }) {
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
   const guest = page.getByRole("button", { name: "Continue as guest" }).filter({ visible: true }).first();
   const nameBox = page.getByRole("textbox", { name: /your name|enter.*name/i })
@@ -119,16 +29,38 @@ async function join({ url, name }) {
     .filter({ visible: true }).first();
   const ask = page.getByRole("button", { name: /^(ask to join|join now|join)$/i })
     .filter({ visible: true }).first();
-  const deadline = Date.now() + 90000;
+  const rejection = page.getByText(/you can't join this (?:video )?(?:call|meeting)|access to this meeting is restricted/i);
+  const signIn = page.getByRole("button", { name: /sign in/i }).first();
+  const deadline = Date.now() + 10 * 60_000;
   let submitted = false;
+  let authenticationRequested = false;
   while (!stopping && Date.now() < deadline) {
-    if (await guest.isVisible()) await guest.click({ timeout: 3000 });
-    if (await nameBox.isVisible() && await ask.isVisible()) {
-      await nameBox.fill(name, { timeout: 5000 });
-      for (const label of [/^turn off microphone/i, /^turn off camera/i]) {
-        const toggle = page.getByRole("button", { name: label });
-        if (await visible(toggle)) await toggle.first().click({ timeout: 3000 });
+    if (page.isClosed()) throw new Error("The meeting browser closed before the assistant could join.");
+    const currentUrl = new URL(page.url());
+    const onGoogleLogin = currentUrl.hostname === "accounts.google.com" || currentUrl.hostname === "consent.google.com";
+    const joinControlsVisible = await visible(guest) || await visible(nameBox) || await visible(ask);
+    const loginPrompt = onGoogleLogin || (currentUrl.origin === urlOrigin && !joinControlsVisible && await visible(signIn));
+    if (loginPrompt) {
+      if (!interactive) throw new Error("Sign in to Google in the agent's Browser workspace, then retry the meeting.");
+      if (!authenticationRequested) {
+        authenticationRequested = true;
+        emit({ type: "state", state: "authenticating" });
       }
+      await delay(500);
+      continue;
+    }
+    if (authenticationRequested) {
+      authenticationRequested = false;
+      emit({ type: "state", state: "joining" });
+    }
+    if (await visible(rejection)) {
+      throw new Error("Google Meet rejected this signed-in account. Invite that account to the meeting or allow it to join.");
+    }
+    if (await visible(guest)) await guest.click({ timeout: 3000 });
+    if (await visible(ask)) {
+      if (await visible(nameBox)) await nameBox.fill(name, { timeout: 5000 });
+      await muteBeforeJoin(page);
+      if (stopping) return false;
       await ask.click({ timeout: 5000 });
       submitted = true;
       break;
@@ -136,13 +68,18 @@ async function join({ url, name }) {
     await delay(400);
   }
   if (stopping) return false;
-  if (!submitted) throw new Error("Google Meet did not offer a guest join. Check the link and the organizer's guest settings.");
+  if (!submitted) {
+    if (authenticationRequested) throw new Error("Google sign-in was not completed in the meeting browser.");
+    throw new Error("Google Meet did not offer a join option for this account. Check the meeting access settings.");
+  }
   emit({ type: "state", state: "waiting" });
   const lobbyEnd = Date.now() + 15 * 60_000;
-  const rejection = page.getByText(/can't join this (call|meeting)|denied your request|nobody responded/i);
+  const declined = page.getByText(/denied your request|nobody responded/i);
   while (!stopping && Date.now() < lobbyEnd) {
-    if (await visible(leave())) return true;
-    if (await visible(rejection)) throw new Error("Google Meet declined the request to join.");
+    if (page.isClosed()) throw new Error("The meeting browser closed before Meet admitted the assistant.");
+    if (await visible(rejection)) throw new Error("Google Meet rejected this signed-in account. Invite that account to the meeting or allow it to join.");
+    if (await visible(declined)) throw new Error("Google Meet declined the request to join.");
+    if (await isActuallyAdmitted(page)) return true;
     await delay(750);
   }
   if (stopping) return false;
@@ -170,44 +107,63 @@ async function run(config) {
   if (url.origin !== "https://meet.google.com" || !/^\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(url.pathname)) {
     throw new Error("The worker requires a Google Meet link.");
   }
-  const browser = await chromium.launch({
-    headless: !config.headed,
-    chromiumSandbox: true,
-    args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"],
-  });
+  const port = Number(config.cdp_port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("The agent's authenticated browser is not available.");
+  }
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  const context = browser.contexts()[0];
+  if (!context) {
+    await browser.close();
+    throw new Error("The agent's authenticated browser has no active profile.");
+  }
+  let captureEnabled = false;
+  let audioAck;
+  let finishing = false;
+  function finishCapture() {
+    // Let the last buffered segment reach stdout and close the tab immediately.
+    // The parent can finish transcribing after this worker has exited.
+    finishing = true;
+    audioAck?.resolve();
+    audioAck = undefined;
+  }
   try {
-    context = await browser.newContext({ locale: "en-US" });
-    await context.addInitScript(registerAudio);
     page = await context.newPage();
+    page.on("close", finishCapture);
+    await page.addInitScript(registerAudio);
+    const urlOrigin = new URL(config.url).origin;
     await page.route("**/*", (route) => {
       const request = route.request();
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()
-          && new URL(request.url()).origin !== url.origin) return route.abort();
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        const target = new URL(request.url());
+        const authOrigin = target.hostname === "accounts.google.com" || target.hostname === "consent.google.com";
+        if (target.origin !== url.origin && !authOrigin) return route.abort();
+      }
       return route.continue();
     });
-    let captureEnabled = false;
     let sequence = 0;
-    let lastAudio = Date.now();
-    let audioAck;
     await page.exposeFunction("openDotsAudio", (samples) => {
       if (!captureEnabled || !Array.isArray(samples) || samples.length > 262144 || !samples.length) return;
       const pcm = Buffer.alloc(samples.length * 2);
       samples.forEach((sample, i) => pcm.writeInt16LE(sample, i * 2));
-      lastAudio = Date.now();
       const id = ++sequence;
       emit({ type: "audio", id, pcm: pcm.toString("base64") });
+      if (finishing) return;
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           audioAck = undefined;
           reject(new Error("Audio transcription timed out."));
-        }, 180000);
+        }, 20000);
         audioAck = { id, resolve() { clearTimeout(timer); resolve(); } };
       });
     });
     const listener = (async () => {
       for await (const line of commands) {
         const command = JSON.parse(line);
-        if (command.action === "leave") stopping = true;
+        if (command.action === "leave") {
+          stopping = true;
+          finishCapture();
+        }
         if (command.action === "reply" && replies.length < 10) replies.push(command.text);
         if (command.action === "audio_ack" && audioAck?.id === command.id) {
           audioAck.resolve();
@@ -215,30 +171,37 @@ async function run(config) {
         }
       }
       stopping = true;
+      finishCapture();
     })();
     listener.catch(() => { stopping = true; });
-    if (!await join(config)) return;
-    try {
-      await sendChat(config.disclosure);
-    } catch {
-      throw new Error("The assistant could not confirm its transcription notice in meeting chat.");
-    }
+    if (!await join({ ...config, urlOrigin }) || stopping) return;
+    await confirmDisclosureBeforeCapture({
+      postAndVerify: async () => {
+        try {
+          await sendChat(config.disclosure);
+        } catch {
+          throw new Error("The assistant could not confirm its transcription notice in meeting chat.");
+        }
+      },
+      onConfirmed: () => emit({ type: "notice" }),
+      startCapture: async () => {
+        if (!stopping) await page.evaluate(() => window.openDotsStartAudio());
+      },
+    });
     if (stopping) return;
-    emit({ type: "notice" });
-    await page.evaluate(() => window.openDotsStartAudio());
     emit({ type: "state", state: "live" });
     captureEnabled = true;
 
     const seen = new Set(await messages().evaluateAll((rows) => rows.map((row) => row.getAttribute("data-message-id"))));
     const own = new Set([config.disclosure]);
-    let missing = 0;
+    let lastInCall = Date.now();
     const end = Date.now() + 120 * 60_000;
-    lastAudio = Date.now();
-    while (!stopping && Date.now() < end && Date.now() - lastAudio < 300000) {
-      if (page.isClosed()) break;
-      missing = await visible(leave()) ? 0 : missing + 1;
-      if (missing >= 3) break;
-      if (await page.evaluate(() => window.openDotsAudioFault?.())) throw new Error("The assistant could not continue sending audio for transcription.");
+    while (!stopping && Date.now() < end) {
+      if (await callEnded(page, url)) break;
+      if (await visible(leave())) lastInCall = Date.now();
+      if (Date.now() - lastInCall > 30000) throw new Error("The assistant lost the Google Meet call controls.");
+      const fault = await page.evaluate(() => window.openDotsAudioFault?.());
+      if (fault) throw new Error("The assistant could not continue sending audio for transcription.");
       for (const message of await messages().evaluateAll((rows) => rows.slice(-100).map((row) => ({
         id: row.getAttribute("data-message-id"),
         text: (row.querySelector('[jsname="dTKtvb"]') ?? row).textContent.trim().slice(0, 2000),
@@ -261,12 +224,19 @@ async function run(config) {
       }
       await delay(750);
     }
+    emit({ type: "finishing" });
+    finishCapture();
     if (!page.isClosed()) await page.evaluate(() => window.openDotsStopAudio?.()).catch(() => {});
     captureEnabled = false;
+  } catch (error) {
+    if (!page?.isClosed() || !captureEnabled) throw error;
   } finally {
+    finishCapture();
+    captureEnabled = false;
     if (page && !page.isClosed() && await visible(leave()).catch(() => false)) {
       await leave().click({ timeout: 2500 }).catch(() => {});
     }
+    if (page && !page.isClosed()) await page.close().catch(() => {});
     await browser.close();
   }
 }

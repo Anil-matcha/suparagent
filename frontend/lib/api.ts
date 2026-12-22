@@ -1011,12 +1011,13 @@ export type ThreadDetail = Thread & {
 
 export type MeetingAction = { text: string; owner: string | null };
 export type Meeting = {
+  stopping: boolean;
   id: string;
   thread_id: number;
   provider: "meet";
   title: string;
   url: string;
-  state: "scheduled" | "queued" | "joining" | "waiting" | "live" | "ended" | "failed" | "cancelled";
+  state: "scheduled" | "queued" | "joining" | "authenticating" | "waiting" | "live" | "ended" | "failed" | "cancelled";
   join_at: string | null;
   reply_name: string | null;
   recap_status: "pending" | "running" | "ready" | "failed" | null;
@@ -1870,9 +1871,11 @@ export const api = {
       body: JSON.stringify({ invite, time_zone }),
     }),
   listMeetings: (threadId: number) =>
-    request<{ meetings: Meeting[] }>(`/threads/${threadId}/meetings`),
+    request<{ meetings: Meeting[] }>(`/threads/${threadId}/meetings`, { signal: AbortSignal.timeout(8000) }),
   cancelMeeting: (threadId: number, meetingId: string) =>
-    request<Meeting>(`/threads/${threadId}/meetings/${encodeURIComponent(meetingId)}/cancel`, { method: "POST" }),
+    request<Meeting>(`/threads/${threadId}/meetings/${encodeURIComponent(meetingId)}/cancel`, {
+      method: "POST", signal: AbortSignal.timeout(8000),
+    }),
 
   // What the agent did in one turn (the newest unless one is named), read-only.
   getThreadTrace: (threadId: number, turnId?: number | null) =>

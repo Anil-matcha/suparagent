@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import io
+import contextlib
 import json
 import os
 import re
 import shutil
-import wave
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from app.computers import local_browser_viewer
+from app.computers.local_browser import browser_profile_info, ensure_local_browser
+from app.computers.service import local_browser_enabled
 from app.core import host_exec
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.meetings import speech
 from app.services import local_whisper, meeting_store, thread_store
 from app.services.thread_runtime import ThreadRuntime
 from app.services.workspaces import require_workspace
@@ -25,8 +27,11 @@ _worker = Path(__file__).with_name("bot_supervisor.mjs")
 _tasks: dict[str, asyncio.Task] = {}
 _recaps: dict[str, asyncio.Task] = {}
 _stops: dict[str, asyncio.Event] = {}
-_stt = asyncio.Semaphore(1)
-_audio_limit = 524288
+
+
+def is_stopping(meeting_id: str) -> bool:
+    stop = _stops.get(meeting_id)
+    return stop is not None and stop.is_set()
 
 
 def ready_problem() -> str | None:
@@ -68,6 +73,8 @@ async def recover(rt: ThreadRuntime) -> None:
 
 
 async def cancel(rt: ThreadRuntime, meeting):
+    if meeting.state in meeting_store.TERMINAL_STATES:
+        return meeting
     if meeting.state in ("scheduled", "queued"):
         stop = _stops.get(meeting.id)
         if stop is not None:
@@ -118,26 +125,6 @@ def _append(path: Path, event: dict) -> None:
         transcript.write(f"{event['at']} {text}\n\n")
 
 
-def _wav(pcm: bytes) -> bytes:
-    output = io.BytesIO()
-    with wave.open(output, "wb") as wav:
-        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-        wav.writeframes(pcm)
-    return output.getvalue()
-
-
-async def _transcribe(event: dict) -> str:
-    encoded = event.get("pcm")
-    if not isinstance(encoded, str) or len(encoded) > 4 * ((_audio_limit + 2) // 3):
-        raise ValueError("The meeting worker returned an oversized audio segment.")
-    pcm = base64.b64decode(encoded, validate=True)
-    if not pcm or len(pcm) % 2 or len(pcm) > _audio_limit:
-        raise ValueError("The meeting worker returned invalid audio.")
-    async with _stt:
-        result = await asyncio.to_thread(local_whisper.transcribe_bytes, _wav(pcm), "meeting.wav")
-    return str(result["text"]).strip()
-
-
 def _addressed(text: str, name: str | None) -> bool:
     if not name:
         return False
@@ -153,16 +140,18 @@ async def _command(proc, action, **data):
 async def _stop_process(proc, stop):
     await stop.wait()
     try:
-        await _command(proc, "leave")
-        await asyncio.wait_for(proc.wait(), 45)
-    except (TimeoutError, BrokenPipeError, ConnectionResetError):
+        async with asyncio.timeout(10):
+            await _command(proc, "leave")
+            await proc.wait()
+    except (TimeoutError, ConnectionError):
         if proc.returncode is None:
-            proc.kill()
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
 
 
 async def _supervise(rt: ThreadRuntime, meeting_id: str) -> None:
     stop = _stops[meeting_id] = asyncio.Event()
-    proc = heartbeat = stopper = reply = None
+    proc = recognizer = heartbeat = stopper = reply = None
     try:
         try:
             async with rt.session() as db:
@@ -173,11 +162,20 @@ async def _supervise(rt: ThreadRuntime, meeting_id: str) -> None:
             if row and row.state == "scheduled":
                 await _transition(rt, meeting_id, "failed", {"failure": "The agent was already in another meeting."})
             return
-        if meeting is None or stop.is_set():
+        if meeting is None:
+            return
+        if stop.is_set():
+            await _transition(rt, meeting_id, "cancelled")
             return
         problem = ready_problem()
         if problem:
             raise RuntimeError(problem)
+        heartbeat = asyncio.create_task(_heartbeat(rt, meeting_id))
+        host_exec.ensure_allowed("meeting transcription")
+        recognizer = await speech.start()
+        if not await speech.ready(recognizer, stop):
+            await _transition(rt, meeting_id, "cancelled")
+            return
         async with rt.session() as db:
             thread = await thread_store.get_thread(db, meeting.thread_id)
         if thread is None or thread.owner_id != rt.owner_id or not thread.workspace_path:
@@ -196,6 +194,21 @@ async def _supervise(rt: ThreadRuntime, meeting_id: str) -> None:
         async with rt.session() as db:
             await meeting_store.update_active(db, rt.owner_id, meeting_id, values={"transcript_path": relative})
 
+        # Use this agent's persistent Browser workspace so the meeting tab can
+        # share its existing Google sign-in without copying cookies or profile data.
+        state_dir = rt.computers.state_dir()
+        profile = await rt.computers._call(browser_profile_info, state_dir, meeting.agent_id)
+        if profile["mode"] != "persistent":
+            raise RuntimeError("Switch this agent's Browser to a persistent profile before joining Google Meet.")
+        browser_folder = local_browser_viewer.state_folder(state_dir, meeting.agent_id)
+        browser_port = await rt.computers._call(local_browser_viewer.ui_debug_port, browser_folder)
+        if browser_port is None and local_browser_enabled():
+            browser_port = await rt.computers._call(
+                ensure_local_browser, state_dir, meeting.agent_id, "about:blank", "persistent"
+            )
+        if browser_port is None:
+            raise RuntimeError("Open this agent's Browser workspace first so the meeting can use its signed-in browser.")
+
         # Do not forward application, engine, or transcription credentials to Chromium.
         allowed = {"PATH", "SYSTEMROOT", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
                    "PROGRAMFILES", "PROGRAMFILES(X86)", "TEMP", "TMP", "HOME", "TMPDIR",
@@ -207,13 +220,13 @@ async def _supervise(rt: ThreadRuntime, meeting_id: str) -> None:
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             limit=800_000,
         )
-        heartbeat = asyncio.create_task(_heartbeat(rt, meeting_id))
         name = meeting.reply_name or "Open Dots"
         disclosure = meeting.disclosure
         if meeting.reply_name:
             disclosure += f" To ask the assistant a question, start with {meeting.reply_name}."
-        await _command(proc, "start", url=meeting.url, name=f"{name} (AI assistant)", disclosure=disclosure,
-                       headed=bool(os.name == "nt" or environment.get("DISPLAY") or environment.get("WAYLAND_DISPLAY")))
+        await _command(proc, "start", url=meeting.url, cdp_port=browser_port,
+                       name=f"{name} (AI assistant)", disclosure=disclosure,
+                       interactive=True)
         stopper = asyncio.create_task(_stop_process(proc, stop))
         notice = live = finished = False
         recent: list[dict] = []
@@ -224,17 +237,27 @@ async def _supervise(rt: ThreadRuntime, meeting_id: str) -> None:
             kind = event.get("type")
             if kind == "state" and event.get("state") == "waiting":
                 await _transition(rt, meeting_id, "waiting")
-            elif kind == "notice":
+            elif kind == "state" and event.get("state") == "authenticating":
+                await _transition(rt, meeting_id, "authenticating")
+            elif kind == "state" and event.get("state") == "joining":
+                await _transition(rt, meeting_id, "joining")
+            elif kind == "notice" and not stop.is_set():
                 async with rt.session() as db:
                     notice = await meeting_store.update_active(
                         db, rt.owner_id, meeting_id, values={"notice_posted_at": datetime.now(UTC)},
                     ) is not None
-            elif kind == "state" and event.get("state") == "live" and notice:
+            elif kind == "state" and event.get("state") == "live" and notice and not stop.is_set():
                 live = await _transition(rt, meeting_id, "live") is not None
+            elif kind == "finishing" and live:
+                stop.set()
             elif kind in ("audio", "chat") and live:
                 if kind == "audio":
-                    text = await _transcribe(event)
-                    await _command(proc, "audio_ack", id=event["id"])
+                    text = await speech.transcribe(recognizer, event.get("pcm"))
+                    # A closed Meet tab can exit before the final result arrives.
+                    # Its missing acknowledgement must not discard the transcript.
+                    if proc.returncode is None:
+                        with contextlib.suppress(ConnectionError):
+                            await _command(proc, "audio_ack", id=event["id"])
                 else:
                     text = str(event.get("text", ""))[:2000]
                 if not text:
@@ -284,8 +307,11 @@ async def _supervise(rt: ThreadRuntime, meeting_id: str) -> None:
                 proc.stdin.close()
                 await asyncio.wait_for(proc.wait(), 6)
             except TimeoutError:
-                proc.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
                 await proc.wait()
+        if recognizer is not None:
+            await speech.close(recognizer)
 
 
 async def _finish(rt, meeting_id, state, error=None):

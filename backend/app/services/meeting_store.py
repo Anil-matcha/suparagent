@@ -10,12 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import Meeting
 from app.db.transactions import begin_write
 
-ACTIVE_STATES = ("queued", "joining", "waiting", "live")
+ACTIVE_STATES = ("queued", "joining", "authenticating", "waiting", "live")
 TERMINAL_STATES = ("ended", "failed", "cancelled")
 TRANSITIONS = {
     "scheduled": {"joining", "cancelled", "failed"},
     "queued": {"joining", "cancelled", "failed"},
-    "joining": {"waiting", "live", "cancelled", "failed"},
+    "joining": {"authenticating", "waiting", "live", "cancelled", "failed"},
+    "authenticating": {"joining", "cancelled", "failed"},
     "waiting": {"live", "cancelled", "failed"},
     "live": {"ended", "failed", "cancelled"},
 }

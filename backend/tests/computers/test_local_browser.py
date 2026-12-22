@@ -461,6 +461,10 @@ def test_ui_chromium_goes_through_the_egress_gate_with_a_minimal_env(ui_browser,
     assert oct((folder / local_browser.UI_CDP_FILE).stat().st_mode & 0o777) == "0o600"
 
 
+def test_meeting_audio_browser_flag_disables_the_web_audio_gesture_gate():
+    assert "--autoplay-policy=no-user-gesture-required" in local_browser.MEETING_AUDIO_BROWSER_FLAGS
+
+
 def test_the_ui_gate_refuses_loopback_and_metadata_targets():
     address = local_browser._UI_GATE.address()
     host, _, port = address.rpartition(":")

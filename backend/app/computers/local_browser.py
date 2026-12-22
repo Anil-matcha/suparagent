@@ -1,4 +1,4 @@
-"""A headless Chromium started on this machine for one agent, with no Docker computer.
+"""A per-agent Chromium browser started on this machine, with no Docker computer.
 
 The broker (desktop-image/od-browser) is the same program the desktop container runs. Here it is
 started as a process of its own, in its own session, with its own socket, debug port and profile,
@@ -37,6 +37,7 @@ CDP_FILE = "cdp.json"  # in the state dir: where the app finds this browser's de
 # The agent-tool broker writes CDP_FILE; a Chromium the app starts for the live view writes its own record, so the
 # two never overwrite each other (an overwritten record leaves an untracked orphan nobody can stop).
 UI_CDP_FILE = "cdp-ui.json"
+MEETING_AUDIO_BROWSER_FLAGS = ("--autoplay-policy=no-user-gesture-required",)
 CDP_FILES = (CDP_FILE, UI_CDP_FILE)
 # Only these reach Chromium: it never needs the app's secrets (API keys, tokens) from the server's environment.
 CHROME_ENV_KEYS = frozenset({"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"})
@@ -560,13 +561,20 @@ def _ensure_locked(
             "--disable-background-networking",
             "--disable-sync",
             "--disable-default-apps",
+            # Remote Meet audio is captured through Web Audio outside a gesture.
+            *MEETING_AUDIO_BROWSER_FLAGS,
             "--window-size=1280,800",
-            "--headless=new",
             f"--proxy-server=http://{proxy}",
             # Chrome sends loopback and link-local addresses around a proxy unless told not to.
             "--proxy-bypass-list=<-loopback>",
             start_url,
         ]
+        # Google rejects account sign-in from headless Chromium. On desktop
+        # systems launch a normal Chrome window so users can authenticate in
+        # the persistent Browser workspace; the embedded viewer still talks
+        # to it over CDP. Keep headless mode for display-less Linux servers.
+        if sys.platform == "linux" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            args.append("--headless=new")
         if not sandbox_usable():
             args.append("--no-sandbox")
 

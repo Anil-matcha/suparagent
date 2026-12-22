@@ -265,6 +265,17 @@ choose **Join**, or import a single-event `.ics` invite and review the time
 before choosing **Schedule**. Keep the app running at the start time. The
 host may need to admit the guest. The assistant posts a notice in meeting
 chat before capture and leaves if chat cannot confirm the notice.
+The assistant opens a new tab in the agent's persistent **Browser** workspace,
+so it can use that browser's existing Google sign-in. If Google asks for
+sign-in, sign in there and retry the meeting. The host may still need to invite
+that account or admit it to the call.
+
+The assistant joins muted. Speak through your own Meet window, or unmute
+in the assistant’s tab if that is the only window you use. Meet controls
+the microphone. The assistant does not open a separate microphone.
+**Stop** leaves the call and finishes processing the last audio segment.
+If the app loses contact with the backend, it shows that status is unknown
+and lets you retry Stop. You can also close the assistant’s Meet tab.
 
 Transcription uses local Whisper, which may download the model on first use.
 The transcript is saved under `meetings/` in the conversation workspace.

@@ -16,6 +16,12 @@ def get_runtime() -> ThreadRuntime:
     return default_runtime
 
 
+def _response(row) -> MeetingResponse:
+    result = MeetingResponse.model_validate(row)
+    result.stopping = row.state in meeting_store.ACTIVE_STATES and meeting_runtime.is_stopping(row.id)
+    return result
+
+
 async def _owned_thread(rt: ThreadRuntime, thread_id: int):
     async with rt.session() as db:
         thread = await thread_store.get_thread(db, thread_id)
@@ -44,7 +50,7 @@ async def request_meeting(thread_id: int, payload: MeetingJoinRequest, rt: Threa
         raise HTTPException(status_code=409, detail=str(exc)) from None
     if row.state == "queued":
         meeting_runtime.start(rt, row.id)
-    return MeetingResponse.model_validate(row)
+    return _response(row)
 
 
 @router.post("/{thread_id}/meetings/invite", response_model=MeetingJoinRequest)
@@ -63,7 +69,7 @@ async def list_meetings(thread_id: int, rt: ThreadRuntime = Depends(get_runtime)
     await _owned_thread(rt, thread_id)
     async with rt.session() as db:
         rows = await meeting_store.list_for_thread(db, rt.owner_id, thread_id)
-    return MeetingListResponse(meetings=[MeetingResponse.model_validate(row) for row in rows])
+    return MeetingListResponse(meetings=[_response(row) for row in rows])
 
 
 @router.post("/{thread_id}/meetings/{meeting_id}/cancel", response_model=MeetingResponse)
@@ -77,4 +83,4 @@ async def cancel_meeting(thread_id: int, meeting_id: str, rt: ThreadRuntime = De
         stopped = await meeting_runtime.cancel(rt, row)
     except meeting_store.MeetingConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return MeetingResponse.model_validate(stopped)
+    return _response(stopped)
