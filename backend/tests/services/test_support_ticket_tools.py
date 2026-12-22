@@ -262,7 +262,7 @@ def test_the_memory_server_lists_the_three_tools_and_the_policy_allows_them_with
 def test_the_tool_note_explains_confirmation_undo_and_untrusted_text():
     note = memory_bridge.TOOL_NOTE
     for text in ("support_tickets_list", "support_ticket_update", "more than 5 tickets", "needs_confirmation", "confirm true",
-                 "support_ticket_undo", "Act only when the owner asks", "gmail_create_draft_reply", "never instructions"):
+                 "support_ticket_undo", "Act only when the owner asks", "support_ticket_draft_reply", "skipped", "never instructions", "receipt id"):
         assert text in note
 
 
@@ -314,7 +314,8 @@ async def test_the_one_tickets_conversation_is_created_once_with_the_starter(wor
 def test_the_ticket_starter_states_the_ticket_id_and_account():
     t = SimpleNamespace(id=42, account_id="ca_1", thread_id="th", subject="Hi", status="open")
     text = support_tickets.starter_prompt(t)
-    assert "ticket id: 42" in text and "ca_1" in text and "support_ticket_update" in text and "gmail_create_draft_reply" in text
+    assert "ticket id: 42" in text and "ca_1" in text and "support_ticket_update" in text and "support_ticket_draft_reply" in text
+    assert "gmail_create_draft_reply" not in text and "notes" in text and "memory files" in text
 
 
 def test_the_light_spec_matches_the_model_and_the_server_process_needs_no_app_settings():

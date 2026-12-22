@@ -4,7 +4,7 @@ Kept in a small JSON file in the agent's own folder (like support-settings.json)
 receipts go with the agent. Only the latest RECEIPTS_KEPT are kept. A damaged or missing file means no receipts: an undo
 then says there is nothing to undo, it never guesses.
 
-A receipt: {"id", "at", "by", "turn_id", "kind" (fields | ignore_sender | merge_duplicates), "text", "undoable", "undone_at",
+A receipt: {"id", "at", "by", "turn_id", "kind" (fields | ignore_sender | merge_duplicates | draft: a Gmail draft saved, never undoable, `draft_id`, `body_sha`), "text", "undoable", "undone_at",
 "undone_by", "sender", "sender_added", "changes": [{"ticket_id", "subject", "old": {...}, "new": {...}}]} where `old` and `new`
 are the ticket's status, summary, summary_by, priority, priority_reason and the times that go with them."""
 import json
@@ -16,7 +16,7 @@ from app.services.agent_memory import agent_home
 
 FILE = "support-receipts.json"
 RECEIPTS_KEPT = 40
-KINDS = ("fields", "ignore_sender", "merge_duplicates")
+KINDS = ("fields", "ignore_sender", "merge_duplicates", "draft")
 
 
 def _path(agent_id: int):

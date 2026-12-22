@@ -191,6 +191,12 @@ def automatic(tool, mode, run, arguments):
         if tool in ('mcp__memory__support_tickets_list', 'mcp__memory__support_ticket_read_thread'):
             # Reads only (the thread read goes through the same door as the Tickets screen: grant, share and account checked again).
             return ('allowed', 'support_ticket_read')
+        if tool == 'mcp__memory__support_ticket_draft_reply':
+            # A Gmail DRAFT (never sent), like gmail_create_draft_reply: the owner decides on a card each time, so no card means no draft
+            # (an unattended sort run is denied at once; a saved rule never applies). A plan changes nothing.
+            if mode == 'plan':
+                return 'denied', 'plan_mode'
+            return ('allowed', 'outbound_policy_allow') if getattr(run, 'outbound_policy', 'ask') == 'allow' else None
         if tool == 'mcp__memory__support_tickets_sync':
             # A read-only Gmail sync plus the local sort run; nothing is sent or changed in Gmail. A plan changes nothing.
             return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')

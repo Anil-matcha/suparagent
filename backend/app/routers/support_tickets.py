@@ -3,7 +3,7 @@
 GET  /api/v1/agents/{id}/tickets                         the tickets visible inside the agent's share, with counts
 POST /api/v1/agents/{id}/tickets/cleanup                 mark tickets from automated senders as ignored (local only)
 POST /api/v1/agents/{id}/tickets/sync                    read recent mail, update the tickets (reads only), then sort the new ones (unless turned off)
-PUT  /api/v1/agents/{id}/tickets/{ticket}/status         open, waiting, resolved or ignored (resolved needs the owner's summary)
+PUT  /api/v1/agents/{id}/tickets/{ticket}/status         open, waiting, resolved, ignored or skipped (resolved needs the owner's summary)
 GET  /api/v1/agents/{id}/tickets/{ticket}/thread         the messages of the ticket's Gmail thread (read-only, capped)
 POST /api/v1/agents/{id}/tickets/{ticket}/chat           the conversation about this ticket (created on first use)
 POST /api/v1/agents/{id}/tickets/{ticket}/resolve        open that conversation and ask the agent to write the summary and close it
@@ -47,7 +47,7 @@ def _missing() -> HTTPException:
 
 
 @router.get("/{agent_id}/tickets", response_model=TicketList)
-async def list_tickets(agent_id: int, status: Literal["review", "open", "attention", "waiting", "resolved", "ignored"] | None = Query(None),
+async def list_tickets(agent_id: int, status: Literal["review", "open", "attention", "waiting", "resolved", "ignored", "skipped"] | None = Query(None),
                        rt: ThreadRuntime = Depends(get_runtime)):
     found = await support_tickets.list_tickets(rt, agent_id, status)
     if found is None:

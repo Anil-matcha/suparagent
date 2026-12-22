@@ -11,7 +11,7 @@ class TicketResponse(BaseModel):
     thread_id: str
     subject: str | None
     customer: str | None
-    status: Literal["review", "open", "attention", "waiting", "resolved", "ignored"]
+    status: Literal["review", "open", "attention", "waiting", "resolved", "ignored", "skipped"]
     summary: str | None
     summary_by: str | None
     last_message_at: str | None
@@ -33,6 +33,7 @@ class TicketCounts(BaseModel):
     waiting: int
     resolved: int
     ignored: int = 0
+    skipped: int = 0
 
 
 class TicketList(BaseModel):
@@ -59,7 +60,7 @@ class TicketSync(BaseModel):
 
 
 class TicketStatusRequest(BaseModel):
-    status: Literal["review", "open", "attention", "waiting", "resolved", "ignored"]
+    status: Literal["review", "open", "attention", "waiting", "resolved", "ignored", "skipped"]
     summary: str | None = Field(default=None, max_length=2000)
 
 
