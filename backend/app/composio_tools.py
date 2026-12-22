@@ -938,6 +938,13 @@ def insert_after_line(text: str, anchor: str, insert: str) -> str:
     return "\n".join(lines[:hits[0] + 1] + added + lines[hits[0] + 1:])
 
 
+def _mark_cut(shown: dict, source: dict) -> None:
+    """Say so when a message body was longer than what is kept (so the screen can show it was cut, never silently)."""
+    original = _pick(source, "messageText")
+    if isinstance(original, str) and len(original) > MESSAGE_TEXT_CHARS and "messageText" in shown:
+        shown["messageText_cut"] = True
+
+
 def _pick(item, dotted):
     node = item
     for part in dotted.split("."):
@@ -947,9 +954,13 @@ def _pick(item, dotted):
     return node
 
 
+MESSAGE_TEXT_CHARS = 12_000       # a message body (`messageText`) is kept this long; every other text field stays at 1000
+MESSAGE_RESULT_CHARS = 40_000     # a result that carries message bodies may be this long before the longest bodies are shortened
+
+
 def _small(value, dotted):
     if isinstance(value, str):
-        return value[:1000]
+        return value[:MESSAGE_TEXT_CHARS if dotted == "messageText" else 1000]
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return [item[:200] for item in value[:10]]
     if dotted == "labels" and isinstance(value, list):
@@ -1109,6 +1120,7 @@ def project(tool: Tool, data: object) -> dict:
         if not any(_pick(item, field) is not None for field in tool.fields):
             raise _unreadable(data)
         shown = {field.replace(".", "_"): _small(_pick(item, field), field) for field in tool.fields}
+        _mark_cut(shown, item)
         count, rows = 1, None
     else:
         rows = _rows(tool, data)
@@ -1118,13 +1130,21 @@ def project(tool: Tool, data: object) -> dict:
             raise _unreadable(data)
         shown = [{field.replace(".", "_"): _small(_pick(row, field), field) for field in tool.fields}
                  for row in rows[:limit] if isinstance(row, dict)]
+        for mine, row in zip(shown, [r for r in rows[:limit] if isinstance(r, dict)]):
+            _mark_cut(mine, row)
         count = len(shown)
     result = {"notice": NOTICE.format(app=tool.app), "app": tool.app, "count": count, "truncated": False, "result": shown}
     if tool.cursor_key:
         cursor = _find(data, lambda value: isinstance(value, dict) and isinstance(value.get(tool.cursor_key), str))
         if isinstance(cursor, dict) and cursor[tool.cursor_key]:
             result["next_page_token"] = cursor[tool.cursor_key][:1000]
-    while len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS and isinstance(shown, list) and shown:
+    room = MESSAGE_RESULT_CHARS if "messageText" in tool.fields else MAX_RESULT_CHARS
+    while "messageText" in tool.fields and isinstance(shown, list) and len(json.dumps(result, ensure_ascii=False)) > room:
+        longest = max((r for r in shown if isinstance(r.get("messageText"), str)), key=lambda r: len(r["messageText"]), default=None)
+        if longest is None or len(longest["messageText"]) <= 2000:
+            break
+        longest["messageText"], longest["messageText_cut"] = longest["messageText"][:max(2000, len(longest["messageText"]) // 2)], True
+    while len(json.dumps(result, ensure_ascii=False)) > room and isinstance(shown, list) and shown:
         shown.pop()
         result["count"], result["truncated"] = len(shown), True
     if rows is not None and len(rows) > len(shown):

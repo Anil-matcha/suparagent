@@ -46,8 +46,12 @@ _AUTOMATED_NAME = re.compile(r"\b(alerts?|instaalerts?|notifications?|no[- ]?rep
 _BULK_PRECEDENCE = frozenset({"bulk", "auto_reply", "auto-reply", "junk", "list"})
 _clock = time.monotonic
 THREAD_MAX_MESSAGES = 20          # the newest this many messages of a thread are shown
-THREAD_MAX_CHARS = 4000           # per message body
-_TAG = re.compile(r"<[^>]*>")
+THREAD_MAX_CHARS = 20000          # per message body
+# A real tag starts with a letter, "/" or "!" and holds no whitespace-then-newline run; `<https://...>` and `<mailto:...>` are autolinks (the
+# address is the text, kept), and a wrapped autolink may continue on the next line.
+_AUTOLINK = re.compile(r"<((?:https?://|mailto:|ftp://)[^\s<>]*(?:\n[^\s<>]+)?|[^\s<>@]+@[^\s<>]+)>", re.I)
+_TAG = re.compile(r"</?[A-Za-z!][^<>]{0,2000}>|<!--.*?-->", re.S)
+_ANCHOR = re.compile(r"(?is)<a\b[^>]*?\bhref\s*=\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a\s*>")
 _BLOCK_TAG = re.compile(r"(?i)<\s*(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>")
 _DROP_BLOCK = re.compile(r"(?is)<\s*(script|style|head)\b.*?<\s*/\s*\1\s*>")
 _WROTE = re.compile(r"^\s*(On .{5,200} wrote:|-{2,}\s*Original Message\s*-{2,}|From: .{3,200}Sent: )", re.I)
@@ -678,12 +682,22 @@ async def chat(rt, agent_id: int, message: str, *, send_turn=None) -> dict | Non
 
 # -- reading a ticket's conversation -----------------------------------------------------------------------------------
 
+def _anchor_text(match: re.Match) -> str:
+    """A link in an HTML body: its text, and its address when the text does not already show it."""
+    href, label = html.unescape(match.group(1)).strip(), _TAG.sub("", match.group(2)).strip()
+    if not href.lower().startswith(("http://", "https://", "mailto:")) or href in label:
+        return label
+    return f"{label} {href}" if label else href
+
+
 def plain_text(raw: object) -> str:
     """A message body as plain text: HTML tags dropped, entities decoded, blank runs collapsed. Pure; the result is
     only ever shown, never obeyed or run."""
     if not isinstance(raw, str):
         return ""
     text = _DROP_BLOCK.sub(" ", raw)
+    text = _ANCHOR.sub(_anchor_text, text)
+    text = _AUTOLINK.sub(lambda m: m.group(1).replace("\n", ""), text)
     text = _TAG.sub("", _BLOCK_TAG.sub("\n", text))
     text = html.unescape(text).replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
     text = "\n".join(line.rstrip() for line in text.split("\n"))
@@ -714,11 +728,13 @@ def thread_messages(rows: list, owner_address: str | None) -> tuple[list[dict], 
         sender = row.get("sender") or row.get("from")
         sender = _clip(sender, 200) if isinstance(sender, str) else None
         sent = when_of(row)
-        text = without_quoted(plain_text(row.get("messageText") or row.get("snippet")))
+        body = row.get("messageText")
+        text = without_quoted(plain_text(body or row.get("snippet")))
+        clipped = row.get("messageText_cut") is True or not (isinstance(body, str) and body.strip())   # only a short preview came back, or the body was cut
         shaped.append({
             "sender": sender, "at": sent.isoformat() if sent else None, "_sort": sent or datetime.min.replace(tzinfo=UTC),
             "from_owner": owner_address is not None and address_of(sender) == owner_address,
-            "text": text[:THREAD_MAX_CHARS], "truncated": len(text) > THREAD_MAX_CHARS,
+            "text": text[:THREAD_MAX_CHARS], "truncated": clipped or len(text) > THREAD_MAX_CHARS,
         })
     shaped.sort(key=lambda m: m["_sort"])
     dropped = len(shaped) > THREAD_MAX_MESSAGES
