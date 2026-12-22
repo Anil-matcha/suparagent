@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Square, Video } from "lucide-react";
+import { Square, Video, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { api, type Meeting } from "@/lib/api";
 
 const ACTIVE = new Set<Meeting["state"]>(["queued", "joining", "waiting", "live"]);
@@ -22,7 +23,12 @@ function localDateTime(iso: string) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-export function MeetingCard({ threadId, enabled }: { threadId: number | null; enabled: boolean }) {
+export function MeetingCard({ threadId, enabled, open, onClose }: {
+  threadId: number | null;
+  enabled: boolean;
+  open: boolean;
+  onClose: () => void;
+}) {
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [joinAt, setJoinAt] = useState("");
@@ -118,14 +124,22 @@ export function MeetingCard({ threadId, enabled }: { threadId: number | null; en
     }
   }
 
-  if (!enabled || threadId === null) return null;
+  if (!enabled || threadId === null || !open) return null;
   const inputClass = "min-w-0 rounded-field border border-line bg-canvas px-3 py-2 text-sm text-ink focus-visible:ring-2 focus-visible:ring-accent";
   return (
     <section aria-label="Google Meet notes" className="mx-auto mb-2 w-full max-w-3xl px-3">
-      <details className="rounded-field border border-line bg-raised px-3 py-2.5">
-        <summary className="cursor-pointer text-sm font-medium text-ink">
-          <Video size={16} aria-hidden="true" className="mr-2 inline-block" /> Google Meet notes
-        </summary>
+      <div className="rounded-field border border-line bg-raised px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-ink">
+            <Video size={16} aria-hidden="true" className="mr-2 inline-block" /> Google Meet notes
+          </h2>
+          <Tooltip content="Close Google Meet notes">
+            <button type="button" onClick={onClose} aria-label="Close Google Meet notes"
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted hover:bg-hover hover:text-ink">
+              <X size={16} aria-hidden="true" />
+            </button>
+          </Tooltip>
+        </div>
         <p className="mt-1 text-xs text-muted">
           The assistant posts a notice before transcribing. For a scheduled call, keep the app running at the start time.
         </p>
@@ -202,7 +216,7 @@ export function MeetingCard({ threadId, enabled }: { threadId: number | null; en
             ))}
           </div>
         )}
-      </details>
+      </div>
     </section>
   );
 }
