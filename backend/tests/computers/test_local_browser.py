@@ -512,3 +512,46 @@ def test_a_broker_that_dies_at_start_says_why(tmp_path, monkeypatch):
 
 def test_the_browser_brokers_library_is_installed():
     import playwright.sync_api  # noqa: F401  (desktop-image/od-browser imports it at start)
+
+
+def test_broker_reads_a_document_that_has_no_body(monkeypatch):
+    """Chrome shows a sitemap with xhtml:link entries without a <body>; waiting for one timed out."""
+    broker = _load_broker()
+    document = "https://example.com/a\n" * 2000
+
+    class NoBody:
+        def count(self):
+            return 0
+
+    class Page:
+        url = "https://example.com/sitemap.xml"
+
+        def locator(self, selector):
+            return NoBody()
+
+        def evaluate(self, script):
+            assert script == broker.DOCUMENT_TEXT
+            return document
+
+        def query_selector_all(self, selector):
+            return []
+
+        def is_closed(self):
+            return False
+
+        def wait_for_timeout(self, ms):
+            pass
+
+    browser = broker.Browser.__new__(broker.Browser)
+    browser.page = Page()
+    browser.page.frames = [browser.page]
+    browser.refs, browser.tabs, browser.dialogs = {}, {}, {}
+    browser.owner = ("turn", 0)
+    monkeypatch.setattr(browser, "start", lambda: None)
+    monkeypatch.setattr(browser, "challenged", lambda: False)
+
+    def call(name, **args):
+        return browser.run({"name": name, "args": args, "owner": "turn", "epoch": 0})["content"][0]["text"]
+
+    assert "https://example.com/a" in call("browser_snapshot")
+    assert call("browser_read", offset=22).split("\n", 1)[1] == document[22:20022]

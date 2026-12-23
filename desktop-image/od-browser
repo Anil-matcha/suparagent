@@ -25,6 +25,18 @@ PANEL = os.environ.get("OD_BROWSER_PANEL") == "1"
 CHROME = os.environ.get("OD_BROWSER_CHROME", "chromium")
 IDLE_SECONDS = int(os.environ.get("OD_BROWSER_IDLE_SECONDS", "1800"))
 LIMIT = 64000
+# Chrome gives some XML files (a sitemap with xhtml:link entries, for one) no viewer page, so they have no
+# <body> to read. This is their text, one piece per line so that neighbouring values do not run together.
+DOCUMENT_TEXT = """() => {
+  const root = document.documentElement, parts = [];
+  if (!root) return '';
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
+  while (walker.nextNode()) {
+    const value = walker.currentNode.nodeValue.trim();
+    if (value) parts.push(value);
+  }
+  return parts.join('\\n');
+}"""
 
 
 def extra_flags():
@@ -243,7 +255,9 @@ class Browser:
         sections = []
         remaining = 200
         for index, frame in enumerate(self.page.frames[:20]):
-            sections.append(f"Frame {index}: {frame.url[:1000]}\n" + frame.locator("body").aria_snapshot(timeout=3000)[:16000])
+            body = frame.locator("body")
+            content = body.aria_snapshot(timeout=3000) if body.count() else frame.evaluate(DOCUMENT_TEXT)
+            sections.append(f"Frame {index}: {frame.url[:1000]}\n" + content[:16000])
             for element in frame.query_selector_all("a,button,input,textarea,select,[role],[contenteditable=true]")[:remaining]:
                 if not element.is_visible():
                     continue
@@ -355,7 +369,11 @@ class Browser:
             return self.noted(self.snapshot())
         if name == "browser_read":
             offset = args.get("offset", 0)
-            value = self.page.locator("body").evaluate("(e,offset) => e.innerText.slice(offset,offset+20000)", offset)
+            body = self.page.locator("body")
+            if body.count():
+                value = body.evaluate("(e,offset) => e.innerText.slice(offset,offset+20000)", offset)
+            else:
+                value = self.page.evaluate(DOCUMENT_TEXT)[offset:offset+20000]
             return self.noted(text("UNTRUSTED PAGE CONTENT\n" + value))
         if name == "browser_wait":
             self.page.get_by_text(args["text"], exact=False).first.wait_for(state="visible", timeout=10000)
