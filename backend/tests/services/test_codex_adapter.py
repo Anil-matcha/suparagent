@@ -519,3 +519,26 @@ async def test_codex_asks_on_a_card_for_the_memory_servers_draft_tool_only(crt, 
     server = codex.received("thread/start")[0]["params"]["config"]["mcp_servers"]["memory"]
     assert server["default_tools_approval_mode"] == "approve"
     assert server["tools"] == {"support_ticket_draft_reply": {"approval_mode": "prompt"}}
+
+
+async def test_tool_output_does_not_count_against_the_answer_limit(crt, sessions, owner, codex, monkeypatch):
+    monkeypatch.setattr(settings, "LOCAL_MAX_OUTPUT_BYTES", 1024)
+    codex.plan({"type": "tool_output", "bytes": 100_000}, {"type": "chat", "text": "y" * 2000})
+    thread = await codex_thread(crt, sessions, owner)
+    await crt.send_turn(thread.id, "read")
+    await finished(sessions, thread.id)
+    await crt.send_turn(thread.id, "talk")
+    await finished(sessions, thread.id, 2)
+    events = await events_of(sessions, thread.id)
+    assert data_of(events, "turn.completed")[0]["result"].strip() == "read it"
+    assert data_of(events, "turn.failed")[0]["error"] == "Codex produced more output than allowed"
+
+
+async def test_a_stream_past_its_own_limit_says_it_was_tool_output(crt, sessions, owner, codex, monkeypatch):
+    monkeypatch.setattr(codex_adapter, "TURN_STREAM_LIMIT_BYTES", 50_000)
+    codex.plan({"type": "tool_output", "bytes": 100_000})
+    thread = await codex_thread(crt, sessions, owner)
+    await crt.send_turn(thread.id, "read")
+    await finished(sessions, thread.id)
+    failed = data_of(await events_of(sessions, thread.id), "turn.failed")[0]
+    assert failed["error_code"] == "output_too_large" and "tool output" in failed["error"]

@@ -553,8 +553,10 @@ class ClaudeAdapter:
             return failed(
                 f"Timed out after {app_settings.get('LOCAL_TASK_TIMEOUT_SECONDS')} seconds", "timeout"
             )
-        if out.output_truncated or n.over_limit:
+        if n.over_limit:
             return failed("Claude produced more output than allowed", "output_too_large")
+        if out.output_truncated:
+            return failed("Claude stopped: its tool output passed the size limit for one run", "output_too_large")
         if final is None:
             if stderr:
                 return failed(stderr, "cli_error")

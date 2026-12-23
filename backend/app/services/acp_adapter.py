@@ -49,7 +49,7 @@ from app.services.provider_adapter import (
     TurnContext,
     TurnOutcome,
 )
-from app.services.stdio_rpc import RpcClosed, RpcError, StdioRpc
+from app.services.stdio_rpc import TURN_STREAM_LIMIT_BYTES, RpcClosed, RpcError, StdioRpc
 from app.services.thread_store import cap_tool_output
 from app.services.turn_clock import TurnClock
 
@@ -60,7 +60,6 @@ MAX_ERROR_CHARS = 2000
 STARTUP_TIMEOUT_SECONDS = 120.0
 PROBE_INIT_TIMEOUT_SECONDS = 8.0
 CANCEL_GRACE_SECONDS = 3.0
-RAW_STREAM_SIZE_FACTOR = 8
 MAX_COMMAND_CHARS = 1000
 MAX_LABEL_CHARS = 60
 # How much of the conversation an agent that cannot load sessions is given.
@@ -396,7 +395,7 @@ class _AcpTurn:
         from app.core import turn_sandbox
         try:
             self.rpc = await StdioRpc.spawn(
-                self.argv, cwd=str(self.workspace), max_bytes=self.max_text * RAW_STREAM_SIZE_FACTOR, env=self.env,
+                self.argv, cwd=str(self.workspace), max_bytes=TURN_STREAM_LIMIT_BYTES, env=self.env,
                 diagnostic=self.adapter.diagnostic if self.adapter.redact_diagnostics else None,
                 sandbox=True,
                 sandbox_writable=turn_sandbox.mailbox_mounts((self.ctx.team_launch, self.ctx.memory_launch, self.ctx.pages_launch, self.ctx.checkback_launch, self.ctx.chrome_launch)),
@@ -940,8 +939,10 @@ class _AcpTurn:
             return failed("Local run failed unexpectedly", "runner_error")
         if self.timed_out:
             return failed(f"Timed out after {app_settings.get('LOCAL_TASK_TIMEOUT_SECONDS')} seconds", "timeout")
-        if self.over_text or (self.rpc is not None and self.rpc.over_limit):
+        if self.over_text:
             return failed("The agent produced more output than allowed", "output_too_large")
+        if self.rpc is not None and self.rpc.over_limit:
+            return failed("The agent stopped: its tool output passed the size limit for one run", "output_too_large")
         if self.prompt_error is not None:
             return failed(f"The agent reported an error: {self.prompt_error}", "engine_signed_out" if getattr(self, "prompt_auth_error", False) else "acp_error")
         if not self.finished:
