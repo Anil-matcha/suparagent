@@ -29,7 +29,7 @@ from app.core import app_settings
 from app.core.logging import get_logger
 from app.schemas.screen_pick import ScreenPick
 from app.services import workflow_runs
-from app.services import agent_memory, agent_skills, agent_store, attachments, context_compaction, memory_entries, memory_explicit, memory_journal, memory_log, memory_recall, recent_work
+from app.services import agent_memory, agent_skills, agent_store, attachments, context_compaction, memory_entries, memory_explicit, memory_journal, memory_log, memory_proposals, memory_recall, recent_work
 from app.db.models import Room
 from app.db.transactions import begin_write
 from app.services import side_jobs, speaker
@@ -93,6 +93,11 @@ logger = get_logger(__name__)
 
 # How often a waiting run looks at its approval row, so an answer recorded by
 # another process is noticed without needing a live push.
+# Proposed for review when a routine run stops at one of these limits (MemoryPanel "Proposed").
+LIMIT_LESSONS = {
+    "timeout": "A run stopped at the time limit. Do the most important part first and save progress after each step.",
+    "output_too_large": "A run stopped on the output size limit. Save large downloads to files and print only summaries.",
+}
 APPROVAL_POLL_SECONDS = 1.0
 # After the watchdog has stopped a stalled engine, how long the adapter gets to
 # return on its own before the runtime stops waiting for it.
@@ -2004,6 +2009,20 @@ class ThreadRuntime:
             from app.services import inbox_events
 
             inbox_events.publish(self.owner_id, "inbox.changed", {"thread_id": run.thread_id, "status": outcome.status})
+            await self._note_limit_lesson(run, outcome)
+
+    async def _note_limit_lesson(self, run: "ActiveRun", outcome: TurnOutcome) -> None:
+        """A routine run stopped at a limit cannot write its own lesson, so a fixed one is proposed for it."""
+        text = LIMIT_LESSONS.get(outcome.error_code or "")
+        if text is None or run.routine_run_id is None or run.agent_id is None or not run.log_memory:
+            return
+        try:
+            async with self.session() as db:
+                thread = await store.get_thread(db, run.thread_id)
+            memory_proposals.propose_lesson(
+                run.agent_id, text=text, thread_id=run.thread_id, title=thread.title if thread is not None else None)
+        except Exception:  # noqa: BLE001
+            logger.exception("could not propose a lesson", turn_id=run.turn_id)
 
     # -- approvals ----------------------------------------------------------------------
 

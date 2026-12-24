@@ -311,8 +311,8 @@ function Proposed({
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted">
-        Lines picked from your own messages once a conversation has been quiet for two minutes. Nothing is saved until
-        you accept it; a rejected line is not proposed again.
+        Lines picked from your own messages once a conversation has been quiet for two minutes, and lessons the agent
+        suggests after hitting a problem. Nothing is saved until you accept it; a rejected line is not proposed again.
       </p>
       {items.length === 0 ? (
         <p className="text-xs text-muted">Nothing proposed right now.</p>

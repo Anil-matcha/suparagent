@@ -231,7 +231,7 @@ def automatic(tool, mode, run, arguments):
         if tool in ('mcp__memory__support_ticket_update', 'mcp__memory__support_ticket_undo'):
             # Local ticket records only, never Gmail; the server itself refuses bulk, ignore-sender and merge changes until the owner confirmed (support_ticket_tools.py).
             return ('denied', 'plan_mode') if mode == 'plan' else ('allowed', 'support_ticket')
-        return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read', 'mcp__memory__knowledge_list', 'mcp__memory__knowledge_read', 'mcp__memory__suggest_profile_change') else ('denied', 'unknown_memory_tool')
+        return ('allowed', 'memory_read') if tool in ('mcp__memory__session_search', 'mcp__memory__session_read', 'mcp__memory__knowledge_list', 'mcp__memory__knowledge_read', 'mcp__memory__suggest_profile_change', 'mcp__memory__suggest_lesson') else ('denied', 'unknown_memory_tool')
     if tool.startswith('mcp__team__'):
         if run.ctx.team is None and getattr(run.ctx, 'team_launch', None) is not None:
             solo = teams.TurnTeam(

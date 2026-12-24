@@ -248,6 +248,23 @@ other ways. Conversations are read when the queue is looked at (opening the
 tab, or `GET .../memory/proposals`), not by a background loop; each
 conversation is read once up to its latest turn.
 
+## Lessons from problems
+
+An agent with its notes on has the `suggest_lesson` memory tool. When a tool
+fails or a site refuses and it finds what works instead, it suggests one short
+sentence for its later runs, at most 3 a turn:
+
+```
+- 2026-12-24 · lesson from "Competitor watch" · example.com blocks the browser; download its sitemap with curl
+```
+
+It calls the tool as soon as it knows, so the lesson is kept if the run fails
+later. A routine run stopped by the time limit or the output size limit cannot
+write one, so a fixed sentence is suggested for it. Lessons wait in the same
+**Proposed** tab: nothing reaches `MEMORY.md` until you accept it, because a
+lesson can rest on text from an outside page. Accepted lessons load into every
+later turn, routine runs included.
+
 ## Noticed facts (memory upkeep)
 
 The proposer above only quotes the person's literal statements. **Memory upkeep**
