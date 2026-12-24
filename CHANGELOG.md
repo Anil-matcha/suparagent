@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.8.17 - 2026-12-24
+
+Desktop 0.8.17 fixes reference sources in the support Tickets chat, long browsing turns and the local browser, and adds lesson suggestions from agents and Google Meet notes. Installed apps pick it up from Settings → App updates.
+
+### Added
+
+- Google Meet notes: join or schedule a meeting from a conversation, get a transcript, a recap and action items, with optional chat replies. It needs a one-time meeting-browser setup from a source checkout or a self-hosted server with local execution; it has not been checked in the desktop installers. See [docs/EVERYDAY.md](docs/EVERYDAY.md#google-meet-notes).
+- Agents can suggest a lesson when they hit a problem and find a way around it, and a routine run stopped by a time or size limit gets a note. Both wait in the **Proposed** tab until you accept them.
+- An agent with read-only access to a connected app can ask for change access with a card in the chat. Only your click grants it.
+- Magic Hour is listed under Community in the marketplace.
+
+### Fixed
+
+- Support tickets: reference sources now work in the Tickets chat. The read-only GitHub tool was not available there, so the agent used web search instead.
+- Support tickets: the support mail search is filled in for you, and **Turn on** stays off until the search is valid.
+- A long turn that reads many pages no longer fails with "produced more output than allowed".
+- The local browser starts again: a missing dependency made its helper stop. The browser can also read XML pages that have no body.
+- Fixes to screen previews, routine history, browser uploads, data queries, the embedded browser panel and handing the browser to an agent.
+- A job waiting for your answer no longer leaves the agent stuck, and a disconnected account no longer blocks changes to an agent's app access.
+- The Today card explains its app and health messages, and the routine card opens the run in progress.
+
 ## 0.8.16 - 2026-12-22
 
 Desktop 0.8.16 adds support tickets with draft and suggested replies, a shared knowledge base and Recorded runs (experimental, off by default). Installed apps pick it up from Settings → App updates.
