@@ -1608,7 +1608,7 @@ export const api = {
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-draft`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { enabled } : { enabled, daily_cap: dailyCap }) }),
   setTicketSuggestReplies: (agentId: number, mode: "on_open" | "on_sort" | "off", dailyCap?: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/suggest-replies`, { method: "PUT", body: JSON.stringify(dailyCap === undefined ? { mode } : { mode, daily_cap: dailyCap }) }),
-  // The suggested reply of a ticket (the agent writes it; nothing is sent). POST starts it when there is none (idempotent; `force` is "Try again"), GET reads it.
+  // The suggested reply of a ticket (the agent writes it; nothing is sent). POST starts it when there is none (idempotent; `force` is "Try again" and "Suggest again"), GET reads it.
   startTicketSuggestion: (agentId: number, ticketId: number, force = false) =>
     request<unknown>(`/agents/${agentId}/tickets/${ticketId}/suggestion${force ? "?force=true" : ""}`, { method: "POST" }),
   getTicketSuggestion: (agentId: number, ticketId: number) => request<unknown>(`/agents/${agentId}/tickets/${ticketId}/suggestion`),
@@ -1618,6 +1618,10 @@ export const api = {
   setTicketAutoSync: (agentId: number, minutes: number) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/auto-sync`, { method: "PUT", body: JSON.stringify({ minutes }) }),
   allowTicketSender: (agentId: number, sender: string) => request<TicketSettings>(`/agents/${agentId}/tickets/ignored-senders?sender=${encodeURIComponent(sender)}`, { method: "DELETE" }),
+  addTicketReferenceSource: (agentId: number, repo: string, path?: string | null) =>
+    request<TicketSettings>(`/agents/${agentId}/tickets/reference-sources`, { method: "POST", body: JSON.stringify({ repo, path: path ?? null }) }),
+  getTicketReferenceRepositories: (agentId: number) => request<{ repositories: unknown; error: string | null }>(`/agents/${agentId}/tickets/reference-repositories`),
+  getTicketSavedAnswers: (agentId: number) => request<{ saved_answers: unknown }>(`/agents/${agentId}/tickets/saved-answers`),
   removeTicketReferenceSource: (agentId: number, repo: string, path?: string | null) =>
     request<TicketSettings>(`/agents/${agentId}/tickets/reference-sources?repo=${encodeURIComponent(repo)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, { method: "DELETE" }),
   // The chat box of the Tickets tab: one message to the queue conversation, or (with a ticket id) to that ticket's own one.

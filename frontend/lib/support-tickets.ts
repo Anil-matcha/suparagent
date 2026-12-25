@@ -234,10 +234,23 @@ export function referenceSourceText(s: ReferenceSource): string {
   return s.label ? `${s.label} · ${place}` : place;
 }
 
-export const REFERENCE_HELP = "Where the agent may look answers up. It asks you first when it needs one and reads only these. To add one, say it in the chat, for example: use acme/docs as the reference.";
+export const REFERENCE_HELP = "GitHub repositories the agent may look answers up in; it reads only these. Add one here or in the chat, for example: use acme/docs as the reference.";
+
+export function parseNames(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string" && x.trim() !== "").slice(0, 200) : [];
+}
+export function savedAnswersText(n: number): string {
+  return n === 0 ? "No saved answers are shared with this agent." : `This agent can read ${plural(n, "saved answer")}.`;
+}
+// Under a suggestion: what a new one would look in now, so a generic reply explains itself.
+export function connectedLine(savedAnswers: number | null, sources: ReferenceSource[] | null): string | null {
+  if (savedAnswers === null || sources === null) return null;
+  const repos = [...new Set(sources.map((s) => s.repo))];
+  return `Connected now: ${plural(savedAnswers, "saved answer")}, ${repos.length === 0 ? "no GitHub repository" : repos.join(", ")}.`;
+}
 
 export function referenceSourcesText(sources: ReferenceSource[]): string {
-  return sources.length === 0 ? "No reference source chosen yet: the agent will ask you which one to use." : `${sources.length} of ${REFERENCE_MAX} reference sources chosen.`;
+  return sources.length === 0 ? "No repository chosen yet: suggested replies use only your saved answers and the conversation." : `${sources.length} of ${REFERENCE_MAX} reference sources chosen.`;
 }
 
 function parseSortResult(raw: unknown): TicketSortResult | null {
@@ -700,6 +713,15 @@ export const SUGGESTION_TEXT: Record<Exclude<SuggestionView, "hidden" | "ready">
   dismissed: "You hid the suggestion. A new one comes if the customer writes again; you can still ask for a reply in the chat.",
   limit: "Today's limit for suggested replies is used. You can still ask for a reply in the chat.",
 };
+export const SUGGEST_AGAIN_BUTTON = "Suggest again";
+// Why "Suggest again" started nothing, else null.
+export function suggestAgainProblem(s: Suggestion | null): string | null {
+  if (s === null) return "A new suggestion could not be started. Try again in a moment.";
+  if (s.reason === "limit") return SUGGESTION_TEXT.limit;
+  if (s.busy) return "Another suggestion is being prepared. Try again in a moment.";
+  if (s.reason === "off") return "Suggested replies are off.";
+  return null;
+}
 export const SUGGESTION_HINT = "Ask for changes in the chat below.";
 export const SUGGESTION_STALE = "The customer wrote again, so this may be out of date.";
 
