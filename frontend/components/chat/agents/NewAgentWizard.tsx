@@ -78,7 +78,7 @@ export function DescribeStep({
       {templates.length > 0 && (
         <fieldset className="space-y-2">
           <legend className="text-xs font-medium text-muted">Or start from a template</legend>
-          <div className="grid max-h-[45vh] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             {templates.map((template) => (
               <button
                 key={template.id}
@@ -90,14 +90,15 @@ export function DescribeStep({
               >
                 <span className="block font-medium text-ink">{template.name}</span>
                 <span className="mt-0.5 block text-xs font-medium text-muted">{template.role}</span>
-                <span className="mt-1 block text-xs leading-relaxed text-muted">{template.description}</span>
+                <span className="mt-1 line-clamp-3 text-xs leading-relaxed text-muted">{template.description}</span>
               </button>
             ))}
           </div>
         </fieldset>
       )}
       {drafting && <p role="status" className="text-xs text-muted">Writing a first draft…</p>}
-      <div className="flex items-center justify-between gap-3 pt-1">
+      {/* Stays in view while the dialog scrolls; the negative offsets cancel the dialog body's padding. */}
+      <div className="sticky -bottom-4 -mx-5 -mb-4 flex items-center justify-between gap-3 border-t border-line bg-raised px-5 py-3">
         <button type="button" className="text-sm text-accent underline underline-offset-4 disabled:opacity-50" disabled={drafting} onClick={onBlank}>
           Start blank instead
         </button>
