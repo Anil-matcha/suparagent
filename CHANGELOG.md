@@ -2,14 +2,29 @@
 
 ## Unreleased
 
+## 0.8.19 - 2026-12-26
+
+Desktop 0.8.19 adds a Coding helper, lets Customer support search a copy of your repositories, and adds a Web assistant. Installed apps pick it up from Settings → App updates.
+
 ### Added
 
+- Templates: **Coding**, which fixes bugs, builds small features, reviews pull requests, checks failed builds and sorts issues in a local clone you choose. It opens draft pull requests and never merges.
+- A per-agent **Coding tools** setting, off by default: web search, subagents, skills and a to-do list in Claude Code; web search and sandbox network access in Codex.
+- Support tickets: agents search and read their own up-to-date copy of your reference repositories. The download through a connected GitHub account is new and has not been tried against a live account; if it fails, the agent uses GitHub search as before.
+- Routines: **Never wait for me**, on by default for new routines. A run does the safe work and refuses anything that would need your approval, so it can finish.
+- Any agent in a chat you started can ask you to connect MuAPI with a card.
+- Templates: Social media can make images and short videos, with your approval at each paid step, and schedule posts you approve.
 - Sign-in requests: when a site asks for a login in a chat you started, the agent shows a card so you can sign in yourself and then carry on. With the local browser, the sign-in is kept in the agent's own browser profile, so later runs and routines stay signed in. The browser panel's profile settings can also let an agent use the session you signed in to there.
 - Templates: **Web assistant**, which watches prices, new listings and page changes, compares options, and fills in bookings up to the final button, which you press.
 - Muapi cloud computers can have a desktop screen, like Boat: the agent works it by screenshot, click and typing, and you can take control of it. This needs a Muapi server with desktop support.
 
+### Changed
+
+- Templates: the Operations analyst and Web developer roles are gone; SEO takes over the broken link check and draft pull requests.
+
 ### Fixed
 
+- Desktop: an update that fails or stalls after shutdown now says so and can restart the app.
 - Templates: GTM engineer works from a company list you paste instead of expecting one it cannot build, and Social media asks for a pasted article draft instead of reading the SEO worker's notes. Customer support's ticket instructions are split into sections and no longer appear to forbid its own notes, and its shared rules allow the triage updates it is told to make. Agents you already added keep their old text.
 
 ## 0.8.18 - 2026-12-26
