@@ -7,7 +7,7 @@ import { EngineModelFields } from "@/components/chat/EngineModelFields";
 import { api, type AgentDraft, type ApprovalMode, type Engine } from "@/lib/api";
 import { supportsConnectedApps, type ComposioAccount } from "@/lib/connected-apps";
 import { accessChoicesFor, accessValue, fallbackFields, fieldsFromDraft, wizardTemplates, type WizardFields } from "@/lib/new-agent-flow";
-import { featuredShortlist, uniqueAgentName, type AgentTemplate } from "@/lib/templates";
+import { uniqueAgentName, type AgentTemplate } from "@/lib/templates";
 
 const FIELD = "w-full rounded-field border border-line bg-raised px-3 py-2 text-sm text-ink placeholder:text-muted";
 
@@ -36,7 +36,7 @@ export function DescribeStep({
 
   useEffect(() => {
     let live = true;
-    api.listTemplates().then((catalog) => { if (live) setTemplates(wizardTemplates(catalog.templates, featuredShortlist)); }, () => {});
+    api.listTemplates().then((catalog) => { if (live) setTemplates(wizardTemplates(catalog.templates)); }, () => {});
     return () => { live = false; };
   }, []);
 
@@ -78,7 +78,7 @@ export function DescribeStep({
       {templates.length > 0 && (
         <fieldset className="space-y-2">
           <legend className="text-xs font-medium text-muted">Or start from a template</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid max-h-[45vh] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
             {templates.map((template) => (
               <button
                 key={template.id}
@@ -89,7 +89,8 @@ export function DescribeStep({
                 className={`rounded-field border p-3 text-left text-sm transition-colors hover:bg-hover disabled:opacity-60 ${chosen?.id === template.id ? "border-accent bg-accent/5" : "border-line"}`}
               >
                 <span className="block font-medium text-ink">{template.name}</span>
-                <span className="mt-0.5 block text-xs text-muted">{template.role}</span>
+                <span className="mt-0.5 block text-xs font-medium text-muted">{template.role}</span>
+                <span className="mt-1 block text-xs leading-relaxed text-muted">{template.description}</span>
               </button>
             ))}
           </div>
