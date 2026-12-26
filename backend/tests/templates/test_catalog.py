@@ -34,7 +34,7 @@ def test_ids_are_unique_and_stable_looking():
     ids = [t.id for t in catalog.TEMPLATES]
     assert len(ids) == len(set(ids))
     assert all(re.fullmatch(r"[a-z]+(-[a-z]+)+", i) for i in ids)
-    assert len(ids) == 7
+    assert len(ids) == 8
 
 
 def test_every_template_is_complete_and_bounded():
@@ -90,6 +90,7 @@ def words(text: str) -> int:
 
 
 MOTION = "marketing-motion-graphics"
+WEB = "assistant-web"
 
 
 def workers():
@@ -98,8 +99,8 @@ def workers():
 
 def paid_workers():
     """The eight MuAPI workers: scheduled routines, paid data lookups, five to thirteen skills.
-    The motion-graphics worker is the one exception and has its own tests below."""
-    return [t for t in workers() if t.id != MOTION]
+    The motion-graphics and web workers are the exceptions and have their own tests below."""
+    return [t for t in workers() if t.id not in (MOTION, WEB)]
 
 
 def all_text(t):
@@ -108,18 +109,18 @@ def all_text(t):
     ] + [r.note for r in t.routines]
 
 
-def test_there_are_seven_worker_templates_with_plain_names():
+def test_there_are_eight_worker_templates_with_plain_names():
     assert [t.id for t in workers()] == [
         "growth-gtm-engineer", "sales-sales", "marketing-seo",
         "marketing-social-media", "marketing-ad-manager", "support-customer-satisfaction",
-        MOTION,
+        MOTION, WEB,
     ]
     assert [t.name for t in workers()] == [
         "GTM engineer", "Sales", "SEO",
-        "Social media", "Ad manager", "Customer support", "Motion graphics",
+        "Social media", "Ad manager", "Customer support", "Motion graphics", "Web assistant",
     ]
-    assert [t.category for t in workers()] == ["growth", "sales", "marketing", "marketing", "marketing", "support", "marketing"]
-    assert catalog.CATALOG_VERSION == 31
+    assert [t.category for t in workers()] == ["growth", "sales", "marketing", "marketing", "marketing", "support", "marketing", "assistant"]
+    assert catalog.CATALOG_VERSION == 34
     assert "marketing" in catalog.CATEGORIES
 
 
@@ -249,7 +250,7 @@ def test_run_rules_are_written_once_and_composed_into_each_worker():
 
 
 def test_worker_text_stays_within_the_word_budgets():
-    assert words(catalog.RUN_RULES) <= RULES_WORDS and words(catalog.RUN_RULES_LOCAL) <= RULES_WORDS
+    assert words(catalog.RUN_RULES) <= RULES_WORDS and words(catalog.RUN_RULES_LOCAL) <= RULES_WORDS and words(catalog.RUN_RULES_WEB) <= RULES_WORDS
     for t in workers():
         assert words(t.instructions) <= ROLE_WORDS, t.id
         assert len(re.findall(r"[.!?](?:\s|$)", t.description)) == 1, f"{t.id}: description must be one sentence"
@@ -514,3 +515,13 @@ def test_the_template_response_carries_primary_app():
     by_id = {t.id: t for t in catalog.TEMPLATES}
     assert router._response(by_id["marketing-seo"], frozenset({"muapi"})).primary_app == "google_search_console"
     assert router._response(by_id["marketing-motion-graphics"], frozenset({"muapi"})).primary_app is None
+
+
+def test_the_web_assistant_never_acts_in_a_scheduled_run_or_presses_the_final_button():
+    t = catalog.get(WEB)
+    assert t.requires == () and t.suggested_tools == () and t.run_rules == catalog.RUN_RULES_WEB
+    assert "Scheduled runs only read" in t.full_instructions and "Never press the final button" in t.full_instructions
+    booking = next(s for s in t.skills if s.name == "book-or-order")
+    assert "only in a chat" in booking.body and "Stop before the final button" in booking.body
+    assert booking.name not in {r.skill for r in t.routines}
+    assert all(r.enabled_after_install is False and r.skill in {s.name for s in t.skills} for r in t.routines)

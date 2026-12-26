@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Sign-in requests: when a site asks for a login in a chat you started, the agent shows a card so you can sign in yourself and then carry on. With the local browser, the sign-in is kept in the agent's own browser profile, so later runs and routines stay signed in. The browser panel's profile settings can also let an agent use the session you signed in to there.
+- Templates: **Web assistant**, which watches prices, new listings and page changes, compares options, and fills in bookings up to the final button, which you press.
+- Muapi cloud computers can have a desktop screen, like Boat: the agent works it by screenshot, click and typing, and you can take control of it. This needs a Muapi server with desktop support.
+
+### Fixed
+
+- Templates: GTM engineer works from a company list you paste instead of expecting one it cannot build, and Social media asks for a pasted article draft instead of reading the SEO worker's notes. Customer support's ticket instructions are split into sections and no longer appear to forbid its own notes, and its shared rules allow the triage updates it is told to make. Agents you already added keep their old text.
+
 ## 0.8.18 - 2026-12-26
 
 Desktop 0.8.18 lets suggested replies search your reference repositories, and lets you manage those sources from the Tickets tab. Installed apps pick it up from Settings → App updates.

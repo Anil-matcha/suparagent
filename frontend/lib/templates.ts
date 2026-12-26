@@ -48,6 +48,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   sales: "Sales",
   marketing: "Marketing",
   support: "Support",
+  assistant: "Assistant",
   web: "Web",
 };
 

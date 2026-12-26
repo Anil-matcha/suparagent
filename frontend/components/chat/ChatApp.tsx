@@ -2098,6 +2098,7 @@ export function ChatApp() {
               answering={answering}
               approvalErrors={approvalErrors}
               onAnswer={answer}
+              onOpenSignIn={(place) => { setWorkspaceTab(place === "browser" ? "browser" : "screen"); setPanel("computer"); }}
               onReactionReply={sendReactionReply}
               sendingReactionReplyDisabled={sendingReactionReplyDisabled || sending}
               remembered={remembered}

@@ -19,6 +19,7 @@ GOALS: dict[str, tuple[str, tuple[str, ...]]] = {
     "social": ("Keep my social accounts active", ("marketing-social-media",)),
     "ads": ("Get more from my advertising", ("marketing-ad-manager",)),
     "support": ("Answer customers and keep them happy", ("support-customer-satisfaction",)),
+    "errands": ("Watch prices and pages, or book things", ("assistant-web",)),
 }
 
 SETUP_RANK = {"express": 0, "standard": 1, "guided": 2}

@@ -2189,6 +2189,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ...(profileMode ? { profile_mode: profileMode } : {}) }),
     }),
+  openSignInBrowser: (agentId: number, url: string) =>
+    request<{ status: string }>(`/agents/${agentId}/browser/sign-in`, { method: "POST", body: JSON.stringify({ url }) }),
   getBrowserProfile: (agentId: number) =>
     request<BrowserProfileInfo>(`/agents/${agentId}/browser/profile`),
   updateBrowserProfile: (agentId: number, payload: { action: "switch" | "reset" | "share" | "unshare"; mode?: BrowserProfileMode }) =>

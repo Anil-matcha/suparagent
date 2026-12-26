@@ -114,6 +114,17 @@ TOOLS = [
     },
 ]
 
+TOOLS.append({
+    "name": "request_sign_in",
+    "description": ("Ask the person, with a card in this chat, to sign in to a site themselves when your browser shows a login page. "
+                    "Call this, then end your turn; you are continued when they say it is done, and open the page again then. It only works "
+                    "in a chat a person started. Never ask for a password or a code."),
+    "inputSchema": _schema({"site": {"type": "string", "maxLength": 500, "description": "The login page's address."},
+                            "reason": {"type": "string", "maxLength": 200},
+                            "browser": {"type": "string", "enum": ["agent", "chrome"],
+                                        "description": "agent (default) for your own browser; chrome for the person's shared Chrome."}},
+                           ["site"]),
+})
 TOOLS += [_support_tool("support_ticket_classify"), _support_tool("support_ticket_close")]
 
 
