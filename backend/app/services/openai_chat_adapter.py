@@ -51,6 +51,16 @@ OPENROUTER_HOST = "openrouter.ai"
 # OpenRouter's optional app attribution (its public app rankings).
 OPENROUTER_ATTRIBUTION = {"HTTP-Referer": "https://github.com/Anil-matcha/suparagent", "X-Title": "Suparagent"}
 
+MINIMAX_ENDPOINTS = {
+    "global_en": "https://api.minimax.io/v1",
+    "cn_zh": "https://api.minimaxi.com/v1",
+}
+MINIMAX_MODELS = [
+    ModelOption("MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash", True),
+    ModelOption("MiniMax-M3", "MiniMax-M3"),
+    ModelOption("MiniMax-M4", "MiniMax-M4"),
+]
+
 
 class InvalidConfig(ValueError):
     pass
@@ -686,3 +696,51 @@ class MuapiChatAdapter(OpenAIChatAdapter):
             ctx.model = next((model.id for model in probe.models or [] if model.default), None)
         ctx.instructions = "\n\n".join(part for part in (ctx.instructions, MUAPI_PLAIN_TEXT_NOTE) if part)
         return await super().run_turn(ctx, sink, gate)
+
+
+class MiniMaxAdapter(OpenAIChatAdapter):
+    """MiniMax's hosted OpenAI-compatible API as a first-class engine preset."""
+
+    preset = True
+    key = "minimax"
+    label = "MiniMax"
+    models = MINIMAX_MODELS
+    custom_models = False
+    config_fields = [
+        {"name": "base_url", "label": "API base URL", "kind": "url", "required": True,
+         "placeholder": MINIMAX_ENDPOINTS["global_en"]},
+        {"name": "api_key", "label": "MiniMax API key", "kind": "secret", "required": True},
+        {"name": "model", "label": "Default model", "placeholder": "MiniMax-M3.1-Flash"},
+    ]
+    setup = {
+        "credential": "api_key",
+        "docs_url": "https://platform.minimax.io/docs/api-reference/api-overview",
+        "notes": [
+            "Chat only. Use the global endpoint https://api.minimax.io/v1 or the China endpoint https://api.minimaxi.com/v1.",
+            "Available model presets: MiniMax-M3.1-Flash, MiniMax-M3, and MiniMax-M4.",
+        ],
+    }
+    not_configured = "Add a MiniMax API key and endpoint in Settings → Engines."
+
+    async def probe(self) -> EngineProbe:
+        result = await super().probe()
+        if result.ready:
+            # The native endpoints may not supply a model list. Offer exactly
+            # the models users can save, including when one is already selected.
+            selected = (self.config or {}).get("model")
+            result.models = [ModelOption(m.id, m.label, m.id == selected) for m in self.models]
+        return result
+
+    def validate_config(self, payload: dict, current: dict | None) -> dict:
+        current = current or {}
+        base = payload.get("base_url") or current.get("base_url")
+        if not isinstance(base, str) or base.rstrip("/") not in MINIMAX_ENDPOINTS.values():
+            raise InvalidConfig("Use the MiniMax global or China OpenAI endpoint.")
+        model = payload.get("model") or current.get("model") or MINIMAX_MODELS[0].id
+        if model not in {item.id for item in MINIMAX_MODELS}:
+            raise InvalidConfig("Choose one of the listed MiniMax model presets.")
+        payload = {**payload, "base_url": base, "model": model, "context_tokens": 1_000_000}
+        config = super().validate_config(payload, current)
+        if not config.get("api_key"):
+            raise InvalidConfig("Give your MiniMax API key.")
+        return config
