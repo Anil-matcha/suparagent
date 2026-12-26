@@ -107,13 +107,26 @@ TOOL_ITEMS = ("commandExecution", "fileChange", "mcpToolCall", "webSearch")
 
 @dataclass(frozen=True)
 class CodexPolicy:
-    approval: str
+    approval: str | dict
     sandbox: str  # thread/start and thread/resume spelling
     sandbox_type: str  # turn/start spelling
     reviewer: str = "user"
 
 
-def codex_policy(mode: str | None, tools: bool, computer: bool = False) -> CodexPolicy:
+# Codex's "granular" policy: commands run in the workspace sandbox without asking, a request to leave it is refused by
+# Codex itself, and attached MCP tools can still ask this app. For a routine that never waits.
+SANDBOX_WITHOUT_ASKING = {"granular": {"mcp_elicitations": True, "rules": False, "sandbox_approval": False}}
+
+
+def same_approval_policy(reported, wanted) -> bool:
+    """Codex may echo a granular policy with its own defaults added, so only the keys asked for are compared."""
+    if not isinstance(wanted, dict):
+        return reported == wanted
+    got = reported.get("granular") if isinstance(reported, dict) else None
+    return isinstance(got, dict) and all(got.get(key) is value for key, value in wanted["granular"].items())
+
+
+def codex_policy(mode: str | None, tools: bool, computer: bool = False, never_wait: bool = False) -> CodexPolicy:
     if not tools or mode == "plan":
         return CodexPolicy("never", "read-only", "readOnly", "user")
     if computer:
@@ -125,6 +138,8 @@ def codex_policy(mode: str | None, tools: bool, computer: bool = False) -> Codex
         # log apply (tool_policy.automatic). Its own sandbox is lifted so a command can use the
         # network and the whole hosted sandbox, which is the boundary there.
         return CodexPolicy("untrusted", "danger-full-access", "dangerFullAccess", "user")
+    if never_wait and mode != "full_access":
+        return CodexPolicy(SANDBOX_WITHOUT_ASKING, "workspace-write", "workspaceWrite", "user")
     if mode == "approve_for_me":
         # Native review mode: Codex reviews requests while its
         # workspace-write sandbox and on-request approval policy stay enabled.
@@ -442,7 +457,7 @@ class _CodexTurn:
             # app's approval gate would find no record and refuse them (not_approved). Attached tools
             # keep reaching their own gates, as in the Claude adapter.
             self.mode = "ask"
-        self.policy = codex_policy(self.mode, self.tools, self.computer is not None)
+        self.policy = codex_policy(self.mode, self.tools, self.computer is not None, getattr(self.ctx, "never_wait", False))
         if has_gated_mcp and (not self.tools or self.mode == 'plan'):
             # Codex 0.164 refuses MCP elicitation with approvalPolicy=never. The
             # app still gates every attached MCP call; native tools stay read-only/denied.
@@ -697,7 +712,7 @@ class _CodexTurn:
         reported_policy = started.get("approvalPolicy")
         sandbox = started.get("sandbox")
         reported_sandbox = sandbox.get("type") if isinstance(sandbox, dict) else None
-        if reported_policy != self.policy.approval or reported_sandbox != self.policy.sandbox_type:
+        if not same_approval_policy(reported_policy, self.policy.approval) or reported_sandbox != self.policy.sandbox_type:
             # Fail closed: the turn never starts with permissions it was not given.
             return self._failed(
                 "Codex did not apply the requested approval policy and sandbox, so the turn was not "

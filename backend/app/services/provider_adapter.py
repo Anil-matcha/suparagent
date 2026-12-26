@@ -31,6 +31,11 @@ LOST = "lost"  # this run no longer owns its turn: send nothing, stop
 # Said to the engine when a policy, not a person, refused the call, so its answer to the user is accurate.
 # Only the Claude adapter can carry the text; Codex gets a plain denial.
 DENY_BY_SOURCE = {
+    "routine_never_wait": (
+        "This routine runs without the owner, so nothing waits for approval and this call was not made. Do not retry it or "
+        "ask for approval. Do the job another way if you can; otherwise save the draft or the exact action in your notes, "
+        "carry on, and say in your report what was held back."
+    ),
     "needs_approval_unattended": (
         "This run is unattended and nobody can approve this tool, so the call was not made. Do not retry it and do not "
         "ask the owner to approve or enable anything: carry on with the tools you were given and record what you can."
@@ -238,6 +243,9 @@ class TurnContext:
     # skip any engine-side shortcut that would answer a permission request before the approval gate (thread_runtime.py).
     tickets_only: bool = False
     no_approval_cards: bool = False
+    # A routine set to never wait: a call that would need a card is refused at once. An engine with its own sandbox may
+    # run commands inside it without asking (codex_adapter.py).
+    never_wait: bool = False
     # The MCP server giving the turn the agent's past-conversation search
     # (memory_bridge.py), when the engine can mount one.
     memory_launch: object | None = None

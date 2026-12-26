@@ -142,6 +142,11 @@ def _full_access(tool, run, arguments):
     return None
 
 
+def workspace_edit(tool, run, arguments) -> bool:
+    """Whether this is a file write that stays inside the agent's workspace."""
+    return (tool == "apply_patch" or tool in FILE_WRITE_TOOLS) and _full_access(tool, run, arguments) is not None
+
+
 AUTO_DRAFT_TOOLS = ('mcp__memory__support_ticket_draft_reply', 'mcp__memory__support_ticket_read_thread', 'mcp__memory__support_tickets_list',
                     'mcp__memory__knowledge_list', 'mcp__memory__knowledge_read')
 

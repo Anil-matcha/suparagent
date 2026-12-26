@@ -171,6 +171,7 @@ async def hire(
                             "schedule_spec": {},
                             "paused": True,
                             "approval_mode": "ask",
+                            "never_wait": True,
                         },
                         commit=False,
                     )

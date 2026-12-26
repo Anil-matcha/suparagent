@@ -1212,6 +1212,7 @@ export type Routine = {
   latest_run: RoutineRun | null;
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
+  never_wait?: boolean;
   // Optional app-event trigger and live health metrics.
   app_event?: AppEventConfig | GenericAppEventConfig | null;
   app_event_status?: AppEventStatus | null;
@@ -1246,6 +1247,7 @@ export type RoutineInput = {
   retry_delay_minutes: number;
   connected_app_grants: ConnectedAppGrant[];
   uninterrupted_access: boolean;
+  never_wait?: boolean;
   webhook_event_types?: string[];
   webhook_payload_filter?: Record<string, string> | null;
   webhook_max_pending?: number;

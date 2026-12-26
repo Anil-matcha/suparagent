@@ -217,6 +217,7 @@ class ActiveRun:
     routine_id: int | None = None
     routine_grants: dict[str, str] | None = None
     uninterrupted_access: bool = False
+    never_wait: bool = False
     capability_snapshot: dict = field(default_factory=dict)
     # Seconds an approval waits before it expires (is denied); None means the
     # LOCAL_APPROVAL_TIMEOUT_SECONDS setting. Routines set their own.
@@ -481,6 +482,17 @@ class ThreadApprovalGate:
                 self._log(
                     "auto_allowed", approval.id, source="saved_rule", rule=approval_allowlist.rule_label(rule)
                 )
+        elif getattr(run, "never_wait", False):
+            # Nobody is coming: edits inside the workspace go ahead, everything else that needs a card is refused now.
+            inside = tool != "Bash" and (run.ctx.approval_mode != "plan") and tool_policy.workspace_edit(tool, run, input)
+            status, source = ("allowed", "routine_workspace_edit") if inside else ("denied", "routine_never_wait")
+            async with runtime.session() as db:
+                won = await store.decide_approval(db, approval.id, status, by={"by": source})
+            if won:
+                if status == "denied":
+                    self._policy_denials[approval.id] = source
+                future.set_result(status)
+                self._log("auto_allowed" if status == "allowed" else "denied", approval.id, source=source)
         else:
             self._log("shown", approval.id, rule=f"safety_floor:{held}" if held else None)
             from app.services import inbox_events
