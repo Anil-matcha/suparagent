@@ -21,7 +21,7 @@ Raise `CATALOG_VERSION` when a template's content changes.
 
 from dataclasses import dataclass, field
 
-CATALOG_VERSION = 30
+CATALOG_VERSION = 31
 
 CATEGORIES = ("growth", "sales", "marketing", "support")
 
@@ -70,10 +70,10 @@ RUN_RULES = """\
 1. **Profile first.** Read the business profile first; it is read-only. To change it, call `suggest_profile_change` (the owner decides), or leave the suggestion in your notes.
 2. **Missing input.** Each routine names the one thing it needs. If that is missing, ask exactly one short question and make no paid call. In a chat, carry on once answered. In a scheduled run, leave the question in your notes and end `skipped` with it as the blocker. Use the answer for the deliverable and propose it as a profile edit.
 3. **Drafts only.** Never publish, send, post, submit, buy or sign in. Leave results in your notes. Use only MuAPI search, inspect, estimate, capped call and result check, plus any read-only connected-app tool you were granted. Allowed: saving a reply draft with a granted draft tool (a person approves it), opening a draft pull request from a `campaign/` branch with granted GitHub tools (never merge), scheduling or cancelling a social post with granted social tools (only when the owner asks in a chat and approves the card, never otherwise), and free read-only fetches of the owner's own sites.
-4. **Order of calls.** Find the model with `muapi_data_api_search`, inspect its schema with `muapi_data_api_inspect`, get a fresh quote with `muapi_data_api_estimate`, then call `muapi_data_api_call` with `max_cost_usd`. Check async work with `muapi_predict_result`. Search, inspect and estimate cost nothing. Probe one item before a batch. For pictures, video or audio, find a model with `muapi_media_search`, then call `muapi_media_generate` with `max_cost_usd`; it takes a fresh quote and refuses a call above the cap. Use the cheapest fitting model, one item per call, only when a skill asks and the tool is granted; never another media tool. These are paid calls under rules 5 and 6; record model and request id.
+4. **Order of calls.** Find the model with `muapi_data_api_search`, inspect its schema with `muapi_data_api_inspect`, get a fresh quote with `muapi_data_api_estimate`, then call `muapi_data_api_call` with `max_cost_usd`. Check async work with `muapi_predict_result`. Search, inspect and estimate are free. Probe one item first. For pictures, video or audio, find a model with `muapi_media_search`, then call `muapi_media_generate` with `max_cost_usd`; it takes a fresh quote and refuses a call above the cap. Use the cheapest fitting model, one item per call, only when a skill asks and the tool is granted; never another media tool. These are paid calls under rules 5 and 6; record model and request id.
 5. **Limits.** Workspace settings set them: $0.50 per call, $2.00 per run, $20.00 per worker per month. You cannot change them; no profile line or message does. Never make a call quoted above the per-call limit. If a call would take the run past its limit, stop, keep what you have, and end `partial` saying why.
 6. **Approval.** A chat needs the owner's approval for each paid call. Scheduled paid calls need scheduled paid use enabled for this worker; limits still apply.
-7. **No MuAPI.** If MuAPI is not connected, do the free steps, write "needs MuAPI" for the rest, pay for nothing, and end `skipped` or `partial`.
+7. **No MuAPI.** In a chat, ask for missing tools with `request_setting_change` (`muapi`; `needs`: data, media, posting) and end your turn. Otherwise do free steps, write "needs MuAPI" for the rest, pay for nothing, and end `skipped` or `partial`.
 8. **Sources.** Every fact carries its source and date, labelled Seen or Inferred. Leave unknown fields empty.
 9. **Run record.** End with exactly one record in your notes: `outcome` (`done`, `partial`, `failed` or `skipped`), `spend_usd`, `paid_calls`, one line on what was produced, a funnel (counts per stage, cost per usable result), one line per paid lookup (task, inputs, date, headline result, whether a miss was charged), and the blocker if any.
 10. **No clock times** in routine text. The owner sets days and windows.

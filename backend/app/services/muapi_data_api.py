@@ -174,6 +174,12 @@ def listed_price_note(account_id: object) -> str:
 PUBLIC_POSTING_TOOLS = frozenset({"muapi_social_schedule", "muapi_social_cancel"})
 TOOL_DEFINITIONS = TOOL_DEFINITIONS + SOCIAL_TOOL_DEFINITIONS
 TOOL_BY_NAME = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
+# What an agent can ask for on the chat's Connect MuAPI card (setting_request.py). The owner's click grants them.
+TOOL_GROUPS = {
+    "data": ("muapi_data_api_search", "muapi_data_api_inspect", "muapi_data_api_estimate", "muapi_data_api_call", "muapi_predict_result"),
+    "media": ("muapi_media_search", "muapi_media_generate", "muapi_predict_result"),
+    "posting": ("muapi_social_accounts", "muapi_social_posts", "muapi_social_schedule", "muapi_social_cancel"),
+}
 _lock = asyncio.Lock()
 
 

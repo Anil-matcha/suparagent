@@ -119,7 +119,7 @@ def test_there_are_seven_worker_templates_with_plain_names():
         "Social media", "Ad manager", "Customer support", "Motion graphics",
     ]
     assert [t.category for t in workers()] == ["growth", "sales", "marketing", "marketing", "marketing", "support", "marketing"]
-    assert catalog.CATALOG_VERSION == 30
+    assert catalog.CATALOG_VERSION == 31
     assert "marketing" in catalog.CATEGORIES
 
 
