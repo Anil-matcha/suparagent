@@ -55,7 +55,7 @@ DRAFT_PROPERTIES = {
 }
 SUGGEST_PROPERTIES = {
     "ticket_id": {"type": "integer", "minimum": 1, "description": "The ticket (from support_tickets_list) the suggested reply is for."},
-    "body": {"type": "string", "maxLength": DRAFT_MAX_CHARS, "description": "The suggested reply as plain text (no HTML). Short and polite, in the owner's usual tone. No keys, passwords or card numbers, and nothing about other customers."},
+    "body": {"type": "string", "maxLength": DRAFT_MAX_CHARS, "description": "The suggested reply as plain text (no HTML). Polite, in the owner's usual tone, answering each question without padding. No keys, passwords or card numbers, and nothing about other customers."},
     "sources": {"type": "array", "maxItems": SUGGEST_SOURCES_MAX, "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": list(SUGGEST_SOURCE_KINDS)}, "ref": {"type": "string", "maxLength": SUGGEST_REF_MAX}}, "required": ["kind", "ref"], "additionalProperties": False}, "description": "What the reply is based on: objects {kind: knowledge|reference|thread, ref}. ref is the saved answer's title, owner/repo and file path for a reference source, or 'thread'."},
     "gaps": {"type": "array", "maxItems": SUGGEST_GAPS_MAX, "items": {"type": "string", "maxLength": SUGGEST_GAP_MAX}, "description": "Things you could not find or are not sure of (for example 'refund window not found', 'no reference source chosen'), each one short line. Empty when nothing is missing."},
 }

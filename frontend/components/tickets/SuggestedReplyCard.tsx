@@ -10,8 +10,8 @@ const BUTTON = "cursor-pointer rounded-field border border-line px-2.5 py-1 text
 
 // The 'Suggested reply' card under a ticket's conversation. The agent wrote it from the saved answers, the reference sources and the thread; nothing is
 // sent. The owner can ignore it, ask for changes in the chat below, copy it, or save it as a Gmail draft (the agent does that, after the owner's approval).
-export function SuggestedReplyCard({ view, suggestion, mayDraft, busy, connected, problem, onSaveDraft, onAllowDrafts, onCopy, onDismiss, onRetry }: {
-  view: Exclude<SuggestionView, "hidden">; suggestion: Suggestion | null; mayDraft: boolean; busy: boolean;
+export function SuggestedReplyCard({ view, suggestion, mayDraft, busy, queued, connected, problem, onSaveDraft, onAllowDrafts, onCopy, onDismiss, onRetry }: {
+  view: Exclude<SuggestionView, "hidden">; suggestion: Suggestion | null; mayDraft: boolean; busy: boolean; queued: boolean;   // a 'Suggest again' click is waiting for another run
   connected: string | null; problem: string | null;   // what a new suggestion would look in; why the last 'Suggest again' started nothing
   onSaveDraft: (message: string) => void; onAllowDrafts: () => void; onCopy: (text: string) => Promise<boolean>; onDismiss: () => void; onRetry: () => void;
 }) {
@@ -52,7 +52,7 @@ export function SuggestedReplyCard({ view, suggestion, mayDraft, busy, connected
               ? <button type="button" className={BUTTON} disabled={busy} onClick={save}>{SAVE_DRAFT_BUTTON}</button>
               : <button type="button" className={BUTTON} disabled={busy} onClick={onAllowDrafts}>{ALLOW_DRAFTS_BUTTON}</button>}
             <button type="button" className={BUTTON} onClick={() => void copy()}>Copy</button>
-            <button type="button" className={BUTTON} disabled={busy} onClick={onRetry}>{SUGGEST_AGAIN_BUTTON}</button>
+            <button type="button" className={BUTTON} disabled={busy || queued} onClick={onRetry}>{SUGGEST_AGAIN_BUTTON}</button>
             <button type="button" className={`${BUTTON} text-muted`} onClick={onDismiss}>Not useful</button>
           </div>
           {connected && <p className="text-xs text-muted">{connected}</p>}

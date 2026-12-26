@@ -6,8 +6,8 @@ import { api, ApiError, type Agent } from "@/lib/api";
 import { accountName, type ComposioAccount } from "@/lib/connected-apps";
 import {
   accountChoices, accountLabel, CUT_MARK, CUT_NOTE, draftSavedLine, messageShown, parseReceipts, type TicketReceipt, AUTO_DRAFT_LABEL, autoDraftText, AUTO_SORT_COST_NOTE, AUTO_SYNC_HELP, AUTO_SYNC_OPTIONS, autoSortText, chipStatuses, countsFor, errorText, gmailLevel, lastSyncedAt, parseTicketList,
-  parseTicketSettings, parseTicketSort, connectedLine, parseNames, suggestAgainProblem, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
-  STATUS_LINE_MS, parseSuggestion, suggestionEligible, suggestionPollAction, suggestionView, SUGGEST_HELP, SUGGEST_MODES, SUGGEST_POLL_MS, suggestSettingText, draftsAllowed, type Suggestion, type SuggestMode, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
+  parseTicketSettings, parseTicketSort, connectedLine, parseNames, suggestAgainProblem, SUGGEST_QUEUED, SUGGEST_STILL_BUSY, parseTicketSync, parseTicketThread, plural, PRIORITY_LABEL, relativeAge, sortResultText, SORT_LABEL, STATUS_HINT, STATUS_LABEL,
+  STATUS_LINE_MS, parseSuggestion, suggestionEligible, suggestionPollAction, suggestionView, SUGGEST_HELP, SUGGEST_MODES, SUGGEST_POLL_MAX_MS, SUGGEST_POLL_MS, suggestSettingText, draftsAllowed, type Suggestion, type SuggestMode, syncedShort, syncScheduleText, syncText, titleOf, visibleTickets, type Ticket, type TicketList, type TicketPriority, type TicketSettings, type TicketSortMode,
   type TicketStatus, type TicketThread,
   boxThreadFor, withConversation, openConversationsText, type TicketConversation,
 } from "@/lib/support-tickets";
@@ -120,7 +120,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
   const rows = useMemo(() => visibleTickets(tickets, filter, query, activeAccount, order), [tickets, filter, query, activeAccount, order]);
   const selected = tickets.find((t) => t.id === selectedId) ?? null;
   const detailTop = useRef<HTMLDivElement>(null);
-  // The suggested reply of the open ticket: asked for once when the ticket opens, read every 2 s while it is prepared (at most 90 s).
+  // The suggested reply of the open ticket: asked for once when the ticket opens, read every 2 s while it is prepared (at most 10 minutes).
   const [suggestion, setSuggestion] = useState<{ id: number; value: Suggestion | null } | null>(null);
   const [command, setCommand] = useState<BoxCommand>(null);
   const [chatBusy, setChatBusy] = useState(false);
@@ -134,23 +134,31 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
     const started = Date.now();
     let value: Suggestion | null = null;
     let call: "post" | "get" = "post";
-    let first = true;
     if (force) setAgainProblem(null);
+    let queued = force;   // the owner's click, until the server takes it: it is asked again while another ticket's run goes on
     while (live.current && mine === suggestRun.current) {
       let answered = false;
       try {
-        const raw = call === "post" ? await api.startTicketSuggestion(agentId, id, first && force) : await api.getTicketSuggestion(agentId, id);
+        const raw = call === "post" ? await api.startTicketSuggestion(agentId, id, queued) : await api.getTicketSuggestion(agentId, id);
         const parsed = parseSuggestion(raw);
         if (parsed) { value = parsed; answered = true; }
       } catch { /* the card keeps what it had; the next tick tries again */ }
-      const asked = force && first;   // the owner's click: say why when nothing was started, and keep the card's old text when there is no answer
-      first = false;
       if (!live.current || mine !== suggestRun.current) return;
-      const problem = asked ? suggestAgainProblem(answered ? value : null) : null;
-      if (problem !== null) setAgainProblem({ id, text: problem });
-      if (asked && !answered) return;
+      if (queued) {
+        const problem = suggestAgainProblem(answered ? value : null);
+        if (problem !== null) { setAgainProblem({ id, text: problem }); if (answered) setSuggestion({ id, value }); return; }
+        if (value?.busy) {
+          const late = Date.now() - started >= SUGGEST_POLL_MAX_MS;
+          setAgainProblem({ id, text: late ? SUGGEST_STILL_BUSY : SUGGEST_QUEUED });
+          setSuggestion({ id, value });
+          if (late) return;
+          await new Promise((r) => window.setTimeout(r, SUGGEST_POLL_MS));
+          continue;
+        }
+        queued = false;
+        setAgainProblem(null);
+      }
       setSuggestion({ id, value });
-      if (problem !== null) return;
       const next = suggestionPollAction(value, Date.now() - started);
       if (next === "stop") return;
       call = next;
@@ -355,7 +363,7 @@ export function AgentTicketsTab({ agent }: { agent: Agent }) {
             const kind = suggestionView(mine, selected.status, suggestion === null || suggestion.id !== selected.id);
             if (kind === "hidden") return null;
             return (
-              <SuggestedReplyCard view={kind} suggestion={mine} mayDraft={draftsOn || draftsAllowed(gmailLevel(agent.connector_scopes))} busy={chatBusy}
+              <SuggestedReplyCard view={kind} suggestion={mine} mayDraft={draftsOn || draftsAllowed(gmailLevel(agent.connector_scopes))} busy={chatBusy} queued={againProblem?.id === selected.id && againProblem.text === SUGGEST_QUEUED}
                 connected={connectedLine(savedAnswers?.length ?? null, settings?.reference_sources ?? null)} problem={againProblem?.id === selected.id ? againProblem.text : null}
                 onSaveDraft={(message) => send("send", message)} onAllowDrafts={() => send("allow-drafts")} onCopy={copyToClipboard}
                 onRetry={() => void followSuggestion(selected.id, true)}

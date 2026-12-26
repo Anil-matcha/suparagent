@@ -631,6 +631,6 @@ test('knowledge sources: what is connected, and why Suggest again started nothin
   const base = { state: 'ready', reason: null, busy: false };
   assert.equal(suggestAgainProblem({ ...base, state: 'working' }), null);
   assert.match(suggestAgainProblem({ ...base, reason: 'limit' }), /limit/);
-  assert.match(suggestAgainProblem({ ...base, busy: true }), /Another suggestion/);
+  assert.equal(suggestAgainProblem({ ...base, busy: true }), null);   // it waits its turn instead
   assert.match(suggestAgainProblem(null), /could not be started/);
 });

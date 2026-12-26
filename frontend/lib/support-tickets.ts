@@ -659,7 +659,7 @@ export type Suggestion = {
   stale: boolean; reason: string | null; busy: boolean; generated_at: string | null;
 };
 export const SUGGEST_POLL_MS = 2000;
-export const SUGGEST_POLL_MAX_MS = 90_000;
+export const SUGGEST_POLL_MAX_MS = 600_000;   // a run that searches a repository can take several minutes, and a click may wait for another run first
 export const SUGGEST_FOLD_CHARS = 320;   // about four lines of the card: longer text is folded with "Show more"
 export const SUGGEST_SAVE_MAX = 3600;    // the longest text that fits in one chat message together with the ticket line
 
@@ -714,11 +714,13 @@ export const SUGGESTION_TEXT: Record<Exclude<SuggestionView, "hidden" | "ready">
   limit: "Today's limit for suggested replies is used. You can still ask for a reply in the chat.",
 };
 export const SUGGEST_AGAIN_BUTTON = "Suggest again";
+// Only one suggestion is prepared at a time per agent, so a click during another ticket's run waits for it.
+export const SUGGEST_QUEUED = "Waiting for another suggestion to finish. Yours starts next; keep this ticket open.";
+export const SUGGEST_STILL_BUSY = "Another suggestion is still being prepared. Click Suggest again in a few minutes.";
 // Why "Suggest again" started nothing, else null.
 export function suggestAgainProblem(s: Suggestion | null): string | null {
   if (s === null) return "A new suggestion could not be started. Try again in a moment.";
   if (s.reason === "limit") return SUGGESTION_TEXT.limit;
-  if (s.busy) return "Another suggestion is being prepared. Try again in a moment.";
   if (s.reason === "off") return "Suggested replies are off.";
   return null;
 }

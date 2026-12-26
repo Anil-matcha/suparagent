@@ -233,6 +233,11 @@ TOOLS: tuple[Tool, ...] = (
           "Search issues and pull requests with GitHub's search words, for example \"repo:octocat/hello-world is:open label:bug\".",
           {"q": _text(256, "The search text.", "line"), "per_page": PER_PAGE}, ("q",),
           list_key="*", fields=("number", "title", "state", "user.login", "created_at", "updated_at", "html_url", "body")),
+    _read("github_search_code", "GITHUB_SEARCH_CODE",
+          "Search the files of one repository (default branch) for words, for example \"refund policy\". It returns matching file paths; "
+          "read them with github_get_file. Plain words only.",
+          {"owner": OWNER, "repo": REPO, "query": _text(120, "One to four plain words, without qualifiers, quotes or OR.", "line"), "per_page": PER_PAGE},
+          ("owner", "repo", "query"), list_key="*", fields=("name", "path")),
     _read("github_list_workflow_runs", "GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY",
           "List recent GitHub Actions workflow runs of a repository, newest first: their status and outcome. Use it to see whether a run you started has finished.",
           {"owner": OWNER, "repo": REPO, "per_page": PER_PAGE,
@@ -842,6 +847,12 @@ def clean_arguments(tool: Tool, arguments: object) -> tuple[dict, str | None]:
     account = arguments.get("account")
     if account is not None and not (isinstance(account, str) and _ALIAS.match(account)):
         raise BadArguments("account is not a valid account name.")
+    if tool.name == "github_search_code":
+        # The repository limit is written here, never by the agent, so a search cannot reach past the repository the guards checked.
+        words = sent.pop("query")
+        if any(mark in words for mark in (":", '"', "(", ")", "\\")) or {"OR", "AND", "NOT"} & set(words.split()):
+            raise BadArguments("Search with plain words only: no qualifiers, quotes, brackets or OR.")
+        sent["q"] = f"{words} repo:{sent.pop('owner')}/{sent.pop('repo')}"
     if tool.name == "github_dispatch_workflow" and "inputs" in sent:
         # Composio's action takes the workflow inputs as one JSON text, not an object.
         if sent["inputs"]:
