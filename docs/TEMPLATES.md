@@ -47,3 +47,26 @@ Setup has a "Choose your team" step, and Agents → Templates has "Hire several"
 Workers start from one shared business profile: what the business sells, who it is for, the tone to write in, links, hours and things never to say. The person writes it once (after adding workers in Choose your team, or later in Memory → Business profile). It is stored beside About me, outside every agent's folder, and goes into every turn's system prompt as background that grants no permission. Agents cannot change it; a worker that wants a change says so in its notes for the owner. Text that looks like a key, token or password is refused, not stored. Each field has a size limit. Proposed drafts from workers that the owner accepts are not built yet.
 
 A worker cannot edit the profile. To suggest a change it calls `suggest_profile_change` (one field, the complete new text and a short reason); the suggestion waits in the Business profile tab of the memory panel until the person accepts or dismisses it. Accepting saves through the profile's own size, secret and conflict checks, and asks before replacing a field that changed after the suggestion was made. Up to 10 suggestions wait at once (a full queue refuses new ones, and a worker has one per field), text that looks like a key, token or password is refused, and dismissed text is not suggested again.
+
+## Coding
+
+**Coding** fixes bugs, builds small features and opens draft pull requests from a local clone that you set as its folder. Its routines (review pull requests, check failed builds, triage issues) are instructed to read and report only, and start paused. It never merges.
+
+It has **Coding tools** switched on, a per-agent setting that only the owner can turn on for any agent (off by default):
+
+| Engine | What the setting adds |
+| --- | --- |
+| Claude Code | Web search and fetch, subagents, a to-do list and skills |
+| Codex | Live web search, and network access inside the workspace sandbox |
+| Gemini, Cursor, OpenCode and other ACP agents | Nothing: the app does not restrict their own tools |
+| OpenAI-compatible, OpenRouter, MuAPI chat | Nothing: these engines have no tools and cannot do coding work |
+
+Approval modes still apply. Confined, ticket, computer and never-wait turns do not get the extra tools (planning tools such as subagents in Codex are Codex's own). A web page or issue could try to trick an agent that has both a shell and web access into leaking data, so avoid Full access with this setting.
+
+## Reference repositories in ticket work
+
+A Customer support agent can search and read its owner-chosen reference repositories with `support_reference_search` and `support_reference_read`. The app keeps its own copy of each repository's default branch (`backend/app/services/reference_repo.py`), downloaded through the agent's GitHub grant into the agent's folder.
+
+- **Staying current:** before a search or read, the latest commit is checked (at most once a minute) and a new one is downloaded. If GitHub cannot be asked, the older copy is used and the result says it may be out of date.
+- **What is left out:** secret files (`.env`, keys, credential files), binaries, links, dependency and build folders, and files over 500 KB. Anything that looks like a credential is removed from returned lines.
+- **Limits:** read only; nothing in the copy is run. Only the chosen reference sources are served, and removing a source or the GitHub grant stops access.

@@ -235,6 +235,8 @@ class TurnContext:
     team_launch: object | None = None
     routine_origin: str = "person"
     routine_config_allowed: bool = True
+    # The agent's "Coding tools" setting, already off for confined, ticket and unattended turns.
+    coding_tools: bool = False
     # True for a ticket sort or a ticket chat: an engine that ships its own app connectors (Codex's built-in Gmail)
     # switches them off for this turn, so only this app's connected-app tools can reach the mailbox.
     builtin_apps_off: bool = False

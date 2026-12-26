@@ -607,6 +607,7 @@ export type Agent = {
   memory_upkeep?: boolean;
   compaction_summary?: boolean;
   use_helper?: boolean;
+  coding_tools?: boolean;
   // Another engine (and model) a turn moves to when this agent's engine
   // refuses it for a limit before starting on it (docs/ENGINES.md).
   fallback_provider?: string | null;
@@ -684,6 +685,7 @@ export type AgentInput = {
   memory_upkeep?: boolean;
   compaction_summary?: boolean;
   use_helper?: boolean;
+  coding_tools?: boolean;
   fallback_provider?: string | null;
   fallback_model?: string | null;
   // A named Claude account id; null or missing is the default account.

@@ -59,6 +59,9 @@ TOOLS_ARGS = [
     "--disable-slash-commands",
 ]
 
+# Added for an agent with "Coding tools" on. Skills need slash commands, so that switch is left out too.
+CODING_TOOL_NAMES = "WebSearch,WebFetch,Task,Agent,TodoWrite,TaskCreate,TaskGet,TaskList,TaskUpdate,Skill"
+
 # With a computer, the host's own tools are all off (`--tools ""`): the only
 # tools are the computer's, from one MCP server bound to the agent's machine,
 # and each call is asked about like any other.
@@ -522,6 +525,7 @@ def build_args(
     computer=None,
     mcp_servers: dict | None = None,
     mcp_only: bool = False,
+    coding: bool = False,
 ) -> list[str]:
     # The prompt goes in on stdin, never on the command line. `resume` continues
     # the conversation that already holds `session_id`; otherwise the CLI is
@@ -548,6 +552,9 @@ def build_args(
     tools_args[tools_args.index("--permission-mode") + 1] = cli_permission_mode(approval_mode)
     if computer is not None or mcp_only:
         tools_args[tools_args.index("--tools") + 1] = ""
+    elif coding:
+        tools_args[tools_args.index("--tools") + 1] = f"{TOOL_NAMES},{CODING_TOOL_NAMES}"
+        tools_args.remove("--disable-slash-commands")
     servers = dict(mcp_servers or {})
     if computer is not None:
         servers[COMPUTER_SERVER] = computer
@@ -658,6 +665,7 @@ def _run_blocking(
     images: list[dict] | None = None,
     mcp_only: bool = False,
     config_dir: Path | None = None,
+    coding: bool = False,
 ) -> RunOutput:
     if workspace is not None:
         from app.services.workspaces import require_workspace
@@ -674,6 +682,8 @@ def _run_blocking(
         extra["model"] = model
     if system_prompt:
         extra["system_prompt"] = system_prompt
+    if coding:
+        extra["coding"] = True
     if computer is not None:
         tools = True
         extra["computer"] = computer  # unset: build_args behaves as before
@@ -726,6 +736,7 @@ async def run_prompt(
     images: list[dict] | None = None,
     mcp_only: bool = False,
     config_dir: Path | None = None,
+    coding: bool = False,
 ) -> RunOutput:
     """Chat-only by default. Passing a `RunControl` runs with tools on: the CLI
     then asks over stdin/stdout before each tool call, and the caller answers
@@ -751,4 +762,5 @@ async def run_prompt(
         images,
         mcp_only,
         config_dir,
+        coding,
     )

@@ -43,7 +43,8 @@ def refusal(tool: str, arguments: object, agent_id: int | None) -> str | None:
 
 
 SUGGEST_MEMORY_TOOLS = ("mcp__memory__support_ticket_suggest_reply", "mcp__memory__support_ticket_read_thread", "mcp__memory__support_tickets_list",
-                        "mcp__memory__knowledge_list", "mcp__memory__knowledge_read")
+                        "mcp__memory__knowledge_list", "mcp__memory__knowledge_read",
+                        "mcp__memory__support_reference_search", "mcp__memory__support_reference_read")
 SUGGEST_GITHUB_READ = ("github_get_file", "github_search_code")   # read, list or search inside one chosen repository
 SUGGEST_SCOPE = ("This run only prepares a suggested reply: it may read the thread, the saved answers and files of the owner's chosen reference "
                  "repositories, and store the suggestion. The call was not made; do not retry it, and do not ask the owner anything.")

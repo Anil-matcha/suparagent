@@ -34,7 +34,7 @@ def test_ids_are_unique_and_stable_looking():
     ids = [t.id for t in catalog.TEMPLATES]
     assert len(ids) == len(set(ids))
     assert all(re.fullmatch(r"[a-z]+(-[a-z]+)+", i) for i in ids)
-    assert len(ids) == 8
+    assert len(ids) == 9
 
 
 def test_every_template_is_complete_and_bounded():
@@ -91,6 +91,7 @@ def words(text: str) -> int:
 
 MOTION = "marketing-motion-graphics"
 WEB = "assistant-web"
+CODING = "engineering-coding"
 
 
 def workers():
@@ -99,8 +100,8 @@ def workers():
 
 def paid_workers():
     """The eight MuAPI workers: scheduled routines, paid data lookups, five to thirteen skills.
-    The motion-graphics and web workers are the exceptions and have their own tests below."""
-    return [t for t in workers() if t.id not in (MOTION, WEB)]
+    The motion-graphics, web and coding workers are the exceptions and have their own tests (coding: tests/services/test_coding_tools.py)."""
+    return [t for t in workers() if t.id not in (MOTION, WEB, CODING)]
 
 
 def all_text(t):
@@ -109,18 +110,18 @@ def all_text(t):
     ] + [r.note for r in t.routines]
 
 
-def test_there_are_eight_worker_templates_with_plain_names():
+def test_the_worker_templates_and_their_plain_names():
     assert [t.id for t in workers()] == [
         "growth-gtm-engineer", "sales-sales", "marketing-seo",
         "marketing-social-media", "marketing-ad-manager", "support-customer-satisfaction",
-        MOTION, WEB,
+        MOTION, WEB, CODING,
     ]
     assert [t.name for t in workers()] == [
         "GTM engineer", "Sales", "SEO",
-        "Social media", "Ad manager", "Customer support", "Motion graphics", "Web assistant",
+        "Social media", "Ad manager", "Customer support", "Motion graphics", "Web assistant", "Coding",
     ]
-    assert [t.category for t in workers()] == ["growth", "sales", "marketing", "marketing", "marketing", "support", "marketing", "assistant"]
-    assert catalog.CATALOG_VERSION == 34
+    assert [t.category for t in workers()] == ["growth", "sales", "marketing", "marketing", "marketing", "support", "marketing", "assistant", "engineering"]
+    assert catalog.CATALOG_VERSION == 36
     assert "marketing" in catalog.CATEGORIES
 
 
@@ -250,7 +251,7 @@ def test_run_rules_are_written_once_and_composed_into_each_worker():
 
 
 def test_worker_text_stays_within_the_word_budgets():
-    assert words(catalog.RUN_RULES) <= RULES_WORDS and words(catalog.RUN_RULES_LOCAL) <= RULES_WORDS and words(catalog.RUN_RULES_WEB) <= RULES_WORDS
+    assert words(catalog.RUN_RULES) <= RULES_WORDS and words(catalog.RUN_RULES_LOCAL) <= RULES_WORDS and words(catalog.RUN_RULES_WEB) <= RULES_WORDS and words(catalog.RUN_RULES_CODE) <= RULES_WORDS
     for t in workers():
         assert words(t.instructions) <= ROLE_WORDS, t.id
         assert len(re.findall(r"[.!?](?:\s|$)", t.description)) == 1, f"{t.id}: description must be one sentence"
@@ -501,6 +502,7 @@ def test_primary_app_is_one_listed_app_and_never_a_blocked_one():
         "marketing-social-media": "twitter",
         "marketing-ad-manager": "googleads",
         "support-customer-satisfaction": "gmail",
+        CODING: "github",
     }
     for t in catalog.TEMPLATES:
         assert t.primary_app == expected.get(t.id), t.id

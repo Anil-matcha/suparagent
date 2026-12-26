@@ -72,6 +72,11 @@ def summarize_tool(name: str, tool_input: dict) -> str:
         "Edit": "file_path",
         "Glob": "pattern",
         "Grep": "pattern",
+        "WebSearch": "query",
+        "WebFetch": "url",
+        "Task": "description",
+        "Agent": "description",
+        "Skill": "skill",
     }.get(name)
     value = tool_input.get(key) if key else None
     return _clip(value, SUMMARY_CHARS) if isinstance(value, str) else name

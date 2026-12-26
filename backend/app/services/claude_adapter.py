@@ -71,6 +71,10 @@ _KINDS = {
     "Read": "file_read",
     "Glob": "file_read",
     "Grep": "file_read",
+    "WebSearch": "file_read",
+    "WebFetch": "file_read",
+    "Task": "delegate",
+    "Agent": "delegate",
     COMPUTER_TOOL_PREFIX + "exec": "command",
     COMPUTER_TOOL_PREFIX + "exec_status": "file_read",
     COMPUTER_TOOL_PREFIX + "write_file": "file_write",
@@ -465,6 +469,8 @@ class ClaudeAdapter:
             extra["system_prompt"] = "\n\n".join(notes)
         if ctx.images:
             extra["images"] = ctx.images
+        if ctx.coding_tools and host_tools and ctx.computer is None:
+            extra["coding"] = True
         approval_mode = ctx.approval_mode
         if approval_mode == "approve_for_me" and (ctx.tickets_only or ctx.builtin_apps_off or any((
             ctx.computer, ctx.browser, ctx.host_motion, ctx.team_launch,
