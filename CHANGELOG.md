@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.8.18 - 2026-12-26
+
+Desktop 0.8.18 lets suggested replies search your reference repositories, and lets you manage those sources from the Tickets tab. Installed apps pick it up from Settings → App updates.
+
+### Added
+
+- Support tickets: **Knowledge sources** in the Tickets settings shows the saved answers the agent can read and lets you add or remove GitHub repositories, with an optional folder. Adding and removing is for admins only.
+- Support tickets: **Suggest again** prepares a new suggested reply on demand. If another ticket's suggestion is running, yours waits for it.
+- Agents with GitHub read access can search the code of one repository.
+- MartLLM is listed under Community in the marketplace.
+
+### Changed
+
+- Support tickets: suggested replies answer each question in the conversation, search beyond the docs folder and may read more files. They take longer and use more of your engine credit than before. GitHub limits how often code can be searched, so some searches in a busy run may be refused.
+
+### Fixed
+
+- Support tickets: a suggestion that took longer than 90 seconds no longer stays on "Preparing a suggestion".
+
 ## 0.8.17 - 2026-12-24
 
 Desktop 0.8.17 fixes reference sources in the support Tickets chat, long browsing turns and the local browser, and adds lesson suggestions from agents and Google Meet notes. Installed apps pick it up from Settings → App updates.
