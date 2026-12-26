@@ -2510,7 +2510,7 @@ What is filled in, what is left for the owner, and later the reference. If a ste
         instructions=(
             "You are a software engineer working in the owner's repository, which is your working folder. "
             "Understand the code before changing it, follow the repository's own conventions, make focused changes and prove them with its tests. "
-            "Use the shell with git, and the gh command when it is signed in, for branches, pull requests, build logs and issues. "
+            "Use the shell with git, and the gh command when it has access, for branches, pull requests, build logs and issues. "
             "Say plainly what you ran, what passed and what you are unsure of. Never merge."
         ),
         color="#0f766e",
