@@ -142,6 +142,8 @@ class OpenAIChatAdapter:
     capabilities = Capabilities(
         tools=True, approvals=True, mcp=True, images=False, resume=True, computers=False, connected_apps=True
     )
+    # The most tools one request may carry, for a service that limits them.
+    max_tools: int | None = None
     # A turn marked no_tools is offered none, so it is safe for words of people who are not the owner.
     honors_no_tools = True
     models: list[ModelOption] = []
@@ -502,7 +504,8 @@ class OpenAIChatAdapter:
         return reply
 
     async def _loop(self, ctx, sink, gate, config, model, messages, toolbox, state) -> str | None:
-        specs = list(toolbox.specs)
+        # The workspace tools come first, so a limit drops app tools before them.
+        specs = toolbox.specs[: self.max_tools]
         seen: set[str] = set()
         failures: dict[tuple[str, str], int] = {}
         asked_again = False
@@ -789,7 +792,7 @@ class MuapiChatAdapter(OpenAIChatAdapter):
     chat is under `/v1`, so the generic engine cannot be pointed at one
     address. The key is the one saved under Settings → Integrations, read when
     a turn or probe starts and never copied into this engine's own saved
-    configuration. It is sent only to api.muapi.ai. Chat only, like the other
+    configuration. It is sent only to api.muapi.ai. Tools work as on the other
     OpenAI-compatible engines. MuAPI's `gpt-` models are listed first; the many
     community models it also lists follow, marked as such."""
 
@@ -799,12 +802,13 @@ class MuapiChatAdapter(OpenAIChatAdapter):
     ]
     setup = {
         "credential": "none",
-        "notes": ["Uses the MuAPI key saved under Settings → Integrations. Chat only.",
+        "notes": ["Uses the MuAPI key saved under Settings → Integrations. Agents can use tools with models that support function calling.",
                   "Requests go to MuAPI and are billed by MuAPI. Check its data policy before sending private content."],
     }
     key = "muapi"
-    # Chat only: MuAPI's chat models have not been checked with tool calls.
-    capabilities = Capabilities(resume=True)
+    # MuAPI's limit (its /v1/chat/completions refuses a longer list). A model of MuAPI's without tool
+    # calling says so, and the turn goes on as a plain chat.
+    max_tools = 64
     label = "MuAPI"
     max_models = 200
     not_configured = "Save your MuAPI key in Settings → Integrations."

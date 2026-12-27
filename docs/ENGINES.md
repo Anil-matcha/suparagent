@@ -388,7 +388,7 @@ OpenRouter service yet.
 
 A preset of the OpenAI-compatible engine (`MuapiChatAdapter` in
 `backend/app/services/openai_chat_adapter.py`), registered as its own engine
-`muapi`. Everything under the OpenAI-compatible engine applies except tools, with these
+`muapi`. Everything under the OpenAI-compatible engine applies, with these
 differences:
 
 - **The key comes from Settings → Integrations.** The engine has no key field.
@@ -415,7 +415,8 @@ differences:
   **not recorded in any spend ledger and does not count toward spending limits**,
   and is billed by MuAPI to the account that owns the key. The app has no
   per-token price for these models, so it does not estimate one.
-- Chat only, like any OpenAI-compatible endpoint: no tools, approvals, images or
+- Tools work as for any OpenAI-compatible endpoint, on models that support
+  function calling, with at most 64 tools a request. No images or
   computers.
 
 Tested with a mock endpoint (model order, the key and host rules, a refused or

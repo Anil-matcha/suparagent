@@ -151,3 +151,11 @@ async def test_a_path_that_leaves_the_workspace_is_judged_where_it_really_points
     assert await ort.answer_approval(approval.id, "deny")
     await finished(sessions, thread.id)
     assert not (tmp_path / "escaped.txt").exists()
+
+
+async def test_an_engine_with_a_tool_limit_keeps_the_workspace_tools(ort, sessions, endpoint, monkeypatch):
+    monkeypatch.setattr(settings, "LOCAL_TOOLS_ENABLED", True)
+    monkeypatch.setattr(ort.engines.adapters["openai_compat"], "max_tools", 3)
+    thread = await turn(ort, sessions)
+    await finished(sessions, thread.id)
+    assert [t["function"]["name"] for t in endpoint.body()["tools"]] == ["Read", "Write", "Edit"]

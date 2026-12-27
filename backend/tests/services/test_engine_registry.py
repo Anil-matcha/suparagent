@@ -223,7 +223,7 @@ def test_the_contract_flags_of_the_built_in_engines():
     assert caps["claude"].computers and caps["codex"].computers and caps["codex"].mcp
     assert caps["openai_compat"].tools and caps["openai_compat"].approvals and not caps["openai_compat"].computers
     assert caps["openrouter"] == caps["openai_compat"] and adapters["openrouter"].replays_history
-    assert not caps["muapi"].tools and adapters["muapi"].replays_history
+    assert caps["muapi"] == caps["openai_compat"] and adapters["muapi"].replays_history
     assert caps["acp"].approvals and caps["codex"].approvals
 
 
