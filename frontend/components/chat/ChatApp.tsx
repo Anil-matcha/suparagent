@@ -2036,7 +2036,7 @@ export function ChatApp() {
       )}
       {plannerOpen && agents !== null && <PlannerPanel key={params.get("task")} taskId={parseThreadId(params.get("task"))} agents={agents} threads={threads ?? []} onClose={() => setPlannerOpen(false)} onOpenRoutines={() => { setPlannerOpen(false); setRoutinesOpen(true); }} />}
       {workflowsOpen && agents !== null && (
-        <WorkflowsPanel agents={agents} engines={engines ?? []} onClose={() => setWorkflowsOpen(false)} />
+        <WorkflowsPanel agents={agents} engines={engines ?? []} />
       )}
       {agentsOpen && agents !== null && (
         <AgentsPanel
