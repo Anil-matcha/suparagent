@@ -1376,6 +1376,7 @@ export type WorkflowStep = {
   schedule_time?: string;
   schedule_hours?: number;
   schedule_cron?: string;
+  schedule_timezone?: string | null;
   webhook_url?: string;
   webhook_secret?: string;
   message_keyword?: string;
@@ -1444,6 +1445,7 @@ export type WorkflowRun = {
     type: string;
     status: string;
     output?: string;
+    error?: string;
     result?: boolean;
     branch_taken?: string;
     decision?: string;
@@ -2592,6 +2594,10 @@ export const api = {
   updateWorkflow: (id: number, data: Partial<Workflow>) =>
     request<Workflow>(`/workflows/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteWorkflow: (id: number) => request<void>(`/workflows/${id}`, { method: "DELETE" }),
+  rotateWorkflowWebhookSecret: (workflowId: number, stepId: string) =>
+    request<{ url: string; secret: string }>(`/workflows/${workflowId}/triggers/${encodeURIComponent(stepId)}/webhook-secret`, {
+      method: "POST",
+    }),
   startWorkflowRun: (id: number, input: Record<string, unknown> = {}, background = false) =>
     request<WorkflowRun>(`/workflows/${id}/runs`, {
       method: "POST",
@@ -2614,12 +2620,6 @@ export const api = {
       `/workflows/${workflowId}/steps/${stepId}/run`,
       { method: "POST", body: JSON.stringify({ input }) }
     ),
-  triggerWorkflowWebhook: (id: number, payload: Record<string, unknown> = {}) =>
-    request<WorkflowRun>(`/workflows/${id}/trigger`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-
   // --- Workspace Data Surface ---
   getAgentData: (agentId: number) =>
     request<import("./data-types").DataSheetResponse>(`/agents/${agentId}/data`),
