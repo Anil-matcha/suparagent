@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.20 - 2026-12-27
+
+Desktop 0.8.20 lets agents on your own model (Ollama, LM Studio, vLLM) or OpenRouter use tools. Installed apps pick it up from Settings → App updates.
+
 ### Added
 
 - Agents on an OpenAI-compatible endpoint (Ollama, LM Studio, vLLM) or OpenRouter can use tools when the model supports function calling: files and shell commands in their workspace, team, memory, pages, data and connected apps, each behind the same approvals as other engines. Checked against a mock endpoint only. MuAPI chat stays chat only.
