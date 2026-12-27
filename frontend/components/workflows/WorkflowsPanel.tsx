@@ -19,7 +19,7 @@ export function WorkflowsPanel({ agents, engines = [] }: WorkflowsPanelProps) {
   const [workflows, setWorkflows] = useState<Workflow[] | null>(null);
   const workflowsRef = useRef<Workflow[] | null>(null);
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<number | null>(null);
-  const [runs, setRuns] = useState<WorkflowRun[]>([]);
+  const [runsByWorkflowId, setRunsByWorkflowId] = useState<Record<number, WorkflowRun[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingWorkflowIds, setSavingWorkflowIds] = useState<number[]>([]);
@@ -157,16 +157,18 @@ export function WorkflowsPanel({ agents, engines = [] }: WorkflowsPanelProps) {
   }, [loadData]);
 
   const activeWorkflow = workflows?.find((w) => w.id === selectedWorkflowId) || workflows?.[0];
+  const runs = activeWorkflow ? (runsByWorkflowId[activeWorkflow.id] ?? []) : [];
 
   useEffect(() => {
     let active = true;
     const workflowId = activeWorkflow?.id;
-    setRuns([]);
     if (workflowId === undefined) return;
     const refreshRuns = async () => {
       try {
         const fresh = await api.listWorkflowRuns(workflowId, 50);
-        if (active) setRuns(fresh);
+        if (active) {
+          setRunsByWorkflowId((current) => ({ ...current, [workflowId]: fresh }));
+        }
       } catch {
         // The workflow canvas remains usable while run history is temporarily unavailable.
       }
@@ -247,13 +249,21 @@ export function WorkflowsPanel({ agents, engines = [] }: WorkflowsPanelProps) {
       throw new Error("The latest workflow edits could not be saved. Retry saving before you run it.");
     }
     const run = await api.startWorkflowRun(activeWorkflow.id, input, true);
-    setRuns((current) => [run, ...current.filter((item) => item.id !== run.id)]);
+    setRunsByWorkflowId((current) => {
+      const workflowRuns = current[activeWorkflow.id] ?? [];
+      return {
+        ...current,
+        [activeWorkflow.id]: [run, ...workflowRuns.filter((item) => item.id !== run.id)],
+      };
+    });
     return run;
   };
 
   const handleRefreshRuns = async () => {
     if (!activeWorkflow) return;
-    setRuns(await api.listWorkflowRuns(activeWorkflow.id, 50));
+    const workflowId = activeWorkflow.id;
+    const fresh = await api.listWorkflowRuns(workflowId, 50);
+    setRunsByWorkflowId((current) => ({ ...current, [workflowId]: fresh }));
   };
 
   useEffect(() => () => {
