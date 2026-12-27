@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Agents on an OpenAI-compatible endpoint (Ollama, LM Studio, vLLM) or OpenRouter can use tools when the model supports function calling: files and shell commands in their workspace, team, memory, pages, data and connected apps, each behind the same approvals as other engines. Checked against a mock endpoint only. MuAPI chat stays chat only.
+
 ## 0.8.19 - 2026-12-26
 
 Desktop 0.8.19 adds a Coding helper, lets Customer support search a copy of your repositories, and adds a Web assistant. Installed apps pick it up from Settings → App updates.

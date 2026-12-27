@@ -34,7 +34,7 @@ def test_codex_and_acp_set_memory_tools_and_codex_also_has_team_tools():
         assert caps.memory_tools and caps.can_search_history
     assert CodexAdapter.capabilities.mcp
     assert not AcpAdapter.capabilities.mcp
-    assert not OpenAIChatAdapter.capabilities.can_search_history
+    assert OpenAIChatAdapter.capabilities.can_search_history
     assert Capabilities().can_search_history is False and Capabilities(mcp=True).can_search_history
 
 

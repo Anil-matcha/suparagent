@@ -59,7 +59,8 @@ It has **Coding tools** switched on, a per-agent setting that only the owner can
 | Claude Code | Web search and fetch, subagents, a to-do list and skills |
 | Codex | Live web search, and network access inside the workspace sandbox |
 | Gemini, Cursor, OpenCode and other ACP agents | Nothing: the app does not restrict their own tools |
-| OpenAI-compatible, OpenRouter, MuAPI chat | Nothing: these engines have no tools and cannot do coding work |
+| OpenAI-compatible, OpenRouter | Nothing extra: they already have file and shell tools; no web search or subagents |
+| MuAPI chat | Nothing: this engine has no tools and cannot do coding work |
 
 Approval modes still apply. Confined, ticket, computer and never-wait turns do not get the extra tools (planning tools such as subagents in Codex are Codex's own). A web page or issue could try to trick an agent that has both a shell and web access into leaking data, so avoid Full access with this setting.
 
