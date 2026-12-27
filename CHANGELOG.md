@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.21 - 2026-12-27
+
+Desktop 0.8.21 lets MuAPI chat models, including its abliterated ones, use tools. Installed apps pick it up from Settings → App updates.
+
 ### Changed
 
 - MuAPI chat models that support function calling, including its abliterated models, can now use tools, with at most 64 tools a request. Models without that support stay a plain chat. Checked against a mock endpoint only.
