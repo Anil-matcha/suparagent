@@ -10,6 +10,7 @@
 
 - The notification bell no longer covers the close button of the Usage panel.
 - A turn is no longer stopped after 10 silent minutes while a command or other tool call is still running. It now gets up to an hour.
+- Signing in no longer fails with "database is locked" when something else writes to the database at the same moment.
 
 ## 0.8.21 - 2026-12-27
 
