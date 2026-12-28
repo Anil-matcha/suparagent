@@ -1691,7 +1691,7 @@ export function ChatApp() {
           <LanguageSelect compact />
           {ready && fullAccess ? (
             <NotificationBell
-              elevated={routinesOpen || panel === "usage"}
+              elevated={routinesOpen}
               onOpen={() => {
                 setRoutinesOpen(false);
                 if (panel === "usage") setPanel(null);
