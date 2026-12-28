@@ -102,6 +102,8 @@ APPROVAL_POLL_SECONDS = 1.0
 # After the watchdog has stopped a stalled engine, how long the adapter gets to
 # return on its own before the runtime stops waiting for it.
 STALL_GRACE_SECONDS = 5.0
+# How many times longer a turn may stay silent while a tool call is running.
+STALL_TOOL_FACTOR = 6
 STATUS_CACHE_SECONDS = 30.0
 # The longest a turn's start waits for its engine's status. Claude's own check
 # runs two CLI calls of up to 20 seconds each.
@@ -240,6 +242,8 @@ class ActiveRun:
     # and whether the watchdog stopped it for doing nothing for too long.
     last_activity: float = 0.0
     stalled: bool = False
+    # Tool calls started and not yet finished: a long command says nothing while it runs.
+    open_calls: set = field(default_factory=set)
     # The hosted account this turn belongs to (core/tenant_schema.py); None on the single-owner server.
     tenant: str | None = field(default_factory=tenant_schema.current_tenant)
     adapter_task: asyncio.Task | None = None
@@ -310,6 +314,10 @@ class TurnRecorder:
             self.lose()
             return False
         run.touch()
+        if type == "tool.started":
+            run.open_calls.add(data.get("call_id"))
+        elif type == "tool.completed":
+            run.open_calls.discard(data.get("call_id"))
         if type not in RUNTIME_EVENTS:
             run.accepted = True
         self._last_seq = event.seq
@@ -1677,7 +1685,7 @@ class ThreadRuntime:
                 provider_state=outcome.provider_state,
             )
         elif run.stalled and outcome.status != "succeeded":
-            seconds = settings.TURN_STALL_SECONDS
+            seconds = settings.TURN_STALL_SECONDS * (STALL_TOOL_FACTOR if run.open_calls else 1)
             outcome = TurnOutcome(
                 "failed",
                 error=f"The engine stopped responding: nothing happened for {seconds:g} seconds, "
@@ -1950,7 +1958,9 @@ class ThreadRuntime:
             if run.gate is not None and run.gate.waiting:
                 run.touch()
                 continue
-            if loop.time() - run.last_activity < stall:
+            # Silence with a tool call open is a tool at work, so it gets longer.
+            allowed = stall * STALL_TOOL_FACTOR if run.open_calls else stall
+            if loop.time() - run.last_activity < allowed:
                 continue
             run.stalled = True
             logger.warning("turn stalled; stopping its engine", turn_id=run.turn_id, seconds=stall)

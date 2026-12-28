@@ -9,6 +9,7 @@
 ### Fixed
 
 - The notification bell no longer covers the close button of the Usage panel.
+- A turn is no longer stopped after 10 silent minutes while a command or other tool call is still running. It now gets up to an hour.
 
 ## 0.8.21 - 2026-12-27
 
