@@ -98,7 +98,7 @@ LIMITS = {
 EDITABLE = {
     "agent_id", "name", "prompt", "schedule_kind", "schedule_spec", "timezone",
     "run_limit_minutes", "approval_mode", "approval_timeout_minutes", "catch_up_minutes",
-    "retry_limit", "retry_delay_minutes", "quiet_reporting",
+    "retry_limit", "retry_delay_minutes", "quiet_reporting", "never_wait",
     "duration_minutes", "computer", "model_override", "effort_override",
     "same_conversation", "results_thread_id",
     "delivery_mode", "group_id", "overlap_policy", "run_on_startup", "max_runs",
@@ -598,6 +598,7 @@ async def create_routine(
         ),
         catch_up_minutes=_bounded("catch_up_minutes", data.get("catch_up_minutes", 60)),
         quiet_reporting=_quiet_setting(data.get("quiet_reporting", False)),
+        never_wait=bool(data.get("never_wait", False)),
         retry_limit=_bounded("retry_limit", data.get("retry_limit", 0)),
         retry_delay_minutes=_bounded("retry_delay_minutes", data.get("retry_delay_minutes", 5)),
         duration_minutes=_bounded("duration_minutes", data.get("duration_minutes", 30)),
@@ -688,6 +689,10 @@ async def update_routine(
     for field in LIMITS:
         if field in changes:
             setattr(routine, field, _bounded(field, changes[field]))
+    if "never_wait" in changes:
+        if not isinstance(changes["never_wait"], bool):
+            raise InvalidRoutine("Choose whether this routine waits for you.")
+        routine.never_wait = changes["never_wait"]
     if "quiet_reporting" in changes:
         routine.quiet_reporting = _quiet_setting(changes["quiet_reporting"])
     if "timezone" in changes:
@@ -810,6 +815,7 @@ async def duplicate_routine(
         "approval_timeout_minutes": src.approval_timeout_minutes,
         "catch_up_minutes": src.catch_up_minutes,
         "quiet_reporting": src.quiet_reporting,
+        "never_wait": src.never_wait,
         "retry_limit": src.retry_limit,
         "retry_delay_minutes": src.retry_delay_minutes,
         "duration_minutes": src.duration_minutes or 30,
@@ -1127,6 +1133,7 @@ async def import_document(
     data["paused"] = True
     # Imported task content cannot opt its owner into silent completion.
     data["quiet_reporting"] = False
+    data["never_wait"] = False
     if data.get("schedule_kind") == "once":
         # An imported one-off may be in the past; it would never run anyway.
         data["schedule_kind"], data["schedule_spec"] = "manual", {}
@@ -1696,7 +1703,9 @@ async def accept_app_event(
     try:
         if event.get("kind") == "status":
             return await _accept_status_event(db, event, owner_id)
-        return await _accept_mail_event(db, event, now, owner_id)
+        result = await _accept_mail_event(db, event, now, owner_id)
+        _wake_ticket_sync(result)
+        return result
     except Exception:
         await db.rollback()
         key = hashlib.sha256(f"{event.get('trigger_id')}:{event.get('event_id')}".encode()).hexdigest()
@@ -1709,6 +1718,16 @@ async def accept_app_event(
         logger.exception("a new-mail event kept failing and was dropped", route=route_id)
         await _drop_poison(db, event, now, owner_id)
         return {"outcome": "dropped_poison", "run_id": None}
+
+
+def _wake_ticket_sync(result: dict) -> None:
+    """A new-mail event for a support worker also refreshes its tickets (reads only, debounced, failure-safe)."""
+    try:
+        from app.services import support_auto
+        from app.services.thread_runtime import runtime
+        support_auto.on_mail_event(runtime, result.get("agent_id"), result.get("outcome"))
+    except Exception:  # noqa: BLE001  never let the ticket refresh break event handling
+        logger.exception("could not start the ticket refresh")
 
 
 async def _drop_poison(db: AsyncSession, event: dict, now: datetime, owner_id: str | None) -> None:
@@ -1735,8 +1754,10 @@ async def _find_trigger(db: AsyncSession, event: dict, owner_id: str | None) -> 
 async def _accept_mail_event(db: AsyncSession, event: dict, now: datetime, owner_id: str | None) -> dict:
     await begin_write(db)
 
+    seen: dict = {}
+
     def done(outcome: str, run_id: int | None = None) -> dict:
-        return {"outcome": outcome, "run_id": run_id}
+        return {"outcome": outcome, "run_id": run_id, "agent_id": seen.get("agent_id")}
 
     # 1. The trigger. An unknown or removed one has no row to count against: it is only dropped.
     trigger = await _find_trigger(db, event, owner_id)
@@ -1753,6 +1774,7 @@ async def _accept_mail_event(db: AsyncSession, event: dict, now: datetime, owner
         _count(day, "unrouted")
         await db.commit()
         return done("unrouted")
+    seen["agent_id"] = agent.id
     _count(day, "received")
     # 2. De-duplicate by the hash of the event id, remembered for a week. A dropped event is remembered too, so a
     # retry of it is a duplicate and not a second chance.
