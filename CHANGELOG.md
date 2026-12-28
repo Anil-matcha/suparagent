@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- A message sent while a local Claude agent is working now goes into the running turn, as with Codex, when the turn has tools and the Claude CLI is 2.1.282 or newer. Otherwise it is queued for the next turn.
+
+### Fixed
+
+- The notification bell no longer covers the close button of the Usage panel.
+
 ## 0.8.21 - 2026-12-27
 
 Desktop 0.8.21 lets MuAPI chat models, including its abliterated ones, use tools. Installed apps pick it up from Settings → App updates.

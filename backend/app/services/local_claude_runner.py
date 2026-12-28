@@ -526,6 +526,7 @@ def build_args(
     mcp_servers: dict | None = None,
     mcp_only: bool = False,
     coding: bool = False,
+    replay: bool = False,
 ) -> list[str]:
     # The prompt goes in on stdin, never on the command line. `resume` continues
     # the conversation that already holds `session_id`; otherwise the CLI is
@@ -560,6 +561,10 @@ def build_args(
         servers[COMPUTER_SERVER] = computer
     if servers:
         tools_args += ["--mcp-config", mcp_config(servers)]
+    if replay:
+        # Echoes each stdin message as a model call takes it in, so a message
+        # sent during the turn is not lost when the turn is about to end.
+        tools_args.append("--replay-user-messages")
     return [*common, "--output-format", "stream-json", *tools_args]
 
 
@@ -582,7 +587,7 @@ def computer_mcp_config(launch) -> str:
     return json.dumps({"mcpServers": {COMPUTER_SERVER: server}}, ensure_ascii=False)
 
 
-def user_message_line(prompt: str, images: list[dict] | None = None) -> str:
+def user_message_line(prompt: str, images: list[dict] | None = None, uuid: str | None = None) -> str:
     """The prompt as the one stream-json message a run starts with. With
     images, the content is a text block followed by one base64 image block per
     image (the Messages API content-block shape the CLI accepts on stdin)."""
@@ -599,10 +604,10 @@ def user_message_line(prompt: str, images: list[dict] | None = None) -> str:
             }
             for image in images
         ]
-    return json.dumps(
-        {"type": "user", "message": {"role": "user", "content": content}},
-        ensure_ascii=False,
-    )
+    message = {"type": "user", "message": {"role": "user", "content": content}}
+    if uuid:
+        message["uuid"] = uuid
+    return json.dumps(message, ensure_ascii=False)
 
 
 def _status_blocking() -> CliStatus:
@@ -666,6 +671,7 @@ def _run_blocking(
     mcp_only: bool = False,
     config_dir: Path | None = None,
     coding: bool = False,
+    replay: bool = False,
 ) -> RunOutput:
     if workspace is not None:
         from app.services.workspaces import require_workspace
@@ -684,6 +690,8 @@ def _run_blocking(
         extra["system_prompt"] = system_prompt
     if coding:
         extra["coding"] = True
+    if replay:
+        extra["replay"] = True
     if computer is not None:
         tools = True
         extra["computer"] = computer  # unset: build_args behaves as before
@@ -737,6 +745,7 @@ async def run_prompt(
     mcp_only: bool = False,
     config_dir: Path | None = None,
     coding: bool = False,
+    replay: bool = False,
 ) -> RunOutput:
     """Chat-only by default. Passing a `RunControl` runs with tools on: the CLI
     then asks over stdin/stdout before each tool call, and the caller answers
@@ -763,4 +772,5 @@ async def run_prompt(
         mcp_only,
         config_dir,
         coding,
+        replay,
     )
