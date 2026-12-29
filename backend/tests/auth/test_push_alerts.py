@@ -94,7 +94,8 @@ async def test_alerts_are_generic_sent_once_and_stop_on_revocation(app, factory)
         async with factory() as db:
             device = (await db.execute(select(PushDevice))).scalar_one()
             device.registered_at = datetime.now(UTC) - timedelta(seconds=1)
-            await db.execute(delete(Turn))
+            await db.execute(delete(Turn).where(
+                Turn.thread_id.in_(select(Thread.id).where(Thread.owner_id == OWNER))))
             await db.commit()
 
         done = await finished_turn(factory)
