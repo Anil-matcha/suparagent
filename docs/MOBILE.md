@@ -42,11 +42,18 @@ an Android emulator in Expo Go, not on iOS or a physical phone. See
   Markdown (headings, lists, tables, bold, italic, code, quotes, links). A wide table
   scrolls sideways so no column is cut off. There is no HTML, and only `http` and
   `https` links can be tapped; they open in your browser.
+- **Cards.** What the web app draws as a card shows on the phone too. A request to sign in, to connect an app
+  or to turn a setting on says what is needed and to do it on your computer. Check-backs, automatic continues,
+  delegated work, team notices and routine or skill changes show what happened. A page, chart or table an agent
+  made shows its title; open it on your computer. A proposed team change shows every field it would set, with
+  **Approve** and **Decline** on a phone paired with **Chat, files and agents**.
+- **Continue.** When the last answer stopped because the engine went quiet, ran out of time or hit its length
+  limit, **Continue** under it sends "Continue where you left off."
 - **Chat look.** A conversation's header shows the agent's picture, the title and the agent's
   name. Your messages are a neutral bubble and the agent's answers are plain text, as on the web.
   A round button appears over the corner while you are scrolled up from the newest message and
   takes you back to it. Every tappable control is at least 44 points.
-- **Look.** The colors, corner radii, typeface (Geist and Geist Mono) and agent colors are the web
+- **Look.** The colors, corner radii, typeface (Inter and Geist Mono) and agent colors are the web
   app's, in the light and dark looks. An agent is shown as a circle with its first letter on its own
   color, as on the web; a plain chat gets a chat glyph. A test reads the web stylesheet and fails when a
   phone color or radius differs from the web's.
@@ -97,7 +104,8 @@ an Android emulator in Expo Go, not on iOS or a physical phone. See
   session. If the phone cannot reach the server at that moment, it only forgets
   the token on the phone; revoke it in **Settings → Devices** on the web app.
 
-It does not do: push notifications (an approval reaches you only while the app is
+It does not do: sending a message while an answer is running, signing in to sites or connecting apps,
+cancelling a check-back, push notifications (an approval reaches you only while the app is
 open), deleting agents, engine, routine or settings management, exporting a room, or
 more than one server. "Always allow" rules are not offered; use the web app for those.
 
@@ -201,6 +209,7 @@ from a short folder path, or build on EAS, WSL, Linux or macOS. See `mobile/AGEN
 | Tables and search | Automated: Jest tests, lint, typecheck and a bundle export; the server's paged search with its own tests on SQLite. On an Android emulator in Expo Go against a throwaway backend with seeded data (no agent run): a seven-column table with long cells scrolls sideways to every column, wraps, keeps right alignment and inline code, and shows the text after it, also at 1.5x system font size; search for a word in 91 hits loaded five pages (offsets 0 to 80, each once), marked the matches, closed the keyboard on drag, and a result in the middle of a 14-turn conversation opened at that message. Not checked: a standalone build, a physical phone, iOS, a server with thousands of conversations. In that same Expo Go session the message box was still hidden under the full Gboard keyboard (see the keyboard note below). |
 | QR scanning and HTTPS | The Android emulator in Expo Go: scanning the QR code from the web app filled in the server and code and waited for Connect; pairing worked over HTTPS with a valid certificate, and a server with an untrusted certificate was refused. |
 | Agents, rooms and plain HTTP on the local network | Automated: Jest tests, lint, typecheck and a bundle export, and backend tests for the `manage` scope and its field guards. On an Android emulator in Expo Go against a throwaway backend (no agent run): pairing with `http://10.0.2.2:8000` (the "Not encrypted" note showed), a "Chat, files and agents" phone seeing Settings → Agents, creating an agent that asks first, duplicating it, archiving the copy and showing archived ones, editing a name and a title, and the discard prompt; creating a room with two agents, holding a member, editing the instructions and removing a member (the server confirmed each), the discard prompt on room settings, and deleting a room by typing its name. Over real HTTP with a `manage` token the server refused a workspace folder, Accept edits and the lead role, refused deleting an agent and importing, and accepted a Plan only agent. |
+| Cards, team changes, Continue and the Inter typeface (0.5.0) | Automated only: Jest tests, lint, typecheck and a bundle export. Event fields were taken from the web app's readers; not run against a server, device or emulator. |
 | CI | The `mobile` job (install, lint, typecheck, tests, bundle export) passed on GitHub Actions on Linux. |
 
 Partly checked: the Android keyboard. A Galaxy S23 Ultra report showed the

@@ -159,6 +159,19 @@ export function useThread(threadId: number | null) {
     [api, threadId],
   );
 
+  const decideTeamSetup = useCallback(
+    async (requestId: string, version: number, decision: 'approve' | 'decline'): Promise<string | null> => {
+      if (!api) return 'Could not reach your server.';
+      try {
+        await api.decideTeamSetup(requestId, version, decision);
+        return null;
+      } catch (err) {
+        return describeApiError(err);
+      }
+    },
+    [api],
+  );
+
   const updateModel = useCallback(
     async (options: { model?: string | null; effort?: string | null }): Promise<boolean> => {
       if (!api || !threadId) return false;
@@ -190,6 +203,7 @@ export function useThread(threadId: number | null) {
     attachmentSource,
     stop,
     answerApproval,
+    decideTeamSetup,
     updateModel,
   };
 }

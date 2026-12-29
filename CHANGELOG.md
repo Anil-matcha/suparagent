@@ -4,6 +4,7 @@
 
 ### Added
 
+- Phone app 0.5.0: cards for sign-in, app connection and setting requests, check-backs, automatic continues, pages, data results, team changes and notices, in place of "An update this version of the app cannot show". A phone paired with Chat, files and agents can approve or decline a proposed team change, a stopped answer offers Continue, and the app uses Inter like the web app. Checked by automated tests only, not on a device.
 - A message sent while a local Claude agent is working now goes into the running turn, as with Codex, when the turn has tools and the Claude CLI is 2.1.282 or newer. Otherwise it is queued for the next turn.
 
 ### Fixed

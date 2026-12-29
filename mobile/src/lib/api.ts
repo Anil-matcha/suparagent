@@ -217,6 +217,9 @@ export function createApi(session: Session, options: { onRevoked?: () => void; o
     // Held: the member is skipped until resumed.
     holdRoomMember: (id: number, agentId: number, held: boolean) => request<unknown>('PATCH', `/rooms/${id}/members/${agentId}`, { held }),
     markRoomRead: (id: number, seq: number) => request<{ seq: number }>('POST', `/rooms/${id}/read`, { seq }),
+    // Needs a phone paired with "Chat, files and agents". `version` is the one the person read: a plan revised since is refused.
+    decideTeamSetup: (requestId: string, version: number, decision: 'approve' | 'decline') =>
+      request<unknown>('POST', `/team/setup/${encodeURIComponent(requestId)}/${decision}`, { version }),
     // Without saying which thread each belongs to; see `loadRoomApprovals`.
     listRoomApprovals: (id: number) => request<ApprovalRow[]>('GET', `/rooms/${id}/approvals`),
     listThreadApprovals: (id: number) => request<ApprovalRow[]>('GET', `/threads/${id}/approvals?status=pending`),

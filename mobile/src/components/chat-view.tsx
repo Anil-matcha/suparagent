@@ -13,7 +13,8 @@ import { ModelEffortModal, type ModelSelection } from '@/components/model-effort
 import { Text } from '@/components/text';
 import { DateDivider, TranscriptRow, type Row } from '@/components/transcript-row';
 import { WelcomeCard } from '@/components/welcome-card';
-import { agentName, type Agent } from '@/lib/agents';
+import { agentName, canManageAgents, type Agent } from '@/lib/agents';
+import { useAuth } from '@/lib/auth-context';
 import type { Attachment } from '@/lib/attachments';
 import { type Engine, modelLabel } from '@/lib/engines';
 import {
@@ -27,7 +28,7 @@ import {
 } from '@/lib/reactions';
 import { findDateDividerItemKeys, formatDateDivider } from '@/lib/relative-time';
 import { rowKeyForSeq } from '@/lib/search';
-import { pendingApprovals } from '@/lib/transcript';
+import { CONTINUE_TEXT, continuableKey, pendingApprovals } from '@/lib/transcript';
 import { useApi } from '@/lib/use-api';
 import { useThread } from '@/lib/use-thread';
 import { radius, touch, useStyles, useTheme, type Palette } from '@/lib/theme';
@@ -44,6 +45,8 @@ export function ChatView({ threadId = null, seq }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const api = useApi();
+  const { state: auth } = useAuth();
+  const mayManage = auth.status === 'paired' && canManageAgents(auth.scopes);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -77,6 +80,7 @@ export function ChatView({ threadId = null, seq }: Props) {
     attachmentSource,
     stop,
     answerApproval,
+    decideTeamSetup,
     updateModel,
   } = useThread(isDraft ? null : threadId);
 
@@ -194,6 +198,7 @@ export function ChatView({ threadId = null, seq }: Props) {
     : transcript.typing
       ? [...transcript.items, { kind: 'typing', key: 'typing', text: transcript.typing }]
       : transcript.items;
+  const continueKey = isDraft ? null : continuableKey(transcript);
   const dividerKeys = findDateDividerItemKeys(rows);
 
   const targetIndex = targetKey ? rows.findIndex((row) => row.key === targetKey) : -1;
@@ -330,6 +335,8 @@ export function ChatView({ threadId = null, seq }: Props) {
                     reaction={reactions[item.key] ?? null}
                     onReact={canReply ? (r) => void handleReact(item.key, r) : undefined}
                     disabled={running || sendingReaction}
+                    onContinue={item.key === continueKey ? () => void send(CONTINUE_TEXT) : undefined}
+                    onDecideTeam={mayManage ? decideTeamSetup : undefined}
                   />
                 </View>
               );
