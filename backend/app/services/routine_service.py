@@ -143,6 +143,10 @@ class SpentSchedule(InvalidRoutine):
         super().__init__(message, code)
 
 
+class RoutineNeedsAdmin(Exception):
+    """The routine acts without asking (uninterrupted access or app grants), so only admin may start it."""
+
+
 class RoutineBusy(Exception):
     """A run of this routine is already queued, running or waiting for input."""
 
@@ -964,10 +968,13 @@ async def run_now(
     override_prompt: str | None = None,
     now: datetime | None = None,
     commit: bool = True,
+    asks_first_only: bool = False,
 ) -> RoutineRun:
     now = now or utcnow()
     await begin_write(db)
     routine = await get_routine(db, owner_id, routine_id, lock=True)
+    if asks_first_only and (routine.uninterrupted_access or routine.connected_app_grants):
+        raise RoutineNeedsAdmin(routine_id)
     if await _has_active_run(db, routine.id):
         if (routine.overlap_policy or "skip") != "queue" or await _count_active(db, routine.id, "manual") >= 2:
             raise RoutineBusy(routine_id)

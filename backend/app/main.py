@@ -22,6 +22,7 @@ from app.routers.environment import well_known_router as environment_well_known_
 from app.routers.mcp_oauth import well_known_router as mcp_oauth_well_known_router
 from app.routers.composio_hooks import router as composio_hooks_router
 from app.routers.hooks import router as hooks_router
+from app.services import push_alerts
 from app.services import routine_service, schedule_service, task_execution_service
 from app.services.thread_runtime import runtime as thread_runtime
 from app.services.box_operations import BoatNotConfigured
@@ -144,6 +145,8 @@ async def _serving(app: FastAPI):
         # The Needs you card: refreshed once a minute, started only for something
         # that needs the person (app/team/needs_you.py).
         asyncio.create_task(run_every(60, per_tenant(_desktop_account_job(_needs_you_tick)))),
+        # Push alerts to phones that asked for them; does nothing until one registers.
+        asyncio.create_task(run_every(push_alerts.INTERVAL_SECONDS, per_tenant(_desktop_account_job(_push_tick)))),
         # Optional: keep the prompt cache of recently used chats warm (off by default).
         asyncio.create_task(run_every(60, per_tenant(_desktop_account_job(_keep_warm_tick)))),
         # Local routines: due occurrences, starts, approvals, run limits, endings.
@@ -209,6 +212,13 @@ async def _serving(app: FastAPI):
     if guard.held:
         await for_each(routine_service.scheduler.shutdown)
     await guard.release()
+
+
+async def _push_tick() -> None:
+    from app.db.session import AsyncSessionLocal
+    from app.services.thread_runtime import runtime
+
+    await push_alerts.run_check(AsyncSessionLocal, runtime.owner_id)
 
 
 async def _needs_you_tick() -> None:

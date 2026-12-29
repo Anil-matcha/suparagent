@@ -42,6 +42,7 @@ from app.routers.workspace_backup import router as workspace_backup_router
 from app.routers.environment import router as environment_router
 from app.routers.images import router as images_router
 from app.routers.speech import router as speech_router
+from app.routers.push import router as push_router
 from app.routers.usage import router as usage_router
 from app.routers.history_export import router as history_export_router
 from app.routers.profile import router as profile_router
@@ -59,6 +60,7 @@ def health():
 
 
 router.include_router(auth_router)
+router.include_router(push_router)
 router.include_router(people_join_router)
 router.include_router(people_router)
 router.include_router(sandbox_router)

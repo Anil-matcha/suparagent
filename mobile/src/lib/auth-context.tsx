@@ -6,6 +6,7 @@ import { deviceLabel } from './device-label';
 import { createHostedApi, HOSTED_ORIGIN, HostedError, type Platform as HostedPlatform, type Workspace } from './hosted';
 import { clearHostedAccount, installId, loadHostedAccount, saveHostedAccount } from './hosted-credentials';
 import { connectWorkspace, recoverWorkspaceToken } from './hosted-flow';
+import { clearStored } from './local-store';
 import { pairDevice, readSession, signOutOnServer } from './pairing-api';
 import { normalizeServerUrl } from './server-url';
 
@@ -77,6 +78,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const recovering = useRef(false);
   const lastRecovery = useRef(0);
   const hosted = useMemo(() => createHostedApi(), []);
+
+  // Saved conversations and unsent messages go with the sign-in, however it ended.
+  useEffect(() => {
+    if (state.status === 'unpaired') clearStored();
+  }, [state.status]);
 
   useEffect(() => {
     let cancelled = false;

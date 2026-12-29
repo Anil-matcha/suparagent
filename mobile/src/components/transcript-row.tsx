@@ -7,6 +7,7 @@ import { Text } from '@/components/text';
 import { Markdown } from '@/components/markdown';
 import type { Attachment } from '@/lib/attachments';
 import type { ReactionKind } from '@/lib/reactions';
+import { toggleReading, useReading } from '@/lib/read-aloud';
 import { formatMessageTime } from '@/lib/relative-time';
 import type { TranscriptItem } from '@/lib/transcript';
 import { radius, touch, useStyles, useTheme, type Palette } from '@/lib/theme';
@@ -144,6 +145,22 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
   );
 }
 
+function ReadButton({ id, text }: { id: string; text: string }) {
+  const styles = useStyles(createStyles);
+  const theme = useTheme();
+  const reading = useReading(id);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={reading ? 'Stop reading' : 'Read aloud'}
+      hitSlop={8}
+      onPress={() => toggleReading(id, text)}
+      style={styles.actionButton}>
+      <Feather name={reading ? 'square' : 'volume-2'} size={13} color={reading ? theme.accentText : theme.muted} />
+    </Pressable>
+  );
+}
+
 export function TranscriptRow({ row, attachmentSource, reaction = null, onReact, disabled = false, onContinue, onDecideTeam }: Props) {
   const styles = useStyles(createStyles);
   const theme = useTheme();
@@ -177,6 +194,7 @@ export function TranscriptRow({ row, attachmentSource, reaction = null, onReact,
           {row.text ? (
             <View style={styles.assistantFooter}>
               <CopyButton text={row.text} label="Copy response" />
+              <ReadButton id={`${row.key}:${row.ts ?? ''}`} text={row.text} />
               {showReactions ? (
                 <View style={styles.reactionsRow}>
                   <Pressable

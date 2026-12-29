@@ -4,6 +4,11 @@
 
 ### Added
 
+- Phone app: write the next message while an answer runs and it is sent when the answer ends; read recent conversations while the server is unreachable. A message whose delivery is uncertain is never re-sent by itself. Checked by automated tests only, not on a device.
+- A phone paired with Chat, files and agents can list routines, see recent runs and run one now. It cannot create or edit them, change what a run is given, or start a routine that acts without asking. Phones already paired with that access get this without pairing again.
+- Phone app: dictate a message (transcribed by your own server after you agree to the provider, nothing stored) and read an answer aloud. Needs a server with this change and an app build with microphone permission. Checked by automated tests only, not on a device.
+- Phone app: share text, links, images and text files from other apps into a conversation you choose, sent only when you tap Send; and an optional app lock using the phone's biometrics or passcode. Both need a new app build. Checked by automated tests only, not on a device.
+- Phone app: optional alerts when an agent waits for your approval, finishes or fails, turned on per phone in Settings. Your server sends them through Expo's push service with no conversation text. Needs an installed build tied to an Expo project; EAS build profiles are in `mobile/eas.json`.
 - Phone app 0.5.0: cards for sign-in, app connection and setting requests, check-backs, automatic continues, pages, data results, team changes and notices, in place of "An update this version of the app cannot show". A phone paired with Chat, files and agents can approve or decline a proposed team change, a stopped answer offers Continue, and the app uses Inter like the web app. Checked by automated tests only, not on a device.
 - A message sent while a local Claude agent is working now goes into the running turn, as with Codex, when the turn has tools and the Claude CLI is 2.1.282 or newer. Otherwise it is queued for the next turn.
 

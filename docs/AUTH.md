@@ -40,7 +40,11 @@ bearer header, so a token copied out of one cannot be replayed as the other.
   The server also refuses, for any device without `admin`,
   an agent's workspace folder, the "Accept edits" approval mode (a device may choose "Ask first" or
   "Plan only", or move an agent to either), connected apps and the team lead role, with `403
-  field_requires_admin`. A duplicate made by such a device gets its own folder and "Ask first" in place
+  field_requires_admin`. It also lists routines, reads a routine's recent runs and runs one now
+  (`GET /routines`, `GET /routines/{id}/runs`, `POST /routines/{id}/run`), without creating or editing them. A run
+  takes no input from such a device, its prompt and trigger payload are not returned, a routine with uninterrupted
+  access or connected app grants is refused (`403 routine_requires_admin`), and a member is refused all three.
+  A duplicate made by such a device gets its own folder and "Ask first" in place
   of "Accept edits". Import, export, notes, skills, computers and team routes stay admin-only.
 - `mcp` / `mcp_write`: outward MCP gateway (`POST /api/v1/mcp`, see `docs/MCP_SERVER.md`).
   `mcp` grants read-only access to agents, threads, search and waiting; `mcp_write` adds creating/sending/stopping turns.
@@ -373,6 +377,7 @@ All under `/api/v1`.
 | `POST /auth/login` | public | passphrase → session cookie |
 | `POST /auth/logout` | public | revoke the presented cookie or bearer |
 | `GET /auth/session` | chat | who am I, scopes, `user_id`, `csrf_token` |
+| `GET`, `PUT`, `DELETE /push/device` | chat, paired device only | this phone's push alerts ([phone app](MOBILE.md#alerts)) |
 | `POST /auth/pairing-codes` | admin | open a one-time code |
 | `POST /auth/pair` | public | code → cookie session or bearer token |
 | `GET /auth/devices` | admin | list sessions and devices |
