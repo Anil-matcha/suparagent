@@ -253,6 +253,16 @@ async def test_webhook_payload_filter_matches_json_booleans(api, agents, stop_we
     assert closed.status_code == 202
     assert closed.json()["run_id"] is None
 
+    # A filter saved as "True" (how str() spells it) still matches.
+    patched = await api.patch(f"/api/v1/routines/{r['id']}", json={"webhook_payload_filter": {"pull_request.merged": "True"}})
+    assert patched.status_code == 200
+    again = await api.post(
+        f"/hooks/{r['id']}",
+        headers={"Authorization": f"Bearer {secret}"},
+        json={"action": "closed", "pull_request": {"merged": True}},
+    )
+    assert isinstance(again.json()["run_id"], int)
+
 
 async def test_calendar_calls_crud_room_and_calendar_projection(api, agents):
     a1, a2 = agents
