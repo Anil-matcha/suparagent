@@ -132,6 +132,26 @@ def test_latest_due_collapses_a_backlog():
     assert latest == NOW and passed == 8
 
 
+def test_latest_due_keeps_an_interval_inside_its_window_and_end_date():
+    windowed = s.normalize(
+        "interval",
+        {"every_minutes": 30, "anchor": "2026-10-19T09:00:00Z", "window": {"start": "09:00", "end": "17:00"}},
+        "UTC",
+        now=NOW,
+    )
+    first = datetime(2026, 10, 19, 17, 0, tzinfo=UTC)  # the last run of the day's window
+    latest, passed = s.latest_due("interval", windowed, "UTC", first, datetime(2026, 10, 19, 18, 20, tzinfo=UTC))
+    assert latest == first and passed == 0  # 17:30 and 18:00 are outside the window
+    ending = s.normalize(
+        "interval",
+        {"every_minutes": 60, "anchor": "2026-10-19T09:00:00Z", "ends_at": "2026-10-19T17:00:00Z"},
+        "UTC",
+        now=NOW,
+    )
+    latest, passed = s.latest_due("interval", ending, "UTC", first, datetime(2026, 10, 19, 18, 10, tzinfo=UTC))
+    assert latest == first and passed == 0  # 18:00 is after the end date
+
+
 @pytest.mark.parametrize(
     "expression, text",
     [
