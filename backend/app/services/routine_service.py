@@ -1321,6 +1321,13 @@ def _json_path_value(obj: object, path: str) -> object:
     return cur
 
 
+def _payload_filter_text(value: object) -> str:
+    """A payload value as the filter editor writes it: JSON booleans are `true`/`false`."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def _webhook_matches_filters(
     routine: Routine,
     payload: str,
@@ -1347,7 +1354,7 @@ def _webhook_matches_filters(
             return False, inferred_event, "Ignored: payload filter requires a JSON object body."
         for key, expected in filt.items():
             actual = _json_path_value(parsed, key)
-            if actual is None or str(actual) != str(expected):
+            if actual is None or _payload_filter_text(actual) != str(expected):
                 return False, inferred_event, f"Ignored: payload filter mismatch on {key!r}."
     return True, inferred_event, None
 
