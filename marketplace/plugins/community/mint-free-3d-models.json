@@ -1,0 +1,15 @@
+{
+  "slug": "mint-free-3d-models",
+  "name": "Mint Free 3D Models",
+  "version": "1.0.0",
+  "summary": "Hosted read-only MCP server that finds free CC0 3D models (GLB) by name: more than 700 models that people made or scanned, by Poly Haven, Kenney, Quaternius and the Smithsonian Institution. Each result gives the maker, style, size in meters, triangle count, license, a preview picture and a direct download link. No account or key needed.",
+  "publisher": "Mint",
+  "source_repo": "https://github.com/mintdotgg/threejs-game-kit",
+  "endpoint": "https://mcp.mint.gg/mcp/library",
+  "auth_mode": "none",
+  "privacy_url": "https://docs.mint.gg/privacy",
+  "terms_url": "https://docs.mint.gg/terms-of-service",
+  "license": "CC0-1.0 (models); proprietary hosted service",
+  "setup_instructions": "Connect this listing as it is. The endpoint needs no account, API key or bearer token. It has two read-only tools. Grant search_free_3d_models to agents that build web pages, games or 3D scenes; it takes one or two plain words for one object, such as pine tree or street lamp, and an optional style (realistic or low-poly). Grant show_free_3d_model as well if agents should look up one model's size, source page and file link. The search words and model names are sent to Mint. Mint's AI 3D model generator, which uses paid Credits, is a separate server and is not part of this listing.",
+  "test_instructions": "Grant search_free_3d_models to an agent and ask it to search for street lamp. A successful call returns match named, the CC0 1.0 license and models such as Cast Iron Street Lamp by Josh Dean (Poly Haven), each with a glbUrl. Nothing is charged or changed."
+}
