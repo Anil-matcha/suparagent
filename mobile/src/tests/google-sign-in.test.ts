@@ -1,8 +1,10 @@
 import { redirectSystemPath } from '@/app/+native-intent';
-import { askGoogle, GOOGLE_RETURN } from '@/lib/google-sign-in';
+import { askGoogle, GOOGLE_RETURN, googleAvailable } from '@/lib/google-sign-in';
 import { createHostedApi } from '@/lib/hosted';
 
 const mockOpen = jest.fn();
+let mockExpoGo = false;
+jest.mock('expo', () => ({ ...jest.requireActual('expo'), isRunningInExpoGo: () => mockExpoGo }));
 jest.mock('expo-web-browser', () => ({ openAuthSessionAsync: (url: string, back: string) => mockOpen(url, back) }));
 jest.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
@@ -49,4 +51,11 @@ it('keeps the answer link away from the router', () => {
   expect(redirectSystemPath({ path: '/hosted-auth?grant=a', initial: false })).toBe('');
   expect(redirectSystemPath({ path: `${GOOGLE_RETURN}?grant=a`, initial: true })).toBe('/hosted');
   expect(redirectSystemPath({ path: '/thread/3', initial: false })).toBe('/thread/3');
+});
+
+it('is off in Expo Go, which cannot receive the answer', () => {
+  mockExpoGo = true;
+  expect(googleAvailable()).toBe(false);
+  mockExpoGo = false;
+  expect(googleAvailable()).toBe(true);
 });

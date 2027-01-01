@@ -2,7 +2,7 @@
 // service, which sends a one-time grant back to this app's own link. The grant is useless without the secret
 // made here, which never leaves the phone until the exchange.
 
-import Constants from 'expo-constants';
+import { isRunningInExpoGo } from 'expo';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -12,7 +12,7 @@ export const GOOGLE_RETURN = 'suparagent://hosted-auth';
 
 /** Expo Go does not own the `suparagent://` link, so the browser could never come back to it. */
 export function googleAvailable(): boolean {
-  return Constants.executionEnvironment !== 'storeClient';
+  return !isRunningInExpoGo();
 }
 
 async function secret(bytes: number): Promise<string> {
