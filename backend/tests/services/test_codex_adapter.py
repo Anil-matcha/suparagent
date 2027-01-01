@@ -468,7 +468,7 @@ async def test_probe_without_codex(monkeypatch):
 
 
 def test_unwrap_windows_npm_codex_shim(monkeypatch, tmp_path):
-    monkeypatch.setattr(codex_adapter.os, "name", "nt")
+    monkeypatch.setattr(codex_adapter, "_is_windows", lambda: True)
     monkeypatch.setattr(codex_adapter.platform, "machine", lambda: "AMD64")
 
     npm_dir = tmp_path / "npm"

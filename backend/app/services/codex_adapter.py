@@ -161,9 +161,13 @@ _WINDOWS_PLATFORM_PKG = {
 }
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
 def _unwrap_windows_codex(exe: Path) -> Path:
     """Resolve an npm `.cmd`/`.ps1` Codex shim directly to the native `codex.exe` binary."""
-    if os.name != "nt" or exe.suffix.lower() not in (".cmd", ".ps1"):
+    if not _is_windows() or exe.suffix.lower() not in (".cmd", ".ps1"):
         return exe
     try:
         head = exe.read_bytes()[:8192].decode("utf-8", errors="ignore")
@@ -172,7 +176,8 @@ def _unwrap_windows_codex(exe: Path) -> Path:
     match = _NPM_SHIM_ENTRY_RE.search(head)
     if not match:
         return exe
-    entry = (exe.parent / match.group(1)).resolve()
+    relative_entry = match.group(1).replace("\\", "/")
+    entry = (exe.parent / relative_entry).resolve()
     codex_root = entry.parent.parent
     if codex_root.name != "codex" or codex_root.parent.name != "@openai":
         return exe
@@ -213,7 +218,7 @@ def resolve_codex_executable() -> Path | None:
                 return _unwrap_windows_codex(managed)
     except Exception:
         pass
-    found = shutil.which("codex.cmd") if os.name == "nt" else None
+    found = shutil.which("codex.cmd") if _is_windows() else None
     found = found or shutil.which("codex")
     return _unwrap_windows_codex(Path(found)) if found else None
 
