@@ -269,7 +269,7 @@ export function describeAvailability(availability: Availability): { title: strin
     case 'usage_limit':
       return { title: 'This month’s hours are used up', detail: 'Your workspace is stopped until your plan renews or you change plans on suparagent.ai.' };
     case 'needs_provider':
-      return { title: 'Your workspace needs a provider', detail: 'Connect a sandbox provider on suparagent.ai, then come back.' };
+      return { title: 'Your workspace needs a provider', detail: 'Add your Boat or Muapi key on suparagent.ai, or choose a hosted plan, then come back.' };
     default:
       return { title: 'Your workspace has a problem', detail: 'Something went wrong starting it. Try again in a moment.' };
   }

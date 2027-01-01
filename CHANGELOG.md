@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Phone app: a free account with its own Boat or Muapi key can use its hosted workspace, as on the web. A paid plan is no longer required to sign in.
+
 ### Added
 
 - Phone app: Continue with Google on the hosted workspace sign-in. Needs an installed build and a hosted service that has phone sign-in, which is not deployed yet. Checked by automated tests only.

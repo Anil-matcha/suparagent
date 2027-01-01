@@ -76,7 +76,7 @@ describe('HostedSignIn', () => {
     await fireEvent.changeText(screen.getByPlaceholderText('you@example.com'), 'not an email');
     expect(screen.getByText('Enter the email address of your account.')).toBeTruthy();
     expect(mockStartEmail).not.toHaveBeenCalled();
-    expect(screen.getByText(/paid plan/)).toBeTruthy();
+    expect(screen.getByText(/your own Boat or Muapi key/)).toBeTruthy();
     expect(screen.getByText(/not copied/)).toBeTruthy();
   });
 

@@ -97,7 +97,8 @@ export default function HostedSignIn() {
       }
     } catch (caught) {
       fail(caught);
-      if (alive.current) setStep(caught instanceof HostedError && caught.code === 'session_invalid' ? 'email' : back);
+      // A code the service has already accepted is spent: never leave the person retrying it.
+      if (alive.current) setStep(caught instanceof HostedError && (caught.code === 'session_invalid' || caught.code === 'no_eligible_workspace') ? 'email' : back);
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -177,7 +178,7 @@ export default function HostedSignIn() {
               <Text style={styles.secondaryText}>Continue with Google</Text>
             </Pressable>
             {googleAvailable() ? null : <Text style={styles.help}>Google sign-in needs the installed app, not Expo Go.</Text>}
-            <Text style={styles.help}>Hosted workspaces need a paid plan. Your computer’s own agents and conversations are not copied; the hosted workspace has its own.</Text>
+            <Text style={styles.help}>A free account runs its workspace on your own Boat or Muapi key; a paid plan includes the computer. Your computer’s own agents and conversations are not copied; the hosted workspace has its own.</Text>
           </>
         ) : null}
 
@@ -225,8 +226,8 @@ export default function HostedSignIn() {
               <Text style={styles.primaryText}>{workspace && isBlocked(workspace.availability) ? 'Check again' : 'Continue'}</Text>
             </Pressable>
             {workspace && isBlocked(workspace.availability) ? (
-              <Pressable accessibilityRole="link" style={styles.secondary} onPress={() => void Linking.openURL(`${HOSTED_ORIGIN}/account/billing`)}>
-                <Text style={styles.secondaryText}>Open plan and billing</Text>
+              <Pressable accessibilityRole="link" style={styles.secondary} onPress={() => void Linking.openURL(`${HOSTED_ORIGIN}/account/${workspace.availability === 'needs_provider' ? 'provider' : 'billing'}`)}>
+                <Text style={styles.secondaryText}>{workspace.availability === 'needs_provider' ? 'Add your key' : 'Open plan and billing'}</Text>
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => void another()}>
