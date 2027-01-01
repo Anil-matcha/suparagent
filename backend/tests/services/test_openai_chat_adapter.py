@@ -16,6 +16,7 @@ from app.db.models.user_credential import UserCredential
 from app.services import agent_store, engine_config, local_claude_runner
 from app.services.openai_chat_adapter import (
     InvalidConfig,
+    MiniMaxAdapter,
     OpenAIChatAdapter,
     chat_messages,
     check_base_url,
@@ -26,6 +27,41 @@ from tests.services.thread_harness import cleanup, events_of, finished, owner, s
 
 KEY = "sk-SECRET-1234567890abcdef"
 BASE = "http://llm.test/v1"
+
+
+@pytest.mark.parametrize("host", ["api.minimax.io", "api.minimaxi.com"])
+async def test_minimax_m4_is_selectable_and_reaches_chat_completions(host):
+    def handle(request):
+        assert request.url.host == host
+        if request.method == "GET":
+            assert request.url.path == "/v1/models"
+            return httpx.Response(404)
+        assert request.url.path == "/v1/chat/completions"
+        assert json.loads(request.content)["model"] == "MiniMax-M4"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
+
+    adapter = MiniMaxAdapter(transport=httpx.MockTransport(handle))
+    adapter.config = adapter.validate_config({"base_url": f"https://{host}/v1", "api_key": "key", "model": "MiniMax-M4"}, None)
+    result = await adapter.probe()
+    assert result.ready
+    assert [(m.id, m.default) for m in result.models] == [
+        ("MiniMax-M3.1-Flash", False), ("MiniMax-M3", False), ("MiniMax-M4", True),
+    ]
+    assert await adapter.generate_text("hi") == "hello"
+
+
+def test_minimax_preset_validates_regional_endpoints_and_models():
+    adapter = MiniMaxAdapter()
+    config = adapter.validate_config({"base_url": "https://api.minimax.io/v1", "api_key": "key"}, None)
+    assert config["base_url"] == "https://api.minimax.io/v1"
+    assert config["model"] == "MiniMax-M3.1-Flash"
+    assert config["context_tokens"] == 1_000_000
+    china = adapter.validate_config({"base_url": "https://api.minimaxi.com/v1", "api_key": "key", "model": "MiniMax-M3"}, None)
+    assert china["base_url"] == "https://api.minimaxi.com/v1" and china["model"] == "MiniMax-M3"
+    with pytest.raises(InvalidConfig):
+        adapter.validate_config({"base_url": "https://api.example.test/v1", "api_key": "key"}, None)
+    with pytest.raises(InvalidConfig):
+        adapter.validate_config({"base_url": "https://api.minimax.io/v1", "api_key": "key", "model": "other"}, None)
 
 
 def sse(*chunks, done=True) -> bytes:
