@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+## 0.8.22 - 2027-01-01
+
+Desktop 0.8.22 lets the phone app pair with the desktop app. Installed apps pick it up from Settings → App updates. The phone app is still run or built from source.
+
 ### Added
 
+- Phone access in Settings → Account & privacy → Devices, off by default: pair the phone app with the desktop app over your own network, with no server of your own. A paired phone never gets full access. Tried with one Android phone on Wi-Fi.
+- Phone access can keep the computer awake, and offer an encrypted address through your own Tailscale (not yet tried with Tailscale). The phone app can search its Wi-Fi for the computer (automated tests only).
+- A switch for reaching the desktop through the Suparagent relay is shown but does not connect yet: the relay service is not live.
 - Phone app: write the next message while an answer runs and it is sent when the answer ends; read recent conversations while the server is unreachable. A message whose delivery is uncertain is never re-sent by itself. Checked by automated tests only, not on a device.
 - A phone paired with Chat, files and agents can list routines, see recent runs and run one now. It cannot create or edit them, change what a run is given, or start a routine that acts without asking. Phones already paired with that access get this without pairing again.
 - Phone app: dictate a message (transcribed by your own server after you agree to the provider, nothing stored) and read an answer aloud. Needs a server with this change and an app build with microphone permission. Checked by automated tests only, not on a device.
