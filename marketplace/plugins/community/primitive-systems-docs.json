@@ -1,0 +1,15 @@
+{
+  "slug": "primitive-systems-docs",
+  "name": "Primitive Systems Docs",
+  "version": "1.0.1",
+  "summary": "Check how much a retry adds to the cost of a background job before you run it. Look up TypeScript runtime limits and Next.js CSV export examples. The tools are read-only and require no Primitive account or API key.",
+  "publisher": "Primitive Systems (Agentic Commerce Inc.)",
+  "source_repo": "https://github.com/primitivesystemsdev/examples",
+  "endpoint": "https://primitivesystems.dev/mcp",
+  "auth_mode": "none",
+  "privacy_url": "https://primitivesystems.dev/privacy",
+  "terms_url": "https://primitivesystems.dev/terms",
+  "license": "MIT for listed first-party examples only. Hosted service under site terms.",
+  "setup_instructions": "Connect without credentials. For the example below, grant one agent access to estimate_job only. Review the arguments before approving the call. Primitive Systems receives the tool inputs, so use sample timings and public questions. Leave out secrets, customer data and job payloads. The server cannot submit jobs or access your account.",
+  "test_instructions": "Ask what a 600-second CSV export would cost if the first attempt timed out and the second finished in 20 seconds. Approve a single estimate_job call with {\"timeoutSeconds\":600,\"maxAttempts\":2,\"attemptSeconds\":[600,20],\"runs\":1}. The retry counts for at least 60 seconds. Expect 660 billed seconds, currently $0.066 before credits and tax, and a maximum hold of $0.132. The estimate itself reserves no funds. Remove the grant when done."
+}
