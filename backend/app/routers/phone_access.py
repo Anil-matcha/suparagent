@@ -21,10 +21,13 @@ class PhoneAccessState(BaseModel):
     enabled: bool
     keep_awake: bool
     remote: bool
+    relay: bool
     url: str | None
     error: str | None
     remote_url: str | None
     remote_error: str | None
+    relay_url: str | None
+    relay_error: str | None
 
 
 class PhoneAccessBody(BaseModel):
@@ -32,6 +35,7 @@ class PhoneAccessBody(BaseModel):
     enabled: bool | None = None
     keep_awake: bool | None = None
     remote: bool | None = None
+    relay: bool | None = None
 
 
 @router.get("", response_model=PhoneAccessState)

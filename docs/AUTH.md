@@ -333,13 +333,17 @@ The listener (`backend/app/desktop/phone_access.py`) is narrower than a self-hos
 - `Host` must be the numeric address and port (DNS rebinding), and a page from another origin is refused.
 - The app account must still be signed in on the desktop.
 
-Two extras are separate switches, both off by default:
+Extras are separate switches, all off by default:
 
 - **Keep this computer awake** stops idle sleep while phone access is on (`caffeinate`, `systemd-inhibit` or the
   Windows execution state). It ends with the app, and does not stop sleep from closing a laptop lid.
 - **Use it away from home with Tailscale** asks the installed Tailscale to serve `https://<computer>.<tailnet>.ts.net:47821`
   (`tailscale serve`, never Funnel) to a second listener on `127.0.0.1:47822` with the same rules. The tailnet needs
   HTTPS certificates turned on. Turning it off, or quitting the app, removes only that port's serve entry.
+- **Use it from anywhere through the Suparagent relay** connects outwards to the account service, which gives an HTTPS
+  address and passes each phone request down to the desktop (`app/desktop/relay_access.py`), where it goes through the
+  same gate and needs the same paired token. The relay ends TLS, so it can read messages, files and the token in
+  transit. It needs the hosted service to offer it; it is not deployed yet.
 
 The phone app can also search its own Wi-Fi for the desktop app: it asks each address the public status question and
 sends nothing else. An answer is only a suggestion, so check the address; scanning the QR code avoids the question.

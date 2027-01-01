@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.auth import store
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
-from app.desktop import account, launch_auth, phone_access, profile
+from app.desktop import account, launch_auth, phone_access, profile, relay_access
 from app.desktop.tailscale import TailscaleError
 from app.main import app
 from tests.desktop.test_launch_auth import HEADERS, KEY, ROUTES, TOKEN
@@ -62,7 +62,7 @@ async def test_off_until_turned_on_and_remembered(desktop, tmp_path):
     port = free_port()
     access = phone_access.PhoneAccess(app, tmp_path, port=port, address=lambda: "127.0.0.1")
     await access.start()
-    assert access.state() == {"enabled": False, "keep_awake": False, "remote": False, "url": None, "error": None, "remote_url": None, "remote_error": None}
+    assert access.state() == {"enabled": False, "keep_awake": False, "remote": False, "relay": False, "url": None, "error": None, "remote_url": None, "remote_error": None, "relay_url": None, "relay_error": None}
     await access.update(enabled=True)
     await access.stop()
 
@@ -225,3 +225,53 @@ async def test_the_computer_is_kept_awake_only_while_phone_access_is_on(desktop,
     await access.update(enabled=True)
     await access.stop()
     assert not awake.active
+
+
+@pytest.mark.parametrize("url,allowed", [
+    ("https://suparagent.ai/api/v1/accounts/phone-relay", True),
+    ("https://staging.suparagent.ai/api/v1/accounts/phone-relay", True),
+    ("http://127.0.0.1:8000/api/v1/accounts/phone-relay", True),
+    ("http://suparagent.ai/api/v1/accounts/phone-relay", False),
+    ("https://suparagent.ai.attacker.example/x", False),
+    ("https://user@suparagent.ai/x", False),
+    ("https://suparagent.ai:8443/x", False),
+])
+def test_the_account_token_goes_only_to_the_hosted_service(url, allowed):
+    assert relay_access.trusted(url) is allowed
+
+
+@pytest.mark.asyncio
+async def test_the_relay_gets_its_own_loopback_door_only_while_chosen(desktop, tmp_path):
+    made = []
+
+    class Connector:
+        url, error = "https://suparagent.ai/p/x", None
+
+        def __init__(self, device, local_url):
+            made.append((device, local_url))
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    access = phone_access.PhoneAccess(
+        app, tmp_path, port=free_port(), address=lambda: None, awake=FakeAwake(), connector=Connector,
+    )
+    await access.start()
+    await access.update(enabled=True, relay=True)
+    device, local = made[0]
+    assert local.startswith("http://127.0.0.1:") and access.state()["relay_url"] == Connector.url
+    async with httpx.AsyncClient(base_url=local) as client:
+        assert (await client.get("/api/v1/threads")).status_code == 401
+        assert (await client.get("/api/v1/auth/devices")).status_code == 404
+    await access.update(relay=False)
+    assert access.state()["relay_url"] is None
+    async with httpx.AsyncClient(base_url=local) as client:
+        with pytest.raises(httpx.ConnectError):
+            await client.get("/api/v1/auth/status")
+    await access.stop()
+    # The same name next time, so paired phones keep their address.
+    again = phone_access.PhoneAccess(app, tmp_path, address=lambda: None, awake=FakeAwake(), connector=Connector)
+    await again.start()
+    assert again.device == device
+    await again.stop()

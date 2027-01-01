@@ -131,6 +131,11 @@ const REMOTE_PROBLEMS = {
   tailscale_failed: "Tailscale could not serve the address. Check that HTTPS certificates are turned on in your Tailscale admin console (DNS page).",
 };
 
+const RELAY_PROBLEMS = {
+  relay_signed_out: "Sign in to your app account to use the relay.",
+  relay_unreachable: "Could not reach the relay. It will keep trying.",
+};
+
 type PhoneChange = Parameters<typeof auth.setPhoneAccess>[0];
 
 function PhoneSwitch({ phone, busy, onChange }: { phone: PhoneAccess; busy: boolean; onChange: (changes: PhoneChange) => void }) {
@@ -164,6 +169,13 @@ function PhoneSwitch({ phone, busy, onChange }: { phone: PhoneAccess; busy: bool
           </label>
           {phone.remote_error && <Banner tone="danger">{REMOTE_PROBLEMS[phone.remote_error]}</Banner>}
           {phone.remote_url && <p className="text-xs text-muted">Away-from-home address: <span className="break-all font-mono">{phone.remote_url}</span>. New pairing codes use it, so the phone needs Tailscale turned on.</p>}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={phone.relay} disabled={busy} onChange={(e) => onChange({ relay: e.target.checked })} />
+            <span>Use it from anywhere through the Suparagent relay<span className="block text-xs text-muted">Nothing to set up. Messages and files pass through suparagent.ai, which can read them in transit and does not store them.</span></span>
+          </label>
+          {phone.relay_error && <Banner tone="danger">{RELAY_PROBLEMS[phone.relay_error]}</Banner>}
+          {phone.relay && !phone.relay_url && !phone.relay_error && <p className="text-xs text-muted">Connecting to the relay…</p>}
+          {phone.relay_url && <p className="text-xs text-muted">Relay address: <span className="break-all font-mono">{phone.relay_url}</span>{phone.remote_url ? "" : ". New pairing codes use it."}</p>}
         </div>
       )}
     </div>
@@ -185,12 +197,19 @@ export function DevicesSection() {
   const desktop = session?.kind === "desktop";
   const admin = session !== null && session.scopes.includes("admin");
   const [phone, setPhone] = useState<PhoneAccess | null>(null);
-  // The encrypted address works at home and away, so it wins when there is one.
-  const phoneUrl = phone?.remote_url ?? phone?.url;
+  // An address that also works away from home wins; of the two, Tailscale keeps traffic between your own devices.
+  const phoneUrl = phone?.remote_url ?? phone?.relay_url ?? phone?.url;
 
   useEffect(() => {
     if (desktop) auth.phoneAccess().then(setPhone, () => setError("Could not check phone access."));
   }, [desktop]);
+
+  const connecting = phone?.relay && phone.enabled && !phone.relay_url;
+  useEffect(() => {
+    if (!connecting) return;
+    const timer = setInterval(() => void auth.phoneAccess().then(setPhone, () => {}), 2000);
+    return () => clearInterval(timer);
+  }, [connecting]);
 
   const switchPhone = async (changes: PhoneChange) => {
     setBusy(true);

@@ -179,7 +179,7 @@ been run, and no alert has been received on a phone.
 **Turn on phone access**, then **Create pairing code**, and scan the QR code with the phone app. The phone must be on
 the same network, and the computer awake with the app open. See [phone access](AUTH.md#phone-access-desktop-app),
 including what plain HTTP exposes,
-the keep-awake and Tailscale switches, and **Find my computer on this Wi-Fi**. Not yet tried from a packaged desktop app with a real phone.
+the keep-awake, Tailscale and relay switches, and **Find my computer on this Wi-Fi**. Not yet tried from a packaged desktop app with a real phone.
 
 **With your own server:**
 

@@ -6,9 +6,10 @@ uses. It serves the same app, but through a gate: only the routes a paired phone
 needs, no browser pages from elsewhere, and (in AuthMiddleware) only a paired
 device's bearer token. The launch token neither works nor is needed there.
 
-Two extras, each off until chosen: keeping the computer awake, and an HTTPS address
-through the person's own Tailscale, served by a second listener that only loopback
-can reach and `tailscale serve` forwards to.
+Extras, each off until chosen: keeping the computer awake; an HTTPS address through
+the person's own Tailscale; and an HTTPS address through the hosted relay
+(relay_access.py). Each of the last two has its own listener that only loopback can
+reach, behind the same gate.
 """
 
 import asyncio
@@ -17,6 +18,7 @@ import ipaddress
 import json
 import logging
 import os
+import secrets
 import socket
 from collections.abc import Callable
 from pathlib import Path
@@ -28,6 +30,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.auth import live, policy, request_info
 from app.desktop import profile
 from app.desktop.keep_awake import KeepAwake
+from app.desktop.relay_access import RelayConnector
 from app.desktop.tailscale import Tailscale, TailscaleError
 
 logger = logging.getLogger("dots.phone_access")
@@ -118,6 +121,7 @@ class _Listener:
     def __init__(self) -> None:
         self._server: _Server | None = None
         self._serving: asyncio.Task | None = None
+        self.port = 0
 
     @property
     def alive(self) -> bool:
@@ -132,6 +136,10 @@ class _Listener:
         except OSError:
             sock.close()
             raise
+        self.port = sock.getsockname()[1]
+        if isinstance(app, PhoneGate) and app.authority.endswith(":0"):
+            app.authority = f"{host}:{self.port}"
+            app.origin = f"http://{app.authority}"
         self._server = _Server(
             uvicorn.Config(
                 app,
@@ -158,12 +166,12 @@ class _Listener:
 
 
 class PhoneAccess:
-    CHOICES = ("enabled", "keep_awake", "remote")
+    CHOICES = ("enabled", "keep_awake", "remote", "relay")
 
     def __init__(
         self, app: ASGIApp, data_dir: Path, *, port: int = PORT, remote_local_port: int = REMOTE_LOCAL_PORT,
         address: Callable[[], str | None] = lan_address, tailscale: Tailscale | None = None,
-        awake: KeepAwake | None = None,
+        awake: KeepAwake | None = None, connector: Callable[[str, str], RelayConnector] = RelayConnector,
     ) -> None:
         self.app = app
         self.file = data_dir / SETTINGS_FILE
@@ -180,6 +188,10 @@ class PhoneAccess:
         self.remote_url: str | None = None
         self._local = _Listener()
         self._remote = _Listener()
+        self._connect = connector
+        self._relay = _Listener()
+        self._connector: RelayConnector | None = None
+        self.device = secrets.token_urlsafe(24)  # names this desktop to the relay; kept once saved
         self._watcher: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
@@ -187,6 +199,8 @@ class PhoneAccess:
         return {
             **self.choices, "url": self.url, "error": self.error,
             "remote_url": self.remote_url, "remote_error": self.remote_error,
+            "relay_url": self._connector.url if self._connector else None,
+            "relay_error": self._connector.error if self._connector else None,
         }
 
     async def start(self) -> None:
@@ -195,6 +209,8 @@ class PhoneAccess:
             saved = json.loads(self.file.read_text(encoding="utf-8"))
             self.choices = {name: saved.get(name) is True for name in self.CHOICES}
             self.served = saved.get("served") is True
+            if isinstance(saved.get("device"), str):
+                self.device = saved["device"]
         except (OSError, ValueError, AttributeError):
             pass
         async with self._lock:
@@ -207,6 +223,7 @@ class PhoneAccess:
             await asyncio.gather(self._watcher, return_exceptions=True)
             self._watcher = None
         async with self._lock:
+            await self._close_relay()
             await self._close_remote()
             await self._close_local()
             self.awake.set(False)
@@ -225,10 +242,27 @@ class PhoneAccess:
             else:
                 self.remote_error = None
                 await self._close_remote()
+            if self.choices["enabled"] and self.choices["relay"]:
+                await self._sync_relay()
+            else:
+                await self._close_relay()
+
+    async def _sync_relay(self) -> None:
+        if self._connector is not None and self._relay.alive:
+            return
+        await self._close_relay()
+        self._relay.open(PhoneGate(self.app, "127.0.0.1:0"), "127.0.0.1", 0)
+        self._connector = self._connect(self.device, f"http://127.0.0.1:{self._relay.port}")
+
+    async def _close_relay(self) -> None:
+        connector, self._connector = self._connector, None
+        if connector is not None:
+            await connector.close()
+        await self._relay.close()
 
     def _save(self) -> None:
         temporary = self.file.with_suffix(".tmp")
-        temporary.write_text(json.dumps({**self.choices, "served": self.served}), encoding="utf-8")
+        temporary.write_text(json.dumps({**self.choices, "served": self.served, "device": self.device}), encoding="utf-8")
         os.replace(temporary, self.file)
 
     async def _watch(self) -> None:
