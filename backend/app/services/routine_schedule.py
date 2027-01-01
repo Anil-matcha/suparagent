@@ -296,10 +296,12 @@ def latest_due(
     """The newest occurrence at or before `now`, starting from `first_due`, and
     how many occurrences before it were passed over. `first_due` must be due."""
     latest, passed = first_due, 0
-    if kind == "interval":
+    if kind == "interval" and not (spec.get("weekdays") or spec.get("window") or spec.get("ends_at")):
         step = timedelta(minutes=spec["every_minutes"])
         skipped = (now - first_due) // step
         return first_due + skipped * step, int(skipped)
+    # An interval with weekdays, an active window or an end date skips grid points that fall
+    # outside them, so walk the real occurrences like the wall-clock kinds do.
     while passed < limit:
         upcoming = next_after(kind, spec, timezone, latest)
         if upcoming is None or upcoming > now:
