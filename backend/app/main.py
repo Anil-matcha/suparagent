@@ -180,9 +180,20 @@ async def _serving(app: FastAPI):
     if profile.active():
         from app.services import event_stream
         event_stream_task = event_stream.start()
+    if profile.active():
+        from app.desktop.phone_access import PhoneAccess
+
+        app.state.phone_access = PhoneAccess(app, profile.current().data_dir)
+        try:
+            await app.state.phone_access.start()
+        except Exception:  # noqa: BLE001
+            logger.exception("phone access could not be started")
     yield
     # Stopping (SIGTERM, Ctrl+C, the desktop launcher going away). First the
-    # background jobs, so no routine starts a new turn while we stop.
+    # phone listener and the background jobs, so nothing starts a new turn while we stop.
+    if getattr(app.state, "phone_access", None) is not None:
+        await app.state.phone_access.stop()
+        app.state.phone_access = None
     if event_stream_task is not None:
         from app.services import event_stream
         await event_stream.stop()

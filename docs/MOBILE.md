@@ -1,6 +1,6 @@
 # Phone app
 
-A phone app for the server you run yourself. It pairs with your server as a
+A phone app for your Suparagent desktop app or the server you run yourself. It pairs as a
 chat-only device, so you can read and start conversations, watch answers arrive,
 stop one, and allow or deny a tool call from your phone. The server keeps
 everything: agents, conversations, keys and files stay on it.
@@ -174,6 +174,13 @@ been run, and no alert has been received on a phone.
   server answers 421 and the app says it does not accept the address.
 
 ## Pair the phone
+
+**With the desktop app** (no server of your own needed): open **Settings → Account & privacy → Devices**, choose
+**Turn on phone access**, then **Create pairing code**, and scan the QR code with the phone app. The phone must be on
+the same network, and the computer awake with the app open. See [phone access](AUTH.md#phone-access-desktop-app),
+including what plain HTTP exposes. Not yet tried from a packaged desktop app with a real phone.
+
+**With your own server:**
 
 1. In the web app, open **Settings → Devices**, set Access to **Chat only**, and
    choose **Create pairing code**. A chat-only code shows a second QR code and link

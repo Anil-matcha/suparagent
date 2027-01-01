@@ -317,6 +317,25 @@ service is separate from the standalone self-hosted passphrase flow, which
 retains its existing policy. See [first-run setup](specs/onboarding/first-run.md)
 for the user flow and deployment/qualification limits.
 
+## Phone access (desktop app)
+
+Off by default. **Settings → Account & privacy → Devices → Turn on phone access** makes the desktop backend open a
+second listener on this computer's private IPv4 address (10/8, 172.16/12 or 192.168/16), port 47821, beside the
+loopback one the app window uses. It follows the address when the network changes, and closes when turned off or when
+the app quits. The choice is kept in `phone-access.json` in the app's data folder.
+
+The listener (`backend/app/desktop/phone_access.py`) is narrower than a self-hosted server:
+
+- Only the routes behind the `chat`, `files` and `manage` scopes, plus status, health, version, pairing and sign-out,
+  are served. Everything else answers 404, including the app's own pages and all admin routes.
+- Only a paired device's bearer token signs in. There are no cookies and no loopback trust, the launch token means
+  nothing there, and a session with `admin` is refused.
+- `Host` must be the numeric address and port (DNS rebinding), and a page from another origin is refused.
+- The app account must still be signed in on the desktop.
+
+The connection is plain HTTP: anyone who can watch that network can read it, the device token included, so use it only
+on a network you trust. Revoke a phone in the same Devices list.
+
 ## Web identity (Telegram and guest ids)
 
 The web UI used to keep its identity (a Telegram user id, or a `web_…` guest

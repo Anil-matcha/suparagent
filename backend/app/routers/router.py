@@ -157,6 +157,8 @@ from app.routers.chrome import router as chrome_router
 from app.routers.mcp import router as mcp_router
 from app.routers.mcp_oauth import router as mcp_oauth_router
 router.include_router(onboarding_router)
+from app.routers.phone_access import router as phone_access_router
+router.include_router(phone_access_router)
 router.include_router(engine_install_router)
 router.include_router(desktop_account_router)
 router.include_router(workflows_router)
