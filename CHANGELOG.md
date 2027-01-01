@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Phone app: Continue with Google on the hosted workspace sign-in. Needs an installed build and a hosted service that has phone sign-in, which is not deployed yet. Checked by automated tests only.
+
 ### Fixed
 
 - Creating a Muapi cloud computer no longer fails with an invalid provider error.

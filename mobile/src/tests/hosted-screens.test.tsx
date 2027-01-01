@@ -16,13 +16,16 @@ let mockSaved: { token: string; email: string; expiresAt: string } | null = null
 const mockStartEmail = jest.fn();
 const mockClearAccount = jest.fn(async () => undefined);
 
+const mockGoogle = jest.fn();
+let mockGoogleAvailable = true;
+jest.mock('@/lib/google-sign-in', () => ({ googleAvailable: () => mockGoogleAvailable }));
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
   useLocalSearchParams: () => ({}),
 }));
 jest.mock('@/lib/use-server-check', () => ({ useServerCheck: () => 'idle' }));
 jest.mock('@/lib/auth-context', () => ({
-  useAuth: () => ({ state: mockState, notice: null, pair: jest.fn(), hostedSignIn: mockHostedSignIn, hostedContinue: mockHostedContinue, hostedSetFiles: (enabled: boolean) => mockHostedSetFiles(enabled), signOut: mockSignOut }),
+  useAuth: () => ({ state: mockState, notice: null, pair: jest.fn(), hostedSignIn: mockHostedSignIn, hostedGoogleSignIn: (args: unknown) => mockGoogle(args), hostedContinue: mockHostedContinue, hostedSetFiles: (enabled: boolean) => mockHostedSetFiles(enabled), signOut: mockSignOut }),
 }));
 jest.mock('@/lib/hosted-credentials', () => ({
   loadHostedAccount: async () => mockSaved,
@@ -292,5 +295,31 @@ describe('Settings of a hosted phone', () => {
     expect(screen.getByText('Server address')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out and forget this server' })).toBeTruthy();
     expect(screen.queryByText(/Connected phones/)).toBeNull();
+  });
+});
+
+describe('Continue with Google', () => {
+  beforeEach(() => {
+    mockGoogle.mockReset();
+    mockGoogleAvailable = true;
+  });
+
+  it('starts the Google sign-in', async () => {
+    mockGoogle.mockResolvedValue(null);
+    await render(<HostedSignIn />);
+    await flush();
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue with Google' }));
+    await flush();
+    expect(mockGoogle).toHaveBeenCalledTimes(1);
+    expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
+  });
+
+  it('is off in Expo Go, and says why', async () => {
+    mockGoogleAvailable = false;
+    await render(<HostedSignIn />);
+    await flush();
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue with Google' }));
+    expect(mockGoogle).not.toHaveBeenCalled();
+    expect(screen.getByText(/needs the installed app/)).toBeTruthy();
   });
 });

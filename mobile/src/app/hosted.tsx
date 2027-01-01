@@ -4,6 +4,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, View } f
 import { KeyboardScreen } from '@/components/keyboard-screen';
 import { Text, TextInput } from '@/components/text';
 import { useAuth } from '@/lib/auth-context';
+import { googleAvailable } from '@/lib/google-sign-in';
 import { createHostedApi, describeAvailability, describeHostedError, HOSTED_ORIGIN, HostedError, isBlocked, type Workspace } from '@/lib/hosted';
 import { clearHostedAccount, loadHostedAccount } from '@/lib/hosted-credentials';
 import { radius, touch, useStyles, useTheme, type Palette } from '@/lib/theme';
@@ -19,7 +20,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function HostedSignIn() {
   const styles = useStyles(createStyles);
   const theme = useTheme();
-  const { hostedSignIn, hostedContinue } = useAuth();
+  const { hostedSignIn, hostedGoogleSignIn, hostedContinue } = useAuth();
   const api = useMemo(() => createHostedApi(), []);
   const [step, setStep] = useState<Step>('loading');
   const [email, setEmail] = useState('');
@@ -107,6 +108,30 @@ export default function HostedSignIn() {
     void finish(() => hostedSignIn({ email: normalizedEmail, code: normalizedCode, onUpdate: (update) => alive.current && setWorkspace(update) }), 'code');
   };
 
+  const withGoogle = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await hostedGoogleSignIn({
+        onUpdate: (update) => {
+          if (!alive.current) return;
+          setWorkspace(update);
+          setStep('working');
+        },
+      });
+      if (alive.current && result?.kind === 'waiting') {
+        setWorkspace(result.workspace);
+        setStep('waiting');
+      }
+    } catch (caught) {
+      fail(caught);
+      if (alive.current) setStep('email');
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+
   const carryOn = () => void finish(() => hostedContinue({ onUpdate: (update) => alive.current && setWorkspace(update) }), step === 'resume' ? 'resume' : 'waiting');
 
   const another = async () => {
@@ -148,6 +173,10 @@ export default function HostedSignIn() {
             <Pressable accessibilityRole="button" style={[styles.primary, (!emailOk || busy) && styles.disabled]} disabled={!emailOk || busy} onPress={() => void sendCode()}>
               {busy ? <ActivityIndicator color={theme.onAccent} /> : <Text style={styles.primaryText}>Send me a code</Text>}
             </Pressable>
+            <Pressable accessibilityRole="button" style={[styles.secondary, (!googleAvailable() || busy) && styles.disabled]} disabled={!googleAvailable() || busy} onPress={() => void withGoogle()}>
+              <Text style={styles.secondaryText}>Continue with Google</Text>
+            </Pressable>
+            {googleAvailable() ? null : <Text style={styles.help}>Google sign-in needs the installed app, not Expo Go.</Text>}
             <Text style={styles.help}>Hosted workspaces need a paid plan. Your computer’s own agents and conversations are not copied; the hosted workspace has its own.</Text>
           </>
         ) : null}
