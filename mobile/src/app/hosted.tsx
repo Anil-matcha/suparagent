@@ -223,9 +223,9 @@ export default function HostedSignIn() {
             <Text style={styles.progressTitle}>{shown.title}</Text>
             <Text style={styles.lead}>{shown.detail}</Text>
             <Pressable accessibilityRole="button" style={[styles.primary, busy && styles.disabled]} disabled={busy} onPress={carryOn}>
-              <Text style={styles.primaryText}>{workspace && isBlocked(workspace.availability) ? 'Check again' : 'Continue'}</Text>
+              <Text style={styles.primaryText}>{workspace?.availability === 'error' ? 'Try again' : workspace && isBlocked(workspace.availability) ? 'Check again' : 'Continue'}</Text>
             </Pressable>
-            {workspace && isBlocked(workspace.availability) ? (
+            {workspace && isBlocked(workspace.availability) && workspace.availability !== 'error' ? (
               <Pressable accessibilityRole="link" style={styles.secondary} onPress={() => void Linking.openURL(`${HOSTED_ORIGIN}/account/${workspace.availability === 'needs_provider' ? 'provider' : 'billing'}`)}>
                 <Text style={styles.secondaryText}>{workspace.availability === 'needs_provider' ? 'Add your key' : 'Open plan and billing'}</Text>
               </Pressable>

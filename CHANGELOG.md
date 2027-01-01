@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Phone app: a hosted workspace that failed to start is tried again when you open the app or tap Try again, instead of staying on "has a problem".
+
 ### Changed
 
 - Phone app: a free account with its own Boat or Muapi key can use its hosted workspace, as on the web. A paid plan is no longer required to sign in.
