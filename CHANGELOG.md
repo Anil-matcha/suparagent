@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Creating a Muapi cloud computer no longer fails with an invalid provider error.
+
 ## 0.8.22 - 2027-01-01
 
 Desktop 0.8.22 lets the phone app pair with the desktop app. Installed apps pick it up from Settings → App updates. The phone app is still run or built from source.
