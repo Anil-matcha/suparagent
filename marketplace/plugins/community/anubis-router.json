@@ -1,0 +1,15 @@
+{
+  "slug": "anubis-router",
+  "name": "Anubis Router",
+  "version": "1.0.0",
+  "summary": "Hosted MCP server that lets an agent hand work to other models (Claude, GPT, Gemini, DeepSeek, GLM and others) with one key: delegate a task or a batch of up to 10, have a diff reviewed, get a second opinion, or compare 2 to 4 models side by side. Uses an Anubis Router API key; model calls are paid from the account's prepaid balance. Grant only the individual tools you want.",
+  "publisher": "Anubis Router",
+  "source_repo": "https://github.com/anubisrouter/muse-subagents",
+  "endpoint": "https://api.anubisrouter.com/mcp",
+  "auth_mode": "bearer_token",
+  "privacy_url": "https://anubisrouter.com/privacy",
+  "terms_url": "https://anubisrouter.com/terms",
+  "license": "MIT (setup guide); proprietary hosted service",
+  "setup_instructions": "Create an API key at https://anubisrouter.com/console/keys; a key can have its own daily or monthly spend cap. In Suparagent, connect this listing and save the key as its bearer token. Grant only the tools each agent needs, for example list_models, ask_model and delegate_task. delegate_task, delegate_batch, review_code, ask_model and compare_models call models and are paid from your prepaid balance; compare_models is charged for every model it asks. list_models, get_usage and get_balance only read. The server sees only the text and images sent in each call. Do not paste the API key into chat or a tool argument.",
+  "test_instructions": "Grant get_balance to an agent and call it once. A successful call returns the credit left in your Anubis Router account and does not call any model. An authentication error means the saved bearer token is missing or invalid. Do not call delegate_task, delegate_batch, review_code, ask_model or compare_models to test the connection, because those are charged."
+}
