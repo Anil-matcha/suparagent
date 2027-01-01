@@ -178,7 +178,8 @@ been run, and no alert has been received on a phone.
 **With the desktop app** (no server of your own needed): open **Settings → Account & privacy → Devices**, choose
 **Turn on phone access**, then **Create pairing code**, and scan the QR code with the phone app. The phone must be on
 the same network, and the computer awake with the app open. See [phone access](AUTH.md#phone-access-desktop-app),
-including what plain HTTP exposes. Not yet tried from a packaged desktop app with a real phone.
+including what plain HTTP exposes,
+the keep-awake and Tailscale switches, and **Find my computer on this Wi-Fi**. Not yet tried from a packaged desktop app with a real phone.
 
 **With your own server:**
 

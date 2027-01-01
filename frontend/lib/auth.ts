@@ -38,8 +38,8 @@ export const auth = {
     request<PairingCode>("/auth/pairing-codes", { method: "POST", body: JSON.stringify({ scope, label }) }),
   devices: () => request<Device[]>("/auth/devices"),
   phoneAccess: () => request<PhoneAccess>("/phone-access"),
-  setPhoneAccess: (enabled: boolean) =>
-    request<PhoneAccess>("/phone-access", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  setPhoneAccess: (changes: Partial<Pick<PhoneAccess, "enabled" | "keep_awake" | "remote">>) =>
+    request<PhoneAccess>("/phone-access", { method: "PUT", body: JSON.stringify(changes) }),
   revokeDevice: (id: number) => request<void>(`/auth/devices/${id}`, { method: "DELETE" }),
   setIdentity: (body: { link_code: string } | { guest: true } | { legacy_user_id: string }) =>
     request<{ user_id: string | null }>("/auth/identity", { method: "PUT", body: JSON.stringify(body) }),

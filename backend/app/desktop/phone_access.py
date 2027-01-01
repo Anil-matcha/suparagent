@@ -5,6 +5,10 @@ computer's address on the local network, beside the loopback one the app window
 uses. It serves the same app, but through a gate: only the routes a paired phone
 needs, no browser pages from elsewhere, and (in AuthMiddleware) only a paired
 device's bearer token. The launch token neither works nor is needed there.
+
+Two extras, each off until chosen: keeping the computer awake, and an HTTPS address
+through the person's own Tailscale, served by a second listener that only loopback
+can reach and `tailscale serve` forwards to.
 """
 
 import asyncio
@@ -23,10 +27,13 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth import live, policy, request_info
 from app.desktop import profile
+from app.desktop.keep_awake import KeepAwake
+from app.desktop.tailscale import Tailscale, TailscaleError
 
 logger = logging.getLogger("dots.phone_access")
 
 PORT = 47821
+REMOTE_LOCAL_PORT = 47822
 SETTINGS_FILE = "phone-access.json"
 ADDRESS_CHECK_SECONDS = 15
 MAX_CONNECTIONS = 64
@@ -70,9 +77,10 @@ def lan_address() -> str | None:
 class PhoneGate:
     """What stands between the network and the app."""
 
-    def __init__(self, app: ASGIApp, authority: str) -> None:
+    def __init__(self, app: ASGIApp, authority: str, scheme: str = "http") -> None:
         self.app = app
         self.authority = authority  # "192.168.1.10:47821"
+        self.origin = f"{scheme}://{authority}"
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -87,11 +95,11 @@ class PhoneGate:
         await self.app({**scope, profile.PHONE_SCOPE_KEY: True}, receive, send)
 
     def _refusal(self, scope: Scope) -> tuple[int, str, str] | None:
-        # Only the numeric address: a name pointed at this machine (DNS rebinding) is refused.
+        # Only the exact address we published: a name pointed at this machine (DNS rebinding) is refused.
         if request_info.header_values(scope, b"host") != [self.authority]:
             return (421, "untrusted_host", "This computer does not answer to that address.")
         origins = request_info.header_values(scope, b"origin")
-        if origins and origins != [f"http://{self.authority}"]:
+        if origins and origins != [self.origin]:
             return (403, "untrusted_origin", "Requests from this page's address are not allowed.")
         if not reachable(scope["method"].upper(), scope["path"]):
             return (404, "not_found", "Not available to a phone.")
@@ -104,87 +112,29 @@ class _Server(uvicorn.Server):
         yield  # the app window's server owns the process's signals
 
 
-class PhoneAccess:
-    def __init__(
-        self, app: ASGIApp, data_dir: Path, *, port: int = PORT, address: Callable[[], str | None] = lan_address
-    ) -> None:
-        self.app = app
-        self.file = data_dir / SETTINGS_FILE
-        self.port = port
-        self._address = address
-        self.enabled = False
-        self.error: str | None = None
-        self.url: str | None = None
+class _Listener:
+    """One served socket. `open` raises OSError when the port is taken."""
+
+    def __init__(self) -> None:
         self._server: _Server | None = None
         self._serving: asyncio.Task | None = None
-        self._watcher: asyncio.Task | None = None
-        self._lock = asyncio.Lock()
 
-    def state(self) -> dict[str, object]:
-        return {"enabled": self.enabled, "url": self.url, "error": self.error}
+    @property
+    def alive(self) -> bool:
+        return self._serving is not None and not self._serving.done()
 
-    async def start(self) -> None:
-        try:
-            self.enabled = json.loads(self.file.read_text(encoding="utf-8")).get("enabled") is True
-        except (OSError, ValueError, AttributeError):
-            self.enabled = False
-        await self.sync()
-        self._watcher = asyncio.create_task(self._watch())
-
-    async def stop(self) -> None:
-        if self._watcher is not None:
-            self._watcher.cancel()
-            await asyncio.gather(self._watcher, return_exceptions=True)
-            self._watcher = None
-        async with self._lock:
-            await self._close()
-
-    async def set_enabled(self, enabled: bool) -> None:
-        temporary = self.file.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"enabled": enabled}), encoding="utf-8")
-        os.replace(temporary, self.file)
-        self.enabled = enabled
-        await self.sync()
-
-    async def sync(self) -> None:
-        """Make the listener match the setting and the computer's present address."""
-        async with self._lock:
-            if not self.enabled:
-                await self._close()
-                self.error = None
-                return
-            host = self._address()
-            wanted = f"http://{host}:{self.port}" if host else None
-            if wanted and wanted == self.url and self._serving is not None and not self._serving.done():
-                return
-            await self._close()
-            if host is None:
-                self.error = "no_network"
-                return
-            await self._open(host)
-
-    async def _watch(self) -> None:
-        while True:
-            await asyncio.sleep(ADDRESS_CHECK_SECONDS)
-            try:
-                await self.sync()
-            except Exception:  # noqa: BLE001
-                logger.exception("phone access could not follow the network")
-
-    async def _open(self, host: str) -> None:
+    def open(self, app: ASGIApp, host: str, port: int) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             if os.name != "nt":  # on Windows this would let another program share the port
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind((host, self.port))
+            sock.bind((host, port))
         except OSError:
             sock.close()
-            self.error = "port_unavailable"
-            return
-        authority = f"{host}:{self.port}"
+            raise
         self._server = _Server(
             uvicorn.Config(
-                PhoneGate(self.app, authority),
+                app,
                 lifespan="off",
                 ws="none",
                 log_config=None,
@@ -196,16 +146,155 @@ class PhoneAccess:
             )
         )
         self._serving = asyncio.create_task(self._server.serve(sockets=[sock]))
-        self.url = f"http://{authority}"
-        self.error = None
-        logger.info("phone access is listening on %s", self.url)
 
-    async def _close(self) -> None:
+    async def close(self) -> None:
         server, serving = self._server, self._serving
         self._server = self._serving = None
-        self.url = None
         if server is None or serving is None:
             return
         live.close_all_sessions()
         server.should_exit = True
         await asyncio.gather(serving, return_exceptions=True)
+
+
+class PhoneAccess:
+    CHOICES = ("enabled", "keep_awake", "remote")
+
+    def __init__(
+        self, app: ASGIApp, data_dir: Path, *, port: int = PORT, remote_local_port: int = REMOTE_LOCAL_PORT,
+        address: Callable[[], str | None] = lan_address, tailscale: Tailscale | None = None,
+        awake: KeepAwake | None = None,
+    ) -> None:
+        self.app = app
+        self.file = data_dir / SETTINGS_FILE
+        self.port = port
+        self.remote_local_port = remote_local_port
+        self._address = address
+        self.tailscale = tailscale or Tailscale()
+        self.awake = awake or KeepAwake()
+        self.choices = dict.fromkeys(self.CHOICES, False)
+        self.served = False  # `tailscale serve` was asked to forward to us and not yet told to stop
+        self.error: str | None = None
+        self.remote_error: str | None = None
+        self.url: str | None = None
+        self.remote_url: str | None = None
+        self._local = _Listener()
+        self._remote = _Listener()
+        self._watcher: asyncio.Task | None = None
+        self._lock = asyncio.Lock()
+
+    def state(self) -> dict[str, object]:
+        return {
+            **self.choices, "url": self.url, "error": self.error,
+            "remote_url": self.remote_url, "remote_error": self.remote_error,
+        }
+
+    async def start(self) -> None:
+        """Open the local listener now. Tailscale can be slow, so the watcher does that in the background."""
+        try:
+            saved = json.loads(self.file.read_text(encoding="utf-8"))
+            self.choices = {name: saved.get(name) is True for name in self.CHOICES}
+            self.served = saved.get("served") is True
+        except (OSError, ValueError, AttributeError):
+            pass
+        async with self._lock:
+            await self._sync_local()
+        self._watcher = asyncio.create_task(self._watch())
+
+    async def stop(self) -> None:
+        if self._watcher is not None:
+            self._watcher.cancel()
+            await asyncio.gather(self._watcher, return_exceptions=True)
+            self._watcher = None
+        async with self._lock:
+            await self._close_remote()
+            await self._close_local()
+            self.awake.set(False)
+
+    async def update(self, **changes: bool) -> None:
+        self.choices.update({name: value for name, value in changes.items() if name in self.CHOICES})
+        self._save()
+        await self.sync()
+
+    async def sync(self) -> None:
+        """Make what is running match the choices and the computer's present network."""
+        async with self._lock:
+            await self._sync_local()
+            if self.choices["enabled"] and self.choices["remote"]:
+                await self._sync_remote()
+            else:
+                self.remote_error = None
+                await self._close_remote()
+
+    def _save(self) -> None:
+        temporary = self.file.with_suffix(".tmp")
+        temporary.write_text(json.dumps({**self.choices, "served": self.served}), encoding="utf-8")
+        os.replace(temporary, self.file)
+
+    async def _watch(self) -> None:
+        while True:
+            try:
+                await self.sync()
+            except Exception:  # noqa: BLE001
+                logger.exception("phone access could not follow the network")
+            await asyncio.sleep(ADDRESS_CHECK_SECONDS)
+
+    async def _sync_local(self) -> None:
+        enabled = self.choices["enabled"]
+        self.awake.set(enabled and self.choices["keep_awake"])
+        if not enabled:
+            await self._close_local()
+            self.error = None
+            return
+        host = self._address()
+        wanted = f"http://{host}:{self.port}" if host else None
+        if wanted and wanted == self.url and self._local.alive:
+            return
+        await self._close_local()
+        if host is None:
+            self.error = "no_network"
+            return
+        try:
+            self._local.open(PhoneGate(self.app, f"{host}:{self.port}"), host, self.port)
+        except OSError:
+            self.error = "port_unavailable"
+            return
+        self.url, self.error = wanted, None
+        logger.info("phone access is listening on %s", wanted)
+
+    async def _close_local(self) -> None:
+        self.url = None
+        await self._local.close()
+
+    async def _sync_remote(self) -> None:
+        try:
+            authority = f"{await self.tailscale.name()}:{self.port}"
+            if self.remote_url == f"https://{authority}" and self._remote.alive:
+                return
+            await self._close_remote()
+            try:
+                self._remote.open(PhoneGate(self.app, authority, "https"), "127.0.0.1", self.remote_local_port)
+            except OSError:
+                self.remote_error = "port_unavailable"
+                return
+            self.served = True
+            self._save()
+            await self.tailscale.serve(self.port, self.remote_local_port)
+        except TailscaleError as exc:
+            await self._close_remote()
+            self.remote_error = str(exc)
+            return
+        self.remote_url, self.remote_error = f"https://{authority}", None
+
+    async def _close_remote(self) -> None:
+        self.remote_url = None
+        # Stop forwarding before the port is free for another program to take.
+        if self.served:
+            try:
+                await self.tailscale.unserve(self.port)
+            except TailscaleError:
+                logger.warning("tailscale serve could not be turned off for port %s", self.port)
+            else:
+                self.served = False
+                self._save()
+        await self._remote.close()

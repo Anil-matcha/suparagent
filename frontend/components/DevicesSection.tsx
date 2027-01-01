@@ -124,7 +124,16 @@ function PhoneCode({ code, server, onDone }: { code: PairingCode; server: string
   );
 }
 
-function PhoneSwitch({ phone, busy, onChange }: { phone: PhoneAccess; busy: boolean; onChange: (enabled: boolean) => void }) {
+const REMOTE_PROBLEMS = {
+  port_unavailable: "Another program is using a port that away-from-home access needs.",
+  tailscale_missing: "Tailscale was not found. Install it on this computer and on the phone, and sign in to both.",
+  tailscale_signed_out: "Tailscale is not connected. Open it on this computer and sign in.",
+  tailscale_failed: "Tailscale could not serve the address. Check that HTTPS certificates are turned on in your Tailscale admin console (DNS page).",
+};
+
+type PhoneChange = Parameters<typeof auth.setPhoneAccess>[0];
+
+function PhoneSwitch({ phone, busy, onChange }: { phone: PhoneAccess; busy: boolean; onChange: (changes: PhoneChange) => void }) {
   return (
     <div className="space-y-2" data-testid="phone-access">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -132,7 +141,7 @@ function PhoneSwitch({ phone, busy, onChange }: { phone: PhoneAccess; busy: bool
           <p className="text-sm font-medium">Phone access is {phone.enabled ? "on" : "off"}</p>
           <p className="text-xs text-muted">Lets the Suparagent phone app reach this computer over your local network.</p>
         </div>
-        <Button type="button" disabled={busy} onClick={() => onChange(!phone.enabled)}>
+        <Button type="button" disabled={busy} onClick={() => onChange({ enabled: !phone.enabled })}>
           {phone.enabled ? "Turn off phone access" : "Turn on phone access"}
         </Button>
       </div>
@@ -140,8 +149,22 @@ function PhoneSwitch({ phone, busy, onChange }: { phone: PhoneAccess; busy: bool
       {phone.error === "port_unavailable" && <Banner tone="danger">Another program is using the port phone access needs. Close it, then turn phone access off and on.</Banner>}
       {phone.url && (
         <p className="text-xs text-muted">
-          Listening at <span className="font-mono">{phone.url}</span>. The connection is not encrypted, so use a network you trust. Keep this app open and the computer awake. A paired phone can send messages to your agents and allow the actions they ask to run on this computer.
+          Listening at <span className="font-mono">{phone.url}</span>. This connection is not encrypted, so use a network you trust. Keep this app open. A paired phone can send messages to your agents and allow the actions they ask to run on this computer.
         </p>
+      )}
+      {phone.enabled && (
+        <div className="space-y-2">
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={phone.keep_awake} disabled={busy} onChange={(e) => onChange({ keep_awake: e.target.checked })} />
+            <span>Keep this computer awake<span className="block text-xs text-muted">Stops it going to sleep by itself. The screen can still turn off, and closing a laptop lid still sleeps it.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={phone.remote} disabled={busy} onChange={(e) => onChange({ remote: e.target.checked })} />
+            <span>Use it away from home with Tailscale<span className="block text-xs text-muted">Adds an encrypted address that only devices on your Tailscale network can reach.</span></span>
+          </label>
+          {phone.remote_error && <Banner tone="danger">{REMOTE_PROBLEMS[phone.remote_error]}</Banner>}
+          {phone.remote_url && <p className="text-xs text-muted">Away-from-home address: <span className="break-all font-mono">{phone.remote_url}</span>. New pairing codes use it, so the phone needs Tailscale turned on.</p>}
+        </div>
       )}
     </div>
   );
@@ -162,17 +185,19 @@ export function DevicesSection() {
   const desktop = session?.kind === "desktop";
   const admin = session !== null && session.scopes.includes("admin");
   const [phone, setPhone] = useState<PhoneAccess | null>(null);
+  // The encrypted address works at home and away, so it wins when there is one.
+  const phoneUrl = phone?.remote_url ?? phone?.url;
 
   useEffect(() => {
     if (desktop) auth.phoneAccess().then(setPhone, () => setError("Could not check phone access."));
   }, [desktop]);
 
-  const switchPhone = async (enabled: boolean) => {
+  const switchPhone = async (changes: PhoneChange) => {
     setBusy(true);
     setError(null);
     setCode(null);
     try {
-      setPhone(await auth.setPhoneAccess(enabled));
+      setPhone(await auth.setPhoneAccess(changes));
     } catch (err) {
       setError(err instanceof ApiError ? `Could not change phone access. ${err.message}` : "Could not change phone access.");
     } finally {
@@ -249,8 +274,8 @@ export function DevicesSection() {
       {error && <Banner tone="danger">{error}</Banner>}
       {admin && (
         <>
-          {desktop && !phone?.url ? null : code && phone?.url ? (
-            <PhoneCode code={code} server={phone.url} onDone={() => { setCode(null); void load(); }} />
+          {desktop && !phoneUrl ? null : code && phoneUrl ? (
+            <PhoneCode code={code} server={phoneUrl} onDone={() => { setCode(null); void load(); }} />
           ) : code ? (
             <OpenCode code={code} onDone={() => { setCode(null); void load(); }} />
           ) : (

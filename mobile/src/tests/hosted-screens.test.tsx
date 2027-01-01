@@ -55,7 +55,7 @@ describe('Pair', () => {
   it('offers the hosted workspace first and the server pairing as the other way', async () => {
     await render(<Pair />);
     expect(screen.getByText('Use my hosted workspace')).toBeTruthy();
-    expect(screen.getByText('or connect to a server you run')).toBeTruthy();
+    expect(screen.getByText('or connect to your computer or server')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Connect to my hosted workspace' }));
     expect(mockPush).toHaveBeenCalledWith('/hosted');
     // The server pairing is unchanged.

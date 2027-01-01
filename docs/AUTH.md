@@ -333,7 +333,18 @@ The listener (`backend/app/desktop/phone_access.py`) is narrower than a self-hos
 - `Host` must be the numeric address and port (DNS rebinding), and a page from another origin is refused.
 - The app account must still be signed in on the desktop.
 
-The connection is plain HTTP: anyone who can watch that network can read it, the device token included, so use it only
+Two extras are separate switches, both off by default:
+
+- **Keep this computer awake** stops idle sleep while phone access is on (`caffeinate`, `systemd-inhibit` or the
+  Windows execution state). It ends with the app, and does not stop sleep from closing a laptop lid.
+- **Use it away from home with Tailscale** asks the installed Tailscale to serve `https://<computer>.<tailnet>.ts.net:47821`
+  (`tailscale serve`, never Funnel) to a second listener on `127.0.0.1:47822` with the same rules. The tailnet needs
+  HTTPS certificates turned on. Turning it off, or quitting the app, removes only that port's serve entry.
+
+The phone app can also search its own Wi-Fi for the desktop app: it asks each address the public status question and
+sends nothing else. An answer is only a suggestion, so check the address; scanning the QR code avoids the question.
+
+The local connection is plain HTTP: anyone who can watch that network can read it, the device token included, so use it only
 on a network you trust. Revoke a phone in the same Devices list.
 
 ## Web identity (Telegram and guest ids)

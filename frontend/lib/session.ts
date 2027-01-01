@@ -36,7 +36,15 @@ export function inviteFromHash(hash: string): { token: string; email: string } |
 }
 
 /** The desktop app's network listener for paired phones (backend app/desktop/phone_access.py). */
-export type PhoneAccess = { enabled: boolean; url: string | null; error: "no_network" | "port_unavailable" | null };
+export type PhoneAccess = {
+  enabled: boolean;
+  keep_awake: boolean;
+  remote: boolean;
+  url: string | null;
+  error: "no_network" | "port_unavailable" | null;
+  remote_url: string | null;
+  remote_error: "port_unavailable" | "tailscale_missing" | "tailscale_signed_out" | "tailscale_failed" | null;
+};
 
 export type PairingCode = {
   id: number;

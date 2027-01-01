@@ -19,13 +19,19 @@ def _manager(request: Request):
 
 class PhoneAccessState(BaseModel):
     enabled: bool
+    keep_awake: bool
+    remote: bool
     url: str | None
     error: str | None
+    remote_url: str | None
+    remote_error: str | None
 
 
 class PhoneAccessBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    enabled: bool
+    enabled: bool | None = None
+    keep_awake: bool | None = None
+    remote: bool | None = None
 
 
 @router.get("", response_model=PhoneAccessState)
@@ -36,5 +42,5 @@ async def read_phone_access(manager=Depends(_manager)):
 
 @router.put("", response_model=PhoneAccessState)
 async def write_phone_access(body: PhoneAccessBody, manager=Depends(_manager)):
-    await manager.set_enabled(body.enabled)
+    await manager.update(**body.model_dump(exclude_none=True))
     return manager.state()
