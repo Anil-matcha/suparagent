@@ -82,7 +82,7 @@ def hosted_adapters() -> dict:
 
     labels = {"codex": "Codex", "cursor": "Cursor", "gemini": "Gemini CLI",
               "antigravity": "Google Gemini (Antigravity)", "opencode": "OpenCode (experimental)",
-              "openrouter": "OpenRouter", "muapi": "MuAPI", "acp": "ACP agent", "openai_compat": "OpenAI-compatible"}
+              "openrouter": "OpenRouter", "infron": "Infron", "muapi": "MuAPI", "acp": "ACP agent", "openai_compat": "OpenAI-compatible"}
     adapters: dict = {"claude": BoatClaudeAdapter(SdkBoatBoxes())}
     for key, label in labels.items():
         adapters[key] = UnavailableAdapter(key, label, HOSTED_REASON)
@@ -100,6 +100,7 @@ def default_adapters() -> dict:
     from app.services.acp_presets import CopilotAdapter, DevinAdapter, GeminiAdapter, CursorAdapter, KimiAdapter, MistralVibeAdapter, OpenCodeAdapter
     from app.services.claude_adapter import ClaudeAdapter
     from app.services.codex_adapter import CodexAdapter
+    from app.services.infron_adapter import InfronAdapter
     from app.services.openai_chat_adapter import MuapiChatAdapter, OpenAIChatAdapter, OpenRouterAdapter
 
     adapters: dict = {}
@@ -115,13 +116,14 @@ def default_adapters() -> dict:
         ("devin", "Devin (experimental)", DevinAdapter),
         ("kimi", "Kimi Code (experimental)", KimiAdapter),
         ("openrouter", "OpenRouter", OpenRouterAdapter),
+        ("infron", "Infron", InfronAdapter),
         ("muapi", "MuAPI", MuapiChatAdapter),
         ("acp", "ACP agent", AcpAdapter),
         ("openai_compat", "OpenAI-compatible", OpenAIChatAdapter),
     ):
         selected = os.environ.get("SUPARAGENT_PRESET_ENGINES")
         enabled = {name.strip() for name in selected.split(",")} if selected is not None else {"gemini", "cursor", "openrouter", "muapi", "antigravity"}
-        if key in {"gemini", "cursor", "opencode", "copilot", "vibe", "devin", "kimi", "openrouter", "muapi", "antigravity"} and key not in enabled:
+        if key in {"gemini", "cursor", "opencode", "copilot", "vibe", "devin", "kimi", "openrouter", "infron", "muapi", "antigravity"} and key not in enabled:
             continue
         try:
             adapters[key] = factory()
