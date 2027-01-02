@@ -20,6 +20,7 @@ UI do not know which engine they are talking to.
 | `acp` | ACP agent | acp | any agent CLI that speaks the Agent Client Protocol, from a saved command |
 | `openai_compat` | OpenAI-compatible | api | `POST {base_url}/chat/completions`, streamed (Ollama, LM Studio, vLLM, hosted APIs) |
 | `openrouter` | OpenRouter | api | the OpenAI-compatible engine preset for `https://openrouter.ai/api/v1` |
+| `infron` | Infron (opt-in) | api | [Infron chat](#infron) with a separate key and model selection |
 | `muapi` | MuAPI | api | the OpenAI-compatible engine preset for MuAPI's chat models; uses the key saved under Settings → Integrations |
 
 ## Choose and configure an engine
@@ -49,6 +50,7 @@ model and optional API key. Configuration is encrypted at rest. A blank key
 keeps the saved key for the same URL; changing the URL drops it unless you
 enter a key again. **Forget settings** deletes the configuration and credential.
 For OpenRouter, save an API key. The address is fixed to OpenRouter over HTTPS; configure a proxy with the generic OpenAI-compatible engine.
+For [Infron](#infron), enable the preset on your server and save an inference key under **Settings → Engines**.
 For MuAPI, save the MuAPI key under **Settings → Integrations**; the engine needs no key of its own and its only setting is an optional default model.
 
 In **Agents → Model and approvals**, choose a reasoning effort for that agent's
@@ -384,6 +386,28 @@ differences:
 Tested against a mock endpoint only; no turn has been run against the real
 OpenRouter service yet.
 
+## Infron
+
+On a self-hosted server, add `infron` to `SUPARAGENT_PRESET_ENGINES` and
+restart. The list replaces the defaults. To keep the default presets, use
+`SUPARAGENT_PRESET_ENGINES=gemini,cursor,openrouter,muapi,antigravity,infron`.
+Save an [inference key](https://infron.ai/dashboard/apiKeys) in **Settings →
+Engines → Infron** and choose a model such as `openai/gpt-4o-mini`. The
+preset keeps its key and model separate from a local OpenAI-compatible engine.
+
+The model list is public, so the engine checks the key with
+[GET /v1/balance](https://infron.ai/docs/billing-apis) on `api.onerouter.pro`.
+An authenticated response can have zero credit. It does not guarantee funds
+or access to a particular model. The engine requests `/v1/models` without a
+key and lists text chat models. If the catalog is down you can still use a
+saved model ID. There is no automatic choice of a paid model.
+
+Chat requests go to `https://llm.onerouter.pro/v1/chat/completions`.
+The selected model may incur charges. Review the data policies of Infron
+and its upstream providers before sending history or tool results. The same
+tool approvals and text-only restrictions as the OpenAI-compatible engine
+apply. Function calling depends on the model.
+
 ## MuAPI
 
 A preset of the OpenAI-compatible engine (`MuapiChatAdapter` in
@@ -522,6 +546,7 @@ For ask and accept-edits modes, Gemini always uses `--approval-mode default`, Cu
 | Cursor | Synthetic status/models discovery, credential isolation, model selection/refusal, generic ACP lifecycle regression tests | Real CLI/account, exact live model IDs, question behavior, permission bypass from user configuration |
 | OpenCode | Synthetic model discovery without sessions, model confirmation, pinned environment controls | Real CLI/account, permission overrides against hostile configuration, real resume; remains opt-in |
 | OpenRouter | Mock HTTP authentication, catalog, streaming and fallback tests | Real account and credits/limit behavior |
+| Infron (opt-in) | Mock HTTP key check, model filtering and a streamed runtime turn | Real account, charges and per-model tool support |
 | MuAPI (2026-11-25) | Mock HTTP model list, key and host rules, a runtime turn; real model list and chats in the Windows dev app | Charged amount (not tracked), installed app, macOS, Linux, server install |
 
 No real-account compatibility, Windows compatibility, optional Docker package build or approval bypass resistance is claimed by these checks. Real CLI runs must record version, redacted responses and permission behavior before changing this table or default-enabling OpenCode.
