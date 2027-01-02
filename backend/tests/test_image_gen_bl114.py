@@ -367,4 +367,58 @@ async def test_openai_adapter_default_model_is_served(monkeypatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(image_gen.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     assert await image_gen.OpenAICompatibleProvider().generate("fox", "1024x1024") == PNG
-    assert b"\"model\":\"gpt-image-2.6-flare\"" in seen["body"].replace(b" ", b"")
+    assert json.loads(seen["body"]) == {"model": default, "prompt": "fox", "size": "1024x1024", "n": 1}
+
+
+@pytest.mark.parametrize(("base", "model"), [
+    ("https://api.minimax.io/v1", "MiniMax-H3-Image"),
+    ("https://api.minimax.cn/v1", "MiniMax-H3-Image-Highspeed"),
+])
+async def test_h3_avatar_generation_requests_inline_image(client, monkeypatch, base, model):
+    monkeypatch.setattr(settings, "IMAGE_API_BASE_URL", base)
+    monkeypatch.setattr(settings, "IMAGE_MODEL", model)
+    monkeypatch.setattr(settings, "IMAGE_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "TOOL_CALL_TIMEOUT_SECONDS", 600)
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(image_gen.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    result = await client.post("/images/generate", json={"prompt": "a fox", "size": "1536x1024"})
+    assert result.status_code == 201
+    assert (await client.get(f"/images/{result.json()['id']}")).content == PNG
+    request, = requests
+    assert str(request.url) == f"{base}/images/generations"
+    assert request.headers["authorization"] == "Bearer test-key"
+    assert request.extensions["timeout"]["read"] == 600
+    assert json.loads(request.content) == {
+        "model": model, "prompt": "a fox", "size": "1536x1024", "n": 1, "response_format": "b64_json",
+    }
+
+
+@pytest.mark.parametrize(("status", "payload", "error"), [
+    (200, {"data": [{"error": {"code": "1027", "message": "output withheld"}}]}, "provider_failed"),
+    (422, {"type": "error", "error": {"type": "unprocessable_entity_error", "message": "output withheld"}}, "rejected"),
+    (500, {"type": "error", "error": {"type": "server_error", "message": "temporary failure"}}, "provider_failed"),
+])
+async def test_h3_generation_reports_errors_without_retrying(client, monkeypatch, status, payload, error):
+    monkeypatch.setattr(settings, "IMAGE_MODEL", "MiniMax-H3-Image")
+    monkeypatch.setattr(settings, "IMAGE_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "TOOL_CALL_TIMEOUT_SECONDS", 600)
+    seen = _serve(monkeypatch, lambda url: httpx.Response(status, json=payload))
+    result = await client.post("/images/generate", json={"prompt": "a fox"})
+    assert result.json()["detail"]["error_code"] == error
+    assert len(seen) == 1
+
+
+async def test_h3_rejects_short_deadline_before_sending(client, monkeypatch):
+    monkeypatch.setattr(settings, "IMAGE_MODEL", "MiniMax-H3-Image")
+    monkeypatch.setattr(settings, "IMAGE_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "TOOL_CALL_TIMEOUT_SECONDS", 599)
+    seen = _serve(monkeypatch, lambda url: httpx.Response(500))
+    result = await client.post("/images/generate", json={"prompt": "a fox"})
+    assert result.status_code == 409 and result.json()["detail"]["error_code"] == "timeout_too_short"
+    assert seen == []
